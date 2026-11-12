@@ -55,9 +55,15 @@ public sealed class BattleActionQueue
 public enum TurnStage : byte { Start, Initialized, Check, Time, Selected, Status, Active, PostWait, Post, Finish, Reloaded, Finished, Poses }
 public enum BattlePhase : byte { Initializing, Waiting, Player, Enemy, PlayerEnd, Defeat, Victory, Escaped }
 
+/// <summary>How the selected combatant's turn plays (80071b94): a party member's command phase (80080160), the turn the
+/// game plays for it (80080c94, entity +80h bit 2000h) or no turn at all (entity +7ch &amp; 2080h or +80h &amp; 1000h).</summary>
+public enum TurnKind : byte { Command, Automatic, Skipped }
+
 public sealed class TurnCycle
 {
     public TurnStage Stage;
+    /// <summary>The kind of the current turn, decided once after its status expiry (80099890).</summary>
+    public TurnKind Kind;
     public BattlePhase Result;
     public int Slot = -1, PostIndex;
     public long TimeSeen, Requested, Completed;

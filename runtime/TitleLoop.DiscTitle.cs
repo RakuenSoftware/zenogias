@@ -183,6 +183,8 @@ public partial class TitleLoop
         catch (Exception failure) when (failure is System.IO.IOException or System.IO.InvalidDataException or ArgumentException or InvalidOperationException or UnauthorizedAccessException)
         { return "Could not read save: " + failure.Message; }
         if (restored.Resume.Field < 0 || restored.Resume.Entry < 0) return "The save has no resume field.";
+        // 8005941c is a kernel word, not part of the save: a load keeps the running value (e.g. the lost battle's count).
+        if (Campaign != null) restored.BattleCounter = Campaign.BattleCounter;
         Campaign = restored;
         var menus = view.State.Menus; menus.Resume = restored.Resume; menus.RecordVariable = variable => restored.Variables.Read(variable, false);
         GD.Print($"DISC_MENUS loaded slot={slot + 1} file={XenoMemoryCard.FileName(slot)} field={restored.Resume.Field} entry={restored.Resume.Entry} play_time={restored.PlayTime}");

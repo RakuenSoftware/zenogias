@@ -21,6 +21,9 @@
     <Compile Include="DiscMenuContracts.cs" />
     <Compile Include="ShopRetailContracts.cs" />
     <Compile Include="MemoryCardContracts.cs" />
+    <Compile Include="RecordSaveContracts.cs" />
+    <Compile Include="BattleCounterContracts.cs" />
+    <Compile Include="TurnKindContracts.cs" />
     <Compile Include="GearShopRetailContracts.cs" />
     <Compile Include="../../runtime/menu/*.cs" />
     <Compile Include="MenuDrawContracts.cs" />
@@ -109,6 +112,7 @@
     <Compile Include="AbilityGearContracts.cs" />
     <Compile Include="../GearPlayer.cs" />
     <Compile Include="../RouteBattlePlayer.cs" />
+    <Compile Include="TurnKindEncounterContracts.cs" />
     <Compile Include="EscapeContracts.cs" />
     <Compile Include="MenuContracts.cs" />
     <Compile Include="GearCombatContracts.cs" />
