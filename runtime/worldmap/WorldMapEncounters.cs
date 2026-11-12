@@ -105,14 +105,17 @@ public sealed partial class WorldMapEncounters
         _partyX = x; _partyZ = z;
         if (Formation >= 0) return false;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
-        // The object tasks (slots 15..) run on foot as well: registered by the set-up, updated after the party task.
-        StartSeaObjects(world); SeaObjects?.Advance(world);
+        StartSeaObjects(world);
         // An arrival places the party (80073398); only movement after it is a step.
         if (_arrived) { _lastX = x; _lastZ = z; _arrived = false; }
         if (FadeFrames > 0) FadeFrames--;
         bool moved = x != _lastX || z != _lastZ; _lastX = x; _lastZ = z;
         // 8008aa88..8008aae0: a step on foot writes the next record of the party's trail before the encounter step.
         if (moved) Trail?.Advance(x, z, heading);
+        // Tasks 2..7 after the party task (WorldMapEncounters.Control.cs), then the object tasks (slots 15..), registered by the
+        // set-up.
+        FootTasks(world, x, z);
+        SeaObjects?.Advance(world);
         // A map that is not armed keeps its entry state and fade (the menu reads them) but never steps or draws.
         if (!Armed) return false;
         if (moved) Step(world.NextRandom);

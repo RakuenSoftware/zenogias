@@ -10,6 +10,54 @@ public sealed partial class WorldMapEncounters
     public WorldMapGear? Gear { get; private set; }
     /// <summary>Party Gears of slots 1 and 2 (tasks 5 and 6), null for an empty slot.</summary>
     public readonly WorldMapGearFollower?[] Followers = new WorldMapGearFollower?[2];
+    /// <summary>The party members of slots 1 and 2 (tasks 2 and 3, <see cref="WorldMapPartyMember"/>), null for an empty slot.</summary>
+    public readonly WorldMapPartyMember?[] Members = new WorldMapPartyMember?[2];
+    /// <summary>8009be10 as the map's tasks and 80075d4c last wrote it.</summary>
+    public int TravelMode { get; private set; }
+    /// <summary>The party went aboard a hull that does not drive (a type without a branch in 8008e834..8008e864, the hull
+    /// parked in phase 1): retail leaves no mover under the pad.</summary>
+    public bool Stranded { get; private set; }
+    /// <summary>The places of the Gear tasks 5 and 6 aboard (phase 2: the ship's of the frame before), which a member riding its
+    /// Gear copies.</summary>
+    private readonly (int X, int Z, int Heading)?[] _aboardGear = new (int, int, int)?[2];
+
+    /// <summary>+0x22b1 + slot: the roster record's in-Gear byte, or for an empty slot <see cref="WorldMapTravelState.VacantInGear"/>.</summary>
+    public static bool InGear(XenoWorld world, int slot) =>
+        world.PartyIdentity(slot) == XenoWorld.EmptyPartySlot ? world.WorldMap.VacantInGear[slot] != 0 : world.PartyRecord(slot) is { Mounted: true };
+    private static void SetInGear(XenoWorld world, int slot, bool value)
+    {
+        if (world.PartyIdentity(slot) == XenoWorld.EmptyPartySlot) world.WorldMap.VacantInGear[slot] = (ushort)(value ? 1 : 0);
+        else if (world.PartyRecord(slot) is { } member) member.Mounted = value;
+    }
+    /// <summary>Bit n set when party slot n's in-Gear byte is set.</summary>
+    private static int Riding(XenoWorld world) { int mask = 0; for (int slot = 0; slot < 3; slot++) if (InGear(world, slot)) mask |= 1 << slot; return mask; }
+
+    /// <summary>The Gear task of slot 1 or 2 (5 / 6) whether it rides or stands parked.</summary>
+    public WorldMapGearFollower? GearTask(int slot) => Followers[slot - 1] ?? _parkedFollowers[slot - 1];
+    private WorldMapGearFollower?[] GearTasks => [GearTask(1), GearTask(2)];
+
+    /// <summary>The emitters of the party tasks go through the one trail routine (8008c1dc, <see cref="WorldMapEffects.TerrainTrail"/>)
+    /// at the task's ground height (80093978), and the vanish's start (80089160).</summary>
+    private void BindTaskEmitters(XenoWorld world)
+    {
+        if (Effects == null) return;
+        void Trail(int group, bool moving, int x, int y, int z, int heading) => Emit(group, moving, x, Package.GroundHeight(x, z), z, heading);
+        foreach (var member in Members) if (member != null) member.Emitters ??= Trail;
+        for (int slot = 1; slot < 3; slot++)
+            if (GearTask(slot) is { } task) { task.Emitters ??= Trail; task.Burst ??= (group, x, y, z) => Effects!.StartGroup(group, ((short)x, (short)y, (short)z, 0), null); }
+        foreach (var gear in new[] { Gear, _parkedGear }) if (gear != null) gear.TrailEmitters ??= GearTrail;
+    }
+
+    /// <summary>Tasks 2 and 3 at the map's arrival (8008b2bc / 8008bb40).</summary>
+    private void StartMembers(XenoWorld world, WorldMapControlRules rules, WorldMapPartyTrail trail, int travelMode, WorldMapArrivalPlace place)
+    {
+        for (int slot = 1; slot < 3; slot++)
+        {
+            Members[slot - 1] = WorldMapPartyMember.Start(Package, rules, trail, slot, world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot, InGear(world, slot), travelMode, world.WorldMap.Saved, place, out bool seat);
+            if (seat) SetInGear(world, slot, true);
+        }
+        TravelMode = travelMode;
+    }
     /// <summary>The exit group the active mover tests (8008cc48 Gear: 1, 8008f16c ship: 2), 0 on foot, -1 while a
     /// scripted part (descent, walk-out) owns the party.</summary>
     public int ExitGroup => Gear is { State: 1 } ? 1 : Gear != null ? -1 : Ship is { State: 3 or 4 } ? 2 : Ship is null or { State: 1 } ? 0 : -1;
@@ -28,10 +76,17 @@ public sealed partial class WorldMapEncounters
         var travel = world.WorldMap; var rules = Package.Controls ?? throw new InvalidOperationException("The installed map predates the converted Yggdrasil control.");
         if (!travel.Aboard) throw new InvalidOperationException("A mode-1 Yggdrasil arrival needs the party aboard (travel flag 0x4000).");
         int x = place.X >> 12, z = place.Z >> 12, heading = place.Heading & 0xffff;
-        Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading);
+        Ship = new WorldMapShip(Package, rules, travel.TravelMode(false), travel.YggdrasilType, x << 12, z << 12, heading, world.PartyCount);
         // 8008e458..8008e470: the init stores the place (8008e034) and the heading as the saved ones before the first frame
         // turns from them.
         Ship.Store(travel); EnterSpacing(rules);
+        // 8008e5d8: travel modes 4 and 5 hide landmark instances 1..3 (6 and 7 show them, 8008e5f4).
+        Ship.PartsHidden = travel.TravelMode(false) is 4 or 5;
+        // 8008a490: the player task's init seats slot 0 (8008a46c..8008a490 for modes 4..7); tasks 2 and 3 wait hidden in
+        // phase 3 (8008b448) and seat their slots (8008b460).
+        if (world.PartyIdentity(0) != XenoWorld.EmptyPartySlot) SetInGear(world, 0, true);
+        Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
+        StartMembers(world, rules, Trail, travel.TravelMode(false), place);
         // 8008c364 / 8008c690: the Gear tasks start aboard (phase 2, hidden); a riding slot's Gear is on the map (8008c4bc).
         for (int slot = 0; slot < 3; slot++)
         {
@@ -91,7 +146,7 @@ public sealed partial class WorldMapEncounters
     {
         var rules = Package.Controls ?? throw new InvalidOperationException("The installed map has no map Gear rules.");
         if (world.WorldMap.EntryTravelMode(true) != 2) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party in its map Gears.");
-        if (world.PartyRecord(0) is not { Mounted: true }) throw new InvalidOperationException("Travel mode 2 without the leader in its Gear (task 4 stays idle) is not converted.");
+        if (world.PartyRecord(0) is not { Mounted: true }) throw new InvalidOperationException("Travel mode 2 with the leader on foot starts with BeginFoot.");
         ParkShip(world, rules); EnterSpacing(rules);
         Ship?.Store(world.WorldMap);   // 8008e458: the init stores its place (on the ground) and heading
         // The set-up registers the object tasks (StartSeaObjects); without any the parked hull keeps a list of its own.
@@ -110,6 +165,8 @@ public sealed partial class WorldMapEncounters
             if (Followers[slot - 1] is { } follower) { world.Variables.Write(GearWords + slot * 6, 0x400); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); _gearTask[slot] = true; }
         // A present slot that walks keeps its Gear parked (8008c364) as on foot.
         for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] == null) _parkedFollowers[slot - 1] = ParkedTask(world, rules, slot) as WorldMapGearFollower;
+        for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] is { } riding) riding.Direction = world.WorldMap.Saved[3 + slot];   // 8008d458
+        StartMembers(world, rules, Trail, 2, place);
     }
 
     /// <summary>An arrival on foot (travel mode 1, the leader not in its Gear): the player task fills the trail at the arrival
@@ -118,12 +175,25 @@ public sealed partial class WorldMapEncounters
     public void BeginFoot(XenoWorld world, WorldMapArrivalPlace place)
     {
         var rules = Package.Controls ?? throw new InvalidOperationException("The installed map has no map Gear rules.");
-        if (world.WorldMap.EntryTravelMode(false) != 1 || world.PartyRecord(0) is { Mounted: true }) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the party on foot.");
+        int mode = world.WorldMap.EntryTravelMode(Riding(world) != 0);
+        if (mode is not (1 or 2) || InGear(world, 0)) throw new InvalidOperationException($"Travel flags {world.WorldMap.Flags:x4} do not put the leader on foot.");
         ParkShip(world, rules); EnterSpacing(rules);
         Trail = new WorldMapPartyTrail(rules, place.X, place.Z, place.Heading);
         _partyX = place.X; _partyZ = place.Z;    // 8008a414..8008a43c: 8009d55c
         _parkedGear = ParkedTask(world, rules, 0) as WorldMapGear;
-        for (int slot = 1; slot < 3; slot++) _parkedFollowers[slot - 1] = ParkedTask(world, rules, slot) as WorldMapGearFollower;
+        // 8008d45c..8008d4b4: a riding slot's Gear starts at the arrival place (travel mode 2 with the leader on foot); a walking
+        // slot's stands parked (8008c364).
+        for (int slot = 1; slot < 3; slot++)
+        {
+            if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && InGear(world, slot))
+            {
+                _gearTask[slot] = true;
+                Followers[slot - 1] = new WorldMapGearFollower(rules, Ship, Trail, 4 + slot, place) { Direction = world.WorldMap.Saved[3 + slot] };
+                world.Variables.Write(GearWords + slot * 6, 0x400); StoreGear(world, slot, place.X, place.Z, place.Heading);
+            }
+            else _parkedFollowers[slot - 1] = ParkedTask(world, rules, slot) as WorldMapGearFollower;
+        }
+        StartMembers(world, rules, Trail, mode, place);
     }
 
     /// <summary>8008c364 for a slot not in its Gear (table 800707ac): no character (id 0xff) ends the task; a Gear on the map
@@ -163,7 +233,7 @@ public sealed partial class WorldMapEncounters
     /// changes them (80075d4c compares the two to find who boarded or left).</summary>
     private static void CopyGearBytes(XenoWorld world)
     {
-        for (int slot = 0; slot < 3; slot++) world.WorldMap.GearCopy[slot] = (ushort)(world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { Mounted: true } ? 1 : 0);
+        for (int slot = 0; slot < 3; slot++) world.WorldMap.GearCopy[slot] = (ushort)(InGear(world, slot) ? 1 : 0);
     }
 
     /// <summary>80071594..800715d8 with party slot 0 in its Gear: every slot leaves its Gear (+0x22b1.. cleared); 80075d4c
@@ -172,11 +242,18 @@ public sealed partial class WorldMapEncounters
     private void Dismount(XenoWorld world)
     {
         CopyGearBytes(world);
-        for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = false;
+        // 800715cc..800715d8: all three bytes cleared, an empty slot's as well.
+        for (int slot = 0; slot < 3; slot++) SetInGear(world, slot, false);
         _partyX = Gear!.X; _partyZ = Gear.Z;
         _parkedGear = Gear;
-        for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] is { } follower) { _parkedFollowers[slot - 1] = follower; if (_walkerSpacing != null) _walkerSpacing[slot - 1] = follower.Spacing; }
+        for (int slot = 1; slot < 3; slot++)
+            if (Followers[slot - 1] is { } follower)
+            {
+                _parkedFollowers[slot - 1] = follower; if (_walkerSpacing != null) _walkerSpacing[slot - 1] = follower.Spacing;
+                Members[slot - 1]?.Leave(follower.X, follower.Z, follower.Spacing);   // 80075d90..80075db0
+            }
         Gear = null; Followers[0] = Followers[1] = null;
+        if (!world.WorldMap.Aboard) TravelMode = 1;   // 80075e48..80075e70: no present slot rides
     }
 
     /// <summary>The on-foot pad read (80090a84, ending in 80090a18) and the loop's toggle (800714c8..80071680): with the body
@@ -191,27 +268,46 @@ public sealed partial class WorldMapEncounters
         if (!Toggle(held) || BodyByte != 0 || FadeFrames > 0 || exitShown || Due != 0) return false;
         if (Package.TerrainType(x, z) == 4) return false;
         CopyGearBytes(world);
+        var before = new bool[3]; for (int slot = 0; slot < 3; slot++) before[slot] = InGear(world, slot);
+        // 800715dc..80071680: a slot is seated when its character's record +0 (8006d940 + id * 0xa4) is not 0xff; an empty slot
+        // reads id 0xff's "record" inside the map program.
         var seated = new bool[3]; bool any = false;
         for (int slot = 0; slot < 3; slot++)
-            if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member && HasGear(world, member)) seated[slot] = any = true;
+        {
+            int identity = world.PartyIdentity(slot);
+            if (identity == XenoWorld.EmptyPartySlot) seated[slot] = Package.Program.VacantSlotSeated;
+            else if (world.PartyRecord(slot) is { } member) seated[slot] = HasGear(world, member);
+            else throw new NotSupportedException($"L2+R2 reads the record of party slot {slot}'s guest {identity} (800715dc: 8006d940 + {identity} * 0xa4), which the campaign does not model.");
+            any |= seated[slot];
+        }
         if (!any) return false;
-        if (!seated[0]) throw new NotSupportedException("L2+R2 seats a party member while the leader (slot 0) has no Gear: task 4 stays parked in travel mode 2, which is not converted.");
         var rules = Package.Controls ?? throw new InvalidOperationException("The installed map has no map Gear rules.");
         var trail = Trail ?? throw new InvalidOperationException("The map boards its Gears before its arrival filled the trail.");
-        if (_parkedGear == null) throw new InvalidOperationException("Slot 0 has a Gear but its task ended at the arrival (8008c364).");
-        Gear = _parkedGear; _parkedGear = null; Gear.Board(x, z);
-        world.PartyRecord(0)!.Mounted = true; world.Variables.Write(GearWords, 0x400);
+        for (int slot = 0; slot < 3; slot++) if (seated[slot]) SetInGear(world, slot, true);
+        // 80075d4c: each slot whose byte went 0 -> 1 has its Gear on the map (variable word 21 + 3 * slot = 0x400), shown at its
+        // member's place (task 1 + slot) with the member's +0x58; an empty slot's Gear task has ended, only the word is written.
+        if (seated[0] && !before[0])
+        {
+            if (_parkedGear == null) throw new InvalidOperationException("Slot 0 has a Gear but its task ended at the arrival (8008c364).");
+            Gear = _parkedGear; _parkedGear = null; Gear.Board(x, z); world.Variables.Write(GearWords, 0x400);
+        }
         for (int slot = 1; slot < 3; slot++)
         {
-            Followers[slot - 1] = null;
-            if (!seated[slot]) continue;
+            if (!seated[slot] || before[slot]) continue;
+            world.Variables.Write(GearWords + slot * 6, 0x400);
+            if (world.PartyIdentity(slot) == XenoWorld.EmptyPartySlot) continue;
             var follower = _parkedFollowers[slot - 1] ?? throw new InvalidOperationException($"Slot {slot} has a Gear but its task ended at the arrival (8008c364).");
             _parkedFollowers[slot - 1] = null;
-            int spacing = (_walkerSpacing ?? rules.WalkerSpacing)[slot - 1];
-            var (fx, fz, _) = trail.Behind(spacing);
-            follower.Board(fx, fz, spacing); Followers[slot - 1] = follower; if (_gearSpacing != null) _gearSpacing[slot - 1] = spacing;
-            world.PartyRecord(slot)!.Mounted = true; world.Variables.Write(GearWords + slot * 6, 0x400);
+            var member = Members[slot - 1] ?? throw new InvalidOperationException($"Party slot {slot} has no member task.");
+            follower.Board(member.X, member.Z, member.Spacing); Followers[slot - 1] = follower; if (_gearSpacing != null) _gearSpacing[slot - 1] = member.Spacing;
         }
+        // 80075df4..80075e70: travel mode 2 when a present slot rides, else 1 (kept while aboard).
+        if (!world.WorldMap.Aboard)
+        {
+            bool rides = false; for (int slot = 0; slot < 3; slot++) rides |= world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && InGear(world, slot);
+            TravelMode = rides ? 2 : 1;
+        }
+        if (Gear == null) return any;
         _partyX = x; _partyZ = z;
         return true;
     }
@@ -233,6 +329,38 @@ public sealed partial class WorldMapEncounters
         world.WorldMap.Saved[3 + slot] = unchecked((ushort)heading);
     }
 
+    /// <summary>The tasks after the leader while it walks (runner order 80097800): the leader's own cylinder test at its place
+    /// (8008a9f8 / 8008ab04: radius 0x10, height 0x20; its hit is what the first Gear frame after L2+R2 reads) and its list
+    /// reset 8008ab60; the members (tasks 2, 3), the Gear tasks (4..6: parked, or riding the trail while their slots ride), and
+    /// the parked Yggdrasil's update (task 7, 8008eb30: 0x1000 above the ground, its cylinder registered).</summary>
+    private void FootTasks(XenoWorld world, int x, int z)
+    {
+        if (Trail == null || Gear != null) return;
+        if (Ship?.Cylinders is { } cylinders)
+        {
+            Package.Program.ExpectCylinders(); Package.Program.ExpectPartyMembers();
+            cylinders.Test(Package, x, Package.GroundHeight(x, z), z, 0x10, 0x20); cylinders.Count = 0;
+        }
+        _partyX = x; _partyZ = z;
+        PartyTasks(world, null);
+        Ship?.ParkedFrame(world.WorldMap, world.PartyCount);
+    }
+
+    /// <summary>Tasks 2 and 3, then 4 (the leader's Gear, run by <paramref name="leader"/> when it rides) and 5, 6, in the
+    /// runner's order; each living Gear task stores its place (8008d390, 8008dcf8).</summary>
+    private void PartyTasks(XenoWorld world, Action<int>? leader)
+    {
+        BindTaskEmitters(world);
+        int riding = Riding(world);
+        for (int slot = 1; slot < 3; slot++)
+            if (Members[slot - 1] is { } member)
+                member.Frame(InGear(world, slot), GearTask(slot) is { } task ? (task.X, task.Z, task.Heading) : null, Ship);
+        if (leader != null) leader(riding);
+        else if (_parkedGear is { } parked) { parked.Frame(0, 0, 0, world.WorldMap, out _, riding: riding); StoreGear(world, 0, parked.X, parked.Z, parked.Heading); }
+        for (int slot = 1; slot < 3; slot++)
+            if (GearTask(slot) is { } task) { task.Frame(world.WorldMap, InGear(world, slot), world.PartyIdentity(slot)); StoreGear(world, slot, task.X, task.Z, task.Heading); }
+    }
+
     /// <summary>One map frame of the controlled mover, then the map loop's encounter check over its exit group.
     /// Returns what the ship asked for (exit, dock, bridge); a Gear's circle in an exit sets Confirmed.</summary>
     public WorldMapShipEvent AdvanceControl(XenoWorld world, int held, int pressed, int camera, bool busy)
@@ -245,22 +373,30 @@ public sealed partial class WorldMapEncounters
         bool stepped = false; var happened = WorldMapShipEvent.None;
         if (Gear is { } gear)
         {
-            // Tasks 4, 5, 6 and then the parked ship (7) in the runner's order (80099e8c).
-            if (Effects != null) gear.TrailEmitters ??= GearTrail;
-            stepped = gear.Frame(held, pressed, camera, world.WorldMap, out bool confirm, Followers, Present(world));
+            // Tasks 2, 3, 4, 5, 6 and then the parked ship (7) in the runner's order (80099e8c).
+            bool confirm = false;
+            PartyTasks(world, riding =>
+            {
+                stepped = gear.Frame(held, pressed, camera, world.WorldMap, out confirm, GearTasks, Present(world), riding, Members);
+                StoreGear(world, 0, gear.X, gear.Z, gear.Heading);
+                if (gear.TravelMode != 0) TravelMode = gear.TravelMode;   // 8008d340: the Gear is the party's mover
+            });
             if (confirm) Confirmed = 1;
-            StoreGear(world, 0, gear.X, gear.Z, gear.Heading);
-            for (int slot = 1; slot < 3; slot++) if (Followers[slot - 1] is { } follower) { follower.Frame(world.WorldMap); StoreGear(world, slot, follower.X, follower.Z, follower.Heading); }
             // 8009d55c: the party's place follows the leader's Gear while it drives or walks into the ship (8008ceb0).
             if (gear.State is 1 or 0xb) { _partyX = gear.X; _partyZ = gear.Z; }
             if (Ship is { } parked && parked.ParkedFrame(world.WorldMap, world.PartyCount))
             {
                 // 8008e7d4..8008eafc: aboard; every present slot sits in its Gear, the timers reset (now the aboard period), the
                 // party's place is the ship's and no exit or message is shown.
-                for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = true;
+                // 8008ea9c..8008ead8: slot 0's byte, and slots 1 and 2 when present.
+                for (int slot = 0; slot < 3; slot++) if (slot == 0 || world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) SetInGear(world, slot, true);
                 Reset(world.WorldMap.Flags);
                 _partyX = parked.X; _partyZ = parked.Z;
-                Gear = null; Followers[0] = Followers[1] = null;
+                for (int slot = 1; slot < 3; slot++) _aboardGear[slot - 1] = GearTask(slot) is { } task ? (task.X, task.Z, task.Heading) : null;
+                Gear = null; Followers[0] = Followers[1] = null; _parkedFollowers[0] = _parkedFollowers[1] = null;
+                if (parked.TravelMode != 0) TravelMode = parked.TravelMode;
+                // A type without a branch leaves the hull parked with nobody under the pad (8008e864 -> 8008ea9c).
+                Stranded = parked.State is 0 or 1;
                 happened = WorldMapShipEvent.Boarded;
             }
         }
@@ -270,6 +406,14 @@ public sealed partial class WorldMapEncounters
             // 8008ccd4 / 8008d8bc: aboard, each living Gear task (phase 2) copies the ship's place and heading before the ship
             // moves and stores them as its saved place (8008d390, 8008dcf8).
             for (int slot = 0; slot < 3; slot++) if (_gearTask[slot] && world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot) StoreGear(world, slot, ship.X, ship.Z, ship.Heading);
+            // Tasks 2 and 3 before the ship: aboard (phase 2) on its place, or waiting (phase 3).
+            // A member still riding its Gear (phase 1) copies that Gear task, which itself copies the ship each frame (8008ccd4 /
+            // 8008d8bc) before the ship moves.
+            for (int slot = 1; slot < 3; slot++)
+            {
+                Members[slot - 1]?.Frame(InGear(world, slot), _aboardGear[slot - 1], ship);
+                if (_gearTask[slot]) _aboardGear[slot - 1] = (ship.X, ship.Z, ship.Heading);
+            }
             happened = ship.Frame(held, pressed, camera, Surface, world.WorldMap);
             _partyX = ship.X; _partyZ = ship.Z; stepped = ship.Stepped;
             if (happened == WorldMapShipEvent.Disembarked)
@@ -278,11 +422,14 @@ public sealed partial class WorldMapEncounters
                 for (int slot = 0; slot < 3; slot++) if (world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot && world.PartyRecord(slot) is { } member) member.Mounted = true;
                 Reset(world.WorldMap.Flags);
                 ship.Cylinders ??= new WorldMapCylinders();
+                // 8008f938 / 8008f968: the members get message 3 (phase 1: on their Gears, hidden).
+                foreach (var member in Members) member?.Send(3);
                 Trail ??= new WorldMapPartyTrail(Package.Controls!, ship.X, ship.Z, ship.Heading);
                 Gear = new WorldMapGear(Package, Package.Controls!, ship, Trail);
                 // 8008f918..8008f980: messages 5:3 and 6:3 go to the Gears of the present slots 1 and 2.
                 // The party Gears keep their +0x58 through the ride (message 3 does not set it).
-                for (int slot = 1; slot < 3; slot++) Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot ? new WorldMapGearFollower(Package.Controls!, ship, Trail, 4 + slot, _gearSpacing?[slot - 1]) : null;
+                for (int slot = 1; slot < 3; slot++) Followers[slot - 1] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot ? new WorldMapGearFollower(Package.Controls!, ship, Trail, 4 + slot, _gearSpacing?[slot - 1]) { Direction = world.WorldMap.Saved[3 + slot] } : null;
+                foreach (var follower in Followers) follower?.StandAboard(ship);
                 for (int slot = 0; slot < 3; slot++) _gearTask[slot] = world.PartyIdentity(slot) != XenoWorld.EmptyPartySlot;
                 _parkedGear = null; _parkedFollowers[0] = _parkedFollowers[1] = null;
             }
@@ -291,8 +438,8 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
-        if (!Armed) return happened;
-        if (stepped) Step(world.NextRandom);
+        // A map that is not armed never steps; the loop's toggle is served all the same.
+        if (Armed && stepped) Step(world.NextRandom);
         // 800714c8..80071564: the mount toggle the Gear's pad read raised (80090a18: L2 and R2 newly held together) is served
         // after the tasks when nothing else holds the party: no fade, no shown exit or message, no encounter due this frame
         // (8009d80c), and the party not on terrain 4 (80071578..8007158c).
@@ -300,7 +447,7 @@ public sealed partial class WorldMapEncounters
         {
             Dismount(world); happened = WorldMapShipEvent.Dismounted;
         }
-        if (Gear == null && happened is WorldMapShipEvent.Dismounted or WorldMapShipEvent.Boarded) { Due = 0; return happened; }
+        if (!Armed || Gear == null && happened is WorldMapShipEvent.Dismounted or WorldMapShipEvent.Boarded) { Due = 0; return happened; }
         Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom, ExitGroup);
         Due = 0;
         return happened;
