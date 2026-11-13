@@ -171,7 +171,7 @@ public partial class FootageDriver : Node
     }
 
     /// <summary>--dump-at: every visible drawn node under the tree with its blend, colour and texture (analysis only).</summary>
-    private static void Dump(Node node, int tick)
+    internal static void Dump(Node node, int tick)
     {
         if (node is GeometryInstance3D geometry && geometry.IsVisibleInTree())
         {
@@ -262,14 +262,14 @@ public partial class FootageDriver : Node
     {
         if (_capture == "" || DisplayServer.GetName() == "headless") return;
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
+        using var image = ViewportCapture.Take(GetViewport());
         string path = $"{_capture}-{++_captures:d4}-{what}.png";
         image.SavePng(path); GD.Print($"FOOTAGE capture {path} frame={(IsInstanceValid(_counted) ? _counted!.Host.DialogueFrames - 1 : -1)}");
         if (_bare && IsInstanceValid(_counted) && _counted!.WindowCanvas is { } canvas)
         {
             canvas.Visible = false;
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-            using var bare = GetViewport().GetTexture().GetImage();
+            using var bare = ViewportCapture.Take(GetViewport());
             bare.SavePng(path[..^4] + "-bare.png"); canvas.Visible = true;
         }
     }

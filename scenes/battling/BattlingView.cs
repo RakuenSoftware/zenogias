@@ -6,7 +6,6 @@ using Xeno.Battling;
 using Xeno.Disc;
 using GArray = Godot.Collections.Array;
 using GDictionary = Godot.Collections.Dictionary;
-using ScreenQuad = Wol.Engine.World.FieldScene.ScreenQuad;
 
 namespace Xeno;
 
@@ -28,14 +27,10 @@ public sealed partial class BattlingView : Node3D
     public const float UnitScale=64;
     /// <summary>GTE projection distance of the fight states (80085bdc).</summary>
     public const int ProjectionDistance=0xc0;
+    /// <summary>The projection distance the main loop set for this frame's state (0xc0 fight, 0x800 replay, 0x200 victory text).</summary>
+    public int Projection=ProjectionDistance;
+    int _fittedProjection;
     const float Near=.05f, Far=4000;
-    public const string HudKey="battling.hud";
-    // HUD init 800868e0: gauge frame 800864b4(tim, 6, 7) and its mirror 800866d4 at 0x13a - width (80086974);
-    // icon sprites at (7, 9) and x 0x123 (80086b08); name plates at (0x1e, 0xb) (80086cb8) and (0xe3, 0x15)
-    // (80086d20).
-    public static readonly Vector2I FirstFrame=new(6,7), FirstIcon=new(7,9), SecondIcon=new(0x123,9), FirstPlate=new(0x1e,0xb), SecondPlate=new(0xe3,0x15);
-    public const int SecondFrameRight=0x13a;
-
     public FieldScene Field { get; private set; } = null!;
     public BattlingInstallation Installation { get; private set; } = null!;
     public BattlingScene Scene { get; private set; } = null!;
@@ -43,7 +38,6 @@ public sealed partial class BattlingView : Node3D
     public MeshInstance3D Sky { get; private set; } = null!;
     public BattlingArenaPalette Palette { get; private set; }
     readonly RigInstance[] _rigs=new RigInstance[2];
-    readonly List<ScreenQuad> _hud=new(6);
     ShaderMaterial _sky=null!;
     Vector2 _fitted=new(-1,-1);
 
@@ -79,74 +73,13 @@ public sealed partial class BattlingView : Node3D
         return new((float)(sx*cy*cz+cx*sy*sz),(float)(cx*sy*cz-sx*cy*sz),(float)(cx*cy*sz+sx*sy*cz),(float)(cx*cy*cz-sx*sy*sz));
     }
 
-    public const string GaugeKey="battling.gauges", AnnounceKey="battling.announce", MenuKey="battling.menu";
-    readonly List<ScreenQuad> _menu=new(128);
-    static readonly ImageTexture _white=ImageTexture.CreateFromImage(Image.CreateFromData(1,1,false,Image.Format.Rgba8,[255,255,255,255]));
-
-    /// <summary>The program's menu as its printer left it this frame (8007ebe0 through the glyph table 80091230 / lookup
-    /// 8007e8ac, each glyph (width | 3) x height at its point, advancing width + 2, in the printer's colour) over the
-    /// record's box (800812bc's rectangle; the tile 80081ecc draws there is not traced and is shown as a half-dark
-    /// rectangle). Null hides the menu.</summary>
-    public void ShowMenu(IReadOnlyList<BattlingMenuGlyph>? glyphs, (int X, int Y, int Width, int Height)? box)
-    {
-        if (glyphs==null) { Field.HideScreenQuads(MenuKey); return; }
-        _menu.Clear();
-        if (box is { } b) _menu.Add(new(_white,new(b.X,b.Y),new(b.Width,b.Height),new Color(0,0,0,0.5f)));
-        foreach (var glyph in glyphs)
-            if (_glyphs.TryGetValue(glyph.Code,out var g) && g.Height>0) _menu.Add(new(g.Texture,new(glyph.X,glyph.Y),new(g.Width|3,g.Height),Color.Color8(glyph.Red,glyph.Green,glyph.Blue)));
-        if (Field.ShowScreenQuads(MenuKey,_menu,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling menu.");
-        Field.ScreenQuads[MenuKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
-    }
-    Texture2D _ether=null!;
-    readonly Dictionary<char,(AtlasTexture Texture,int Width,int Height)> _glyphs=new();
-    readonly List<ScreenQuad> _gauges=new(2), _announce=new(16);
-
-    /// <summary>
-    /// The ETHER gauges of 80087068 (800873b0..80087494): TIM 22 (12 x 64) at (6, 0x20) and (0x13a - 12, 0x20), its top
-    /// edge at 0x60 - e with the texture following it, e = heat (fighter +0xb6) >> 6. The quad's colour words are
-    /// not traced (the red byte is 0xff, flashing above 0x38); the texture is drawn unmodulated. The HP bars (three
-    /// untextured quads per side, 80086e70) are not drawn: their template vertices (800868e0) are not traced.
-    /// </summary>
-    public void ShowGauges(BattlingFighter first, BattlingFighter second)
-    {
-        _gauges.Clear();
-        for (int player=0;player<2;player++)
-        {
-            int e=(player==0?first:second).Heat>>6; if (e<=0) continue; if (e>0x40) e=0x40;
-            var region=new AtlasTexture { Atlas=_ether,Region=new Rect2(0,64-e,12,e) };
-            _gauges.Add(new(region,new(player==0?6:SecondFrameRight-12,0x60-e),new(12,e),Colors.White));
-        }
-        if (_gauges.Count==0) { Field.HideScreenQuads(GaugeKey); return; }
-        if (Field.ShowScreenQuads(GaugeKey,_gauges,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling gauges.");
-        Field.ScreenQuads[GaugeKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
-    }
-
-    /// <summary>The announcer line (8007ec54): centred on x 0xa0 by its width (8007eb6c: each glyph's width + 2) at y 0x64;
-    /// each glyph a quad (width | 3) x height of the font (TIM 14, glyph table 80091230), advancing width + 2. The colour
-    /// bytes 800926f0.. are not traced; the font is drawn unmodulated.</summary>
-    public void ShowAnnouncement(string? text)
-    {
-        if (text==null) { Field.HideScreenQuads(AnnounceKey); return; }
-        _announce.Clear(); int width=0;
-        foreach (char character in text) if (_glyphs.TryGetValue(character,out var glyph)) width+=glyph.Width+2;
-        int x=0xa0-width/2;
-        foreach (char character in text)
-        {
-            if (!_glyphs.TryGetValue(character,out var glyph)) continue;
-            if (glyph.Height>0) _announce.Add(new(glyph.Texture,new(x,0x64),new(glyph.Width|3,glyph.Height),Colors.White));
-            x+=glyph.Width+2;
-        }
-        if (Field.ShowScreenQuads(AnnounceKey,_announce,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling announcer.");
-        Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
-    }
-
     Wol.Engine.Ui.ScreenPolygonCanvas? _overlayCanvas;
     MenuFramePresenter? _overlayPresenter;
     bool _overlayVramChanged=true;
 
     /// <summary>The program's 2-D layer as the GPU draws it (<see cref="BattlingOverlay.Drawn"/>) over the program's VRAM, on the
     /// 320 x 218 screen fitted like the HUD.</summary>
-    public void ShowOverlay(BattlingOverlay overlay)
+    public void ShowOverlay(BattlingOverlay overlay, int width=320)
     {
         if (_overlayCanvas==null)
         {
@@ -156,40 +89,44 @@ public sealed partial class BattlingView : Node3D
             _overlayCanvas.Position=Vector2.Zero; _overlayCanvas.Size=new(320,BattlingInstallation.ScreenHeight);
             Field.DialogueLayer.AddChild(_overlayCanvas);
         }
-        _overlayCanvas.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+        // The result table draws in the 640-wide mode (8008976c(0x280, 0xda)): its coordinates are halved onto the frame.
+        _overlayCanvas.Size=new(width,BattlingInstallation.ScreenHeight);
+        _overlayCanvas.Scale=new(320f/width,224f/BattlingInstallation.ScreenHeight);
         if (_overlayVramChanged) { _overlayPresenter!.Invalidate(); _overlayVramChanged=false; }
-        if (_overlayCanvas.Show(_overlayPresenter!.Polygons(overlay.Drawn()),new Vector2(320,BattlingInstallation.ScreenHeight))!=Error.Ok) throw new InvalidOperationException("The Battling 2-D layer did not draw.");
+        // The frame block's draw area (800893f4): buffer 0 at (0, 0x100), buffer 1 at (0, 0).
+        _overlayPresenter!.DrawArea=new(0,overlay.Buffer==0?0x100:0);
+        // The packets drawn before the scene (the draw mode, the sky and the clear TILE) are the 3-D view's own sky (BuildSky);
+        // the scene's 2-D entries and 80092938's links drawn after it lie over the 3-D view.
+        if (_overlayCanvas.Show(_overlayPresenter!.Polygons(System.Linq.Enumerable.Concat(overlay.Scene(),overlay.AfterScene())),new Vector2(width,BattlingInstallation.ScreenHeight))!=Error.Ok) throw new InvalidOperationException("The Battling 2-D layer did not draw.");
     }
 
-    /// <summary>Whether the 3-D arena (sky, terrain, Gears) and the HUD draw: the program's own menu loop (80084a64) draws
-    /// only the fire and the menu.</summary>
+    /// <summary>The displayed frame inside the interface fit, scaled to the program's 320 x 218 screen as 15-bit words
+    /// (mask bit clear): what the pause's capture (80080b58) copies.</summary>
+    public ushort[] Grab()
+    {
+        using var image=GetViewport().GetTexture().GetImage();
+        // The viewport's picture may be another size than its visible rectangle (content scaling): map through both.
+        var layer=Field.DialogueLayer; var size=image.GetSize(); var visible=GetViewport().GetVisibleRect().Size;
+        var toImage=new Vector2(size.X/visible.X,size.Y/visible.Y);
+        var words=new ushort[0x140*BattlingInstallation.ScreenHeight];
+        for (int y=0;y<BattlingInstallation.ScreenHeight;y++)
+            for (int x=0;x<0x140;x++)
+            {
+                var at=(layer.Position+new Vector2(x+.5f,(y+.5f)*224f/BattlingInstallation.ScreenHeight)*layer.Scale)*toImage;
+                var c=image.GetPixel(Math.Clamp((int)at.X,0,size.X-1),Math.Clamp((int)at.Y,0,size.Y-1));
+                words[y*0x140+x]=(ushort)(c.R8>>3|c.G8>>3<<5|c.B8>>3<<10);
+            }
+        return words;
+    }
+
+    /// <summary>Whether the 3-D arena (sky, terrain, Gears) draws: the program's own menu loop (80084a64) draws only the fire
+    /// and the menu.</summary>
     bool _sceneShown=true;
     public void ShowScene(bool shown)
     {
         if (shown==_sceneShown) return;
         _sceneShown=shown;
         Sky.Visible=shown; Terrain.Visible=shown; _rigs[0].Visible=shown; _rigs[1].Visible=shown;
-        if (shown) { if (Field.ShowScreenQuads(HudKey,_hud,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling HUD."); }
-        else { Field.HideScreenQuads(HudKey); Field.HideScreenQuads(GaugeKey); }
-    }
-
-    readonly System.Collections.Generic.HashSet<string> _windows=new();
-
-    /// <summary>A kernel text window of the program (the script machine's message window 800a868c, the lesson list
-    /// 80092954) as the renderer 80034888 left its lines: shown through the engine's dialogue presenter at the window's
-    /// text origin (record +4 / +6), as wide as its columns (+0xa * 4) and as tall as its lines (14 each), with the
-    /// highlighted line drawn raw; null closes it. The window's background box (80071724) is not drawn.</summary>
-    public void ShowText(string channel, Xeno.Field.FieldTextWindow? text)
-    {
-        if (text==null || text.Lines<=0) { if (_windows.Remove(channel)) Field.CloseDialogue(channel); return; }
-        var rect=new Rect2(text.X-8,text.Y-8,text.Width*4+16,text.Lines*14+16);
-        if (_windows.Add(channel))
-        {
-            var style=new DialogueStyle(rect.Position,rect.Size,new(8,8),Frameless:false,ShowPortrait:false,PortraitRight:false,DismissOnConfirm:false,Wrap:false);
-            if (Field.OpenDialogue(channel,new DialogueMessage(" "),style)!=Error.Ok) throw new InvalidOperationException($"Cannot open the Battling text window {channel}.");
-        }
-        var tint=text.LineColour is { } c?new Color(Math.Min(1f,c.R/128f),Math.Min(1f,c.G/128f),Math.Min(1f,c.B/128f)):Colors.White;
-        if (Field.SetDialogueView(channel,new DialogueView(text.Shown(),rect,tint,text.Highlight==0xff?-1:text.Highlight,Colors.White,null))!=Error.Ok) throw new InvalidOperationException($"The Battling text window {channel} was refused.");
     }
 
     /// <summary>Builds the scene for two Gears over the typed scene state, which the caller has started.</summary>
@@ -212,9 +149,10 @@ public sealed partial class BattlingView : Node3D
         // The Gears' three scene lights (8008a3e0) are not drawn yet; their textures show unshaded.
         if (Field.SetAmbientLight(Colors.White)!=Error.Ok) throw new InvalidOperationException("Cannot light the Battling scene.");
         Field.SetCameraScriptMode(true);
+        // The 2-D layer and the interface frame's fit live on the field scene's screen layer.
+        if (Field.ScreenLayer==null) Field.CreateScreenLayer();
         BuildSky(); BuildTerrain();
         BuildGear(0,installation.Gears[firstGear]); BuildGear(1,installation.Gears[secondGear]);
-        BuildHud(installation.Gears[firstGear],installation.Gears[secondGear]);
         Fit(); Present(true);
     }
 
@@ -249,11 +187,10 @@ public sealed partial class BattlingView : Node3D
     {
         var viewport=GetViewport().GetVisibleRect().Size; var layer=Field.DialogueLayer;
         var fitted=new Vector2(320,224)*layer.Scale;
-        if (viewport.Y<=0 || fitted.Y<=0 || fitted==_fitted && Field.Camera.Projection==Camera3D.ProjectionType.Frustum) return;
-        _fitted=fitted;
-        Field.Camera.SetFrustum(BattlingInstallation.ScreenHeight*Near/ProjectionDistance*viewport.Y/fitted.Y,Vector2.Zero,Near,Far);
+        if (viewport.Y<=0 || fitted.Y<=0 || fitted==_fitted && _fittedProjection==Projection && Field.Camera.Projection==Camera3D.ProjectionType.Frustum) return;
+        _fitted=fitted; _fittedProjection=Projection;
+        Field.Camera.SetFrustum(BattlingInstallation.ScreenHeight*Near/Projection*viewport.Y/fitted.Y,Vector2.Zero,Near,Far);
         _sky.SetShaderParameter("frame",new Vector2(layer.Position.Y/viewport.Y,fitted.Y/viewport.Y));
-        Field.ScreenQuads[HudKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
     }
 
     /// <summary>
@@ -267,7 +204,7 @@ public sealed partial class BattlingView : Node3D
         int lines=BattlingInstallation.ScreenHeight, horizon=Installation.Horizon;
         using var rows=Image.CreateEmpty(1,lines,false,Image.Format.Rgb8);
         for (int line=0;line<lines;line++) rows.SetPixel(0,line,SkyLine(Palette,horizon,line));
-        _sky=new ShaderMaterial { RenderPriority=-128,Shader=new Shader { Code="shader_type spatial;render_mode unshaded,depth_draw_never,cull_disabled,fog_disabled;uniform sampler2D rows:source_color,filter_nearest,repeat_disable;uniform vec2 frame=vec2(0.0,1.0);uniform float lines=218.0;void vertex(){POSITION=vec4(VERTEX.xy,CLIP_SPACE_FAR,1.0);}void fragment(){float line=clamp(floor((SCREEN_UV.y-frame.x)/frame.y*lines),0.0,lines-1.0);ALBEDO=texture(rows,vec2(0.5,(line+0.5)/lines)).rgb;}" } };
+        _sky=new ShaderMaterial { RenderPriority=-128,Shader=new Shader { Code=Wol.Engine.Display.DisplaySpace.WithFunctions("shader_type spatial;render_mode unshaded,depth_draw_never,cull_disabled,fog_disabled;uniform sampler2D rows:source_color,filter_nearest,repeat_disable;uniform vec2 frame=vec2(0.0,1.0);uniform float lines=218.0;void vertex(){POSITION=vec4(VERTEX.xy,CLIP_SPACE_FAR,1.0);}void fragment(){float line=clamp(floor((SCREEN_UV.y-frame.x)/frame.y*lines),0.0,lines-1.0);ALBEDO=wol_in(texture(rows,vec2(0.5,(line+0.5)/lines)).rgb);}") } };
         _sky.SetShaderParameter("rows",ImageTexture.CreateFromImage(rows)); _sky.SetShaderParameter("lines",(float)lines);
         Sky=new MeshInstance3D { Name="Sky",Mesh=new QuadMesh { Size=new(2,2) },CustomAabb=new Aabb(new(-100000,-100000,-100000),new(200000,200000,200000)),MaterialOverride=_sky };
         Field.Camera.AddChild(Sky);
@@ -358,7 +295,7 @@ public sealed partial class BattlingView : Node3D
                     var custom=new float[count*3]; for (int index=0;index<custom.Length;index++) custom[index]=(float)normals[index];
                     arrays[(int)Mesh.ArrayType.Custom0]=custom; format=(Mesh.ArrayFormat)((long)Mesh.ArrayCustomFormat.RgbFloat<<(int)Mesh.ArrayFormat.FormatCustom0Shift);
                     if (!textures.Pictures.ContainsKey(group.Texture)) throw new ArgumentException("A Battling environment group has no map.");
-                    shader??=new Shader { Code="shader_type spatial;render_mode unshaded,cull_disabled;uniform sampler2D map:source_color,filter_nearest,repeat_disable;uniform vec2 origin;uniform vec2 size;uniform vec2 map_texels;uniform vec2 texels_per_unit;uniform vec2 zero_texel;varying vec2 texel;void vertex(){vec3 normal=mat3(VIEW_MATRIX)*(mat3(MODEL_MATRIX)*CUSTOM0.xyz);texel=zero_texel+floor(vec2(normal.x,-normal.y)*texels_per_unit);}void fragment(){vec2 inside=clamp(floor(texel),vec2(0.0),map_texels-vec2(1.0));ALBEDO=texture(map,origin+(inside+vec2(0.5))/map_texels*size).rgb;}" };
+                    shader??=new Shader { Code=Wol.Engine.Display.DisplaySpace.WithFunctions("shader_type spatial;render_mode unshaded,cull_disabled;uniform sampler2D map:source_color,filter_nearest,repeat_disable;uniform vec2 origin;uniform vec2 size;uniform vec2 map_texels;uniform vec2 texels_per_unit;uniform vec2 zero_texel;varying vec2 texel;void vertex(){vec3 normal=mat3(VIEW_MATRIX)*(mat3(MODEL_MATRIX)*CUSTOM0.xyz);texel=zero_texel+floor(vec2(normal.x,-normal.y)*texels_per_unit);}void fragment(){vec2 inside=clamp(floor(texel),vec2(0.0),map_texels-vec2(1.0));ALBEDO=wol_in(texture(map,origin+(inside+vec2(0.5))/map_texels*size).rgb);}") };
                     var environment=new ShaderMaterial { Shader=shader,ResourceName="battling_environment" };
                     environment.SetShaderParameter("map",BattlingInstallation.Texture(textures.Pictures[group.Texture]));
                     environment.SetShaderParameter("origin",new Vector2((float)group.EnvironmentOrigin[0],(float)group.EnvironmentOrigin[1])); environment.SetShaderParameter("size",new Vector2((float)group.EnvironmentSize[0],(float)group.EnvironmentSize[1]));
@@ -374,33 +311,5 @@ public sealed partial class BattlingView : Node3D
         }
     }
 
-    // Static part of the fight HUD (init 800868e0, draw 80087068). HP, ETHER, win markers and the warning marker
-    // read simulation state and are not drawn. Player 1's icon rows are stored reversed (80084f10..80084f60).
-    // The name plate of player 2 ends on the first column of its gauge frame; the order of those two primitives
-    // in the ordering table was not traced, and the plate is drawn over the frame here.
-    void BuildHud(BattlingGearAsset first, BattlingGearAsset second)
-    {
-        static Vector2 Size(Texture2D texture)=>new(texture.GetWidth(),texture.GetHeight());
-        var pictures=Installation.Pictures;
-        var frame=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.GaugeFrameTim)); var frameSize=Size(frame);
-        _ether=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.EtherGaugeTim));
-        var atlas=BattlingInstallation.Texture(pictures.Tim(BattlingPictures.FontTim)); var glyphs=Installation.Program.Glyphs();
-        foreach (var (character,index) in Installation.Program.GlyphLookup())
-        {
-            var glyph=glyphs[index];
-            if (glyph.U+glyph.Width>atlas.GetWidth() || glyph.V+glyph.Height>atlas.GetHeight()) throw new ArgumentException("A Battling glyph lies outside the font texture.");
-            var region=new AtlasTexture { Atlas=atlas,Region=new Rect2(glyph.U,glyph.V,glyph.Width|3,Math.Max((int)glyph.Height,1)) };
-            _glyphs[character]=(region,glyph.Width,glyph.Height);
-        }
-        var (firstIconPicture,firstPlatePicture)=pictures.Hud(first.File); var (secondIconPicture,secondPlatePicture)=pictures.Hud(second.File);
-        var firstIcon=BattlingInstallation.Texture(firstIconPicture); var secondIcon=BattlingInstallation.Texture(secondIconPicture);
-        var firstPlate=BattlingInstallation.Texture(firstPlatePicture); var secondPlate=BattlingInstallation.Texture(secondPlatePicture);
-        _hud.Add(new(frame,FirstFrame,frameSize,Colors.White));
-        _hud.Add(new(frame,new(SecondFrameRight-frameSize.X,FirstFrame.Y),frameSize,Colors.White,FlipX:true));
-        _hud.Add(new(firstIcon,FirstIcon,Size(firstIcon),Colors.White,FlipX:true));
-        _hud.Add(new(secondIcon,SecondIcon,Size(secondIcon),Colors.White));
-        _hud.Add(new(firstPlate,FirstPlate,Size(firstPlate),Colors.White));
-        _hud.Add(new(secondPlate,SecondPlate,Size(secondPlate),Colors.White));
-        if (Field.ShowScreenQuads(HudKey,_hud,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling HUD.");
-    }
+
 }

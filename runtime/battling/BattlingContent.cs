@@ -72,6 +72,9 @@ public sealed class BattlingGearData
     public byte[] FlashColour=[];
     /// <summary>Rule record bytes +6..+9 (all 0x80): the computer opponent's per-Gear parameters.</summary>
     public byte[] ComputerParameters=[];
+    /// <summary>The parameter block's header words the victory text and the result table read: +0x24 the camera's angle, +0x26
+    /// its lift, +0x28 the reference's lift, +0x2a the camera's distance (8007a768), +0x2c the victory animation's loop (8007a884).</summary>
+    public short VictoryAngle, VictoryCameraLift, VictoryReferenceLift, VictoryDistance, VictoryLoop;
 }
 
 public readonly record struct BattlingAnimationType(byte Type, sbyte Next);
@@ -140,6 +143,7 @@ public sealed class BattlingContent
         short S16(int at)=>System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
         data.Bottom=file.Joint(block[0],S16(8)); data.TopA=file.Joint(block[1],S16(4)); data.TopB=file.Joint(block[2],S16(6));
         data.HurtRadius=block[0x13];
+        data.VictoryAngle=S16(0x24); data.VictoryCameraLift=S16(0x26); data.VictoryReferenceLift=S16(0x28); data.VictoryDistance=S16(0x2a); data.VictoryLoop=S16(0x2c);
         data.AnimationSpeed=S16(0xc); data.MoveSpeed=block[0xf]; data.ModelScale=S16(0x20);
         if (data.ModelScale<=0) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: invalid model scale.");
         int hiddenCount=block[0xe], hiddenAt=(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0x30));

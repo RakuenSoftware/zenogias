@@ -24,8 +24,9 @@ namespace Xeno;
 /// fades the screen in.</item>
 /// </list>
 /// The old field does not update while it leaves. A field frame is 1/30 s.
-/// <para>The disc read of the new field takes its time (<see cref="Read"/>): field init (80070cc8) reads the field's
-/// archive while nothing is drawn, then 80070488 streams its texture file (the archive's next disc file, through the CD
+/// <para>The disc read of the new field takes its time (<see cref="Read"/>): a change from a field's main loop has read
+/// the archive already while the old field kept running (800784f4, <see cref="ArchiveRead"/>); otherwise field init
+/// (80070cc8 -> 800777dc) reads it while nothing is drawn. Then 80070488 streams its texture file (the archive's next disc file, through the CD
 /// callback 8002bb50 that loads each sector into VRAM) and the routine waits for the drive (800286cc): modes 2 and 4 draw
 /// and grow the picture once a pass of 800a6924 (VSync(2)) while it reads (800a6070), modes 0 and 1 wait at 80070508,
 /// modes 3 and 5 start the stream before field init (800a61dc / 800a62b0) and wait for it after. The drive reads at double
@@ -70,6 +71,16 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
     public int BuildFrames { get; private set; }
     private ulong _loadingSince;
 
+    /// <summary>The leaving field's main loop already read the new field's archive (800784f4 -> 8001b484): field init
+    /// finds it loaded (800777dc) and reads only the texture stream.</summary>
+    public bool ArchiveRead { get; init; }
+    /// <summary>Vertical blanks (1/60 s) the drive takes for <paramref name="bytes"/> of one file (whole sectors).</summary>
+    public static int DiscBlanks(int bytes)
+    {
+        if (bytes < 0) throw new ArgumentOutOfRangeException(nameof(bytes));
+        int sectors = (bytes + SectorBytes - 1) / SectorBytes;
+        return (sectors * 60 + SectorsPerSecond - 1) / SectorsPerSecond;
+    }
     /// <summary>Field frames (1/30 s) the drive takes for <paramref name="bytes"/> of one file (whole sectors).</summary>
     public static int DiscFrames(int bytes)
     {
@@ -86,7 +97,7 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
     public void Read(int archiveBytes, int streamBytes, Action done)
     {
         if (Phase != Stage.Loading || _read != null) throw new InvalidOperationException("The field change read the new field twice or outside its load.");
-        InitFrames = DiscFrames(archiveBytes); StreamFrames = DiscFrames(streamBytes);
+        InitFrames = ArchiveRead ? 0 : DiscFrames(archiveBytes); StreamFrames = DiscFrames(streamBytes);
         if (Mode is 3 or 5) { StreamFrames = Math.Max(0, StreamFrames - InitFrames); }
         // Building the new field is this port's part of field init: the frames it took since the old field left count
         // against the archive's read, during which retail draws nothing new either, so the held picture lasts the longer

@@ -330,6 +330,12 @@ public sealed class BattlingFighter
     public readonly byte[] Queue=new byte[QueueLength];
     /// <summary>+0x9c0, +0x9c1, +0x9c2 (u8): write index, read index (both free running, used modulo 32), pending count.</summary>
     public byte QueueWrite, QueueRead, QueueCount;
+    /// <summary>+0x9cc (256 x 12 bytes): the replay ring, one record a live tick; +0x15cc / +0x15d0 the record the tick
+    /// writes and reads (cur) and the one after it (next; the same record outside the replay).</summary>
+    public readonly BattlingReplayRecord[] Ring=new BattlingReplayRecord[256];
+    public int Current, Next;
+    public ref BattlingReplayRecord CurrentRecord=>ref Ring[Current];
+    public ref BattlingReplayRecord NextRecord=>ref Ring[Next];
     /// <summary>+0x9c3 (u8): combo state 0..14.</summary>
     public byte ComboState;
     /// <summary>+0x15f0 (s16): move speed.</summary>
@@ -593,4 +599,17 @@ public sealed class BattlingMatchState
     {
         Record(kind,fighter,BattlingAnchor.Point,parameter,flag); Events[EventCount-1].Point=point;
     }
+}
+
+/// <summary>One record of the replay ring (fighter +0x9cc + 12 n).</summary>
+public struct BattlingReplayRecord
+{
+    /// <summary>+0, +2, +4 (s16): the position (80074bec..80074c0c).</summary>
+    public short X, Y, Z;
+    /// <summary>+6 (u16): bits 0..11 the facing (80074bd4); 0x1000 the animation restarted this tick (80074c3c / 80074d84);
+    /// 0x2000 boost requested, 0x4000 skid (80079d08); 0x8000 an ether shot spawned (800740e4's shot event).</summary>
+    public ushort Word;
+    /// <summary>+8 (u8): the animation id as the clock found it (80074c1c); +9 the frames passed to the pose step and +0xa its
+    /// blend (0 when no step ran, 80075028 / 8007502c); +0xb bit 0 guarding (80079d08).</summary>
+    public byte Animation, Frames, Blend, Guard;
 }

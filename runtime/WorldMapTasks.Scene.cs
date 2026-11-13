@@ -49,6 +49,8 @@ public sealed partial class WorldMapTasks
     private long _sequence;
     /// <summary>The cutscene mode's own program state (modes 8..18), or null on the playable map.</summary>
     private readonly WorldMapCutscene? _cutscene;
+    private WorldMapTrees? _trees;
+    private readonly List<WorldMapQuad> _treeQuads = new();
     public WorldMapCutscene? Cutscene => _cutscene;
     /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
@@ -85,6 +87,9 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>8008c364 -> 8008c28c: the map draws a party member whose in-Gear byte is set with its Gear sprite; no shadow.</summary>
+    private readonly System.Collections.Generic.List<WorldMapQuad> _shadowQuads = new();
+    /// <summary>The ground-shadow packets of the last drawn frame (800747dc).</summary>
+    public System.Collections.Generic.IReadOnlyList<WorldMapQuad> ShadowQuads => _shadowQuads;
     private void PartyGraphics() { _field.GearGraphics = true; _field.GearShadowScale = 0; }
 
     /// <summary>Mode init 0x80071cdc: graphics, the leader's sprite (the campaign's party slot 0), the arrival place
@@ -106,11 +111,15 @@ public sealed partial class WorldMapTasks
         if (mode == 0 || mode >= _map.Program.Modes.Length || routines.Update != _map.Program.Modes[1].Update)
             throw new NotSupportedException($"World-map mode {mode} (+0x2320 {start.Mode:x4}, update {routines.Update:x8}) is not the playable map (update {_map.Program.Modes[1].Update:x8}); its routine is not converted.");
         Arrive(world, position, start);
+        // 80072488: the clouds (800863e0) before the effects (80072928), from the campaign's generator.
+        _owner.StartClouds(world.NextRandom);
         _owner.StartEffects(mode);
+        // 80072508: the set-up's 80097bc0 starts the chunk window at the arrival place 8009c5ac.
+        _trees = new WorldMapTrees(_map); var place = _owner.Arrival!.Value; _trees.Keep(place.X, place.Z);
         // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
         // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
         _owner.StartCamera(_travelMode, _owner.Arrival!.Value.Heading);
-        CameraGeometry(); _scene.SetCameraScriptMode(true); PresentCamera(); _scene.FadeScreen(true, 15);   // 0x800923dc: the fader opens the map _music.Sound.PlayMusic(_music.Sequence, _music.Bank);
+        CameraGeometry(); _scene.SetCameraScriptMode(true); PresentCamera(); PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);   // 0x800923dc: the fader opens the map at 0xf8
     }
 
     /// <summary>The arrival (80070f5c 80073300 travel mode with the program's bss still zero; 800723d4 the place) and the
@@ -143,6 +152,9 @@ public sealed partial class WorldMapTasks
         // 800721e4 / 80038428: the record's sound-effect set (map file b+6), registered for the tasks' sound calls.
         // 8003fa38: the routines draw from the campaign's one generator.
         _cutscene!.Random = world.NextRandom;
+        _cutscene.StartClouds(world.NextRandom);
+        // 1f8000aa: the cutscene routines' scratch writes are not tracked, so the next module sees it unknown.
+        world.ScratchPlaceY = null;
         if (_cutscene.SoundSetRegistered) _soundSet = _music.Sound.RegisterSet(_music.MapFile(_cutscene.SoundSetFile));
         // 80037fd8 / 80039850 / 80039a80: a set-up that loads the record's bank (b+4) and opens its music (b+5) plays it at
         // its volume; the others keep the field's music playing.
@@ -201,6 +213,8 @@ public sealed partial class WorldMapTasks
     /// turns by the angles (RotMatrixX/Y/Z of -pitch, -yaw, -roll, 8004ae4c / 8004afec / 8004b18c), so it looks along
     /// (sin yaw cos pitch, -sin pitch, cos yaw cos pitch); form 1 (80097244) aims from the eye at the record's second point.
     /// The fader tile: abr 1 adds the level, abr 2 subtracts it.</summary>
+    private const string CloudsKey = "worldmap.clouds";
+
     private void PresentCutscene()
     {
         // The draws subtract the camera target 8009be28 (800848f4 reads it as the origin), so the record's x and z are relative
@@ -208,18 +222,31 @@ public sealed partial class WorldMapTasks
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
-        var blend = cutscene.FadeBlend switch
+        PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
+        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
+        // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
+        // camera stands at), so they stand at their depth in that frame.
+        if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
+        PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(cutscene.TreeQuads), cutscene.CentreY);
+        PresentQuads(CloudsKey, cutscene.CloudQuads, cutscene.CentreY);
+        if (cutscene.SkyDrawn) PresentSky(cutscene.View, cutscene.Yaw, cutscene.CentreY); else _scene.HideScreenPolygons(SkyKey);
+        PresentFader(cutscene.FadeLevel, cutscene.FadeBlend);
+    }
+
+    /// <summary>The fader tile 800923a8 / 800925a0 (POLY_G4 over the 320 x 216 frame, every corner the level): with draw mode
+    /// abr 8009cca4 1 it adds the level to the frame, with 2 it subtracts it.</summary>
+    private void PresentFader(int level, int abr)
+    {
+        var blend = abr switch
         {
             1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
             var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
         };
-        PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer);
-        // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
-        // camera stands at), so they stand at their depth in that frame.
-        if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
-        float level = cutscene.FadeLevel / 255f;
-        var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
-        if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
+        float shown = level / 255f;
+        var error = _scene.SetScreenColorEffect(new Color(shown, shown, shown, 1), 1, blend, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException("The map fader was refused: " + error);
+        // The GPU draws the tile at the level linked this frame: the picture shown now carries it, with no easing toward it.
+        if (level != 0) _scene.ScreenEffect.Color = new Color(shown, shown, shown, 1);
     }
 
     /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
@@ -228,7 +255,28 @@ public sealed partial class WorldMapTasks
     /// origin (x, -y, z) / 64, the convention the map document places the landmarks in; their packets as the draw buffer
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
-    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer)
+    /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
+    private readonly HashSet<int> _shownChunks = new();
+    /// <summary>The terrain chunks the draw 800983a0 draws this frame (<see cref="WorldMapScene.TerrainWindow"/>) shown, every
+    /// other chunk hidden; a window cell past the record's edge shows the wrapped chunk a map width / depth over.</summary>
+    private void PresentTerrain(int targetX, int targetZ)
+    {
+        var record = _map.Program.MapRecords[_map.Configuration];
+        if (record.ChunksX != 16 || record.ChunksZ != 16) throw new NotSupportedException($"World-map record {_map.Configuration} is {record.ChunksX} x {record.ChunksZ} chunks; the terrain is laid out 16 x 16 (WorldMapScene.BuildTerrain).");
+        var shown = new HashSet<int>();
+        foreach (var (chunk, shiftX, shiftZ) in WorldMapScene.TerrainWindow(targetX, targetZ, record.ChunksX, record.ChunksZ))
+        {
+            if (!_scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) throw new InvalidOperationException($"Terrain chunk {chunk} has no scene object.");
+            node.Visible = true; node.Position = new Vector3(shiftX * record.ChunksX * 2048, 0, -shiftZ * record.ChunksZ * 2048) / 64f; shown.Add(chunk);
+        }
+        foreach (int chunk in _shownChunks) if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        if (_shownChunks.Count == 0)
+            for (int chunk = 0; chunk < 256; chunk++)
+                if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
+        _shownChunks.Clear(); _shownChunks.UnionWith(shown);
+    }
+
+    private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
         {
@@ -242,7 +290,7 @@ public sealed partial class WorldMapTasks
             int index = only?[at] ?? at;
             if (!_scene.Actors.TryGetValue((100 + index).ToString(CultureInfo.InvariantCulture), out var node)) continue;
             var instance = instances[index];
-            if (instance.Hidden != 0) { node.Visible = false; continue; }
+            if (instance.Hidden != 0 || !drawn(index)) { node.Visible = false; continue; }
             var (basis, origin) = Local(instance);
             if (instance.Parent >= 0)
             {
@@ -295,9 +343,24 @@ public sealed partial class WorldMapTasks
         // The draw task projects about the GTE offset the previous pass set (8007199c after the runner).
         int centre = _owner.ScreenOffset?.ProjectedY ?? SceneCentreY;
         _owner.DrawEffects(world.NextRandom, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, centre);
+        world.ScratchPlaceY = _owner.ScratchPlaceY;
         PresentParticles(_owner.Packets, centre);
+        // 8008615c (80071ab0): the trees with the same view; 800980d4 (80071ad0) then keeps their window at the target.
+        _treeQuads.Clear();
+        _trees!.Draw(camera.View, camera.Roll, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre, WorldMapTrees.Cue(_map), _treeQuads);
+        _trees.Keep(camera.Target[0], camera.Target[2]);
+        PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(_treeQuads), centre);
+        // 800747dc (80071ab8): the ground shadows the movers registered this frame (80074794).
+        _owner.Shadows.Draw(_map, camera.View, camera.Target[0], camera.Target[2], world.WorldMap.YggdrasilHeading, centre, _shadowQuads);
+        PresentQuads("worldmap.shadows", _shadowQuads, centre);
+        // 80071b60: the clouds (80086798, its hook the mover 80086700) at the end of the draw task.
+        _owner.DrawClouds(centre); PresentQuads(CloudsKey, _owner.CloudQuads, centre);
+        // 80071b50 / 80071b58: the sky's horizon (80073b04) and gradient (800737ec).
+        PresentSky(camera.View, camera.Yaw, centre);
+        // Slot 0's fader 800925a0 links its full-screen tile at the ordering table's nearest slot (80092840..8009289c).
+        PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
-        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0);
+        if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0, index => WorldMapLandmarkCull.Drawn(_map, objects.Instances, index, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre));
         _owner.Surface.Advance();
         // 8008fef8..8008ff38: a scripted departure names its field when it is done.
         if (_owner.DepartureFinished != 0 && _owner.Departure is { } ship) { Leave(world, ship.Departure.Field, ship.Departure.Entry); return; }
@@ -367,7 +430,8 @@ public sealed partial class WorldMapTasks
         // against the bytes copied as the battle began (80071814..80071858); the resume routines run after it.
         _owner.Regroup(world);
         _battle = false; _owner.ReturnFromBattle();
-        _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
+        // Slot 0 resumes with the fader's init 800923a8: level 0xf8, then the fade in with the set-up's step 4 and abr 2.
+        PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);
         _music.Sound.ResumeHeldMusic();
     }
 
@@ -375,14 +439,13 @@ public sealed partial class WorldMapTasks
     {
         if (!_changes.Contains((target, entry))) throw new InvalidOperationException($"The map has no exit to {target}:{entry}.");
         Prompt(world, -1);
-        // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames; the departing
-        // facing and camera sectors are written as the field's change writes them.
-        int direction = _scene.TryGetActorFacing(_scene.PlayerId, out var facing) ? facing.Sector : 0;
-        // The sector is taken in the draw space (z = -scene z), as it was before the scene camera stood at retail's side.
-        var camera = _scene.CameraTarget - _scene.CameraEye; camera.Z = -camera.Z;
-        int cameraTan = (Mathf.RoundToInt(Mathf.Atan2(camera.Z, camera.X) * 4096 / Mathf.Tau) - 0x400) & 0xfff;
-        int cameraDirection = (7 - ((cameraTan - 0x100) >> 9)) & 7;
-        if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), direction, cameraDirection, false)) return;
+        // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames. Every leave
+        // (80071160..8007118c, the departures 8008ff38 / 80090210 / 800905bc, the cutscenes' free routines) stores the camera
+        // yaw 8009bd3a at 8006f950, and the field's start writes variable 8 (8006ef6c) = that half >> 9 (80078064..8007808c);
+        // variable 4 (8006ef68) = 8009bd0c + 0x400 (800711a4), the map's own field number. Nothing on the map writes
+        // variable 6 (8006ef6a): it keeps the last field's record step's facing.
+        int yaw = _cutscene?.Yaw ?? _owner.Camera?.Yaw ?? throw new InvalidOperationException("The map leaves without the camera whose yaw 8009bd3a it stores.");
+        if (_field.Transition.Phase != FieldTransitionPhase.Idle || !_field.RequestTransition(world, new(target, entry, 2, 0x20), Receipt(), null, (yaw & 0xffff) >> 9, false)) return;
         _leaving = true;
     }
 

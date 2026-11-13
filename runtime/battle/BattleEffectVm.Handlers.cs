@@ -173,7 +173,14 @@ public sealed partial class BattleEffectVm
             {
                 int word = (ushort)o.S16(0), step = (word & 0x1ff) << 3, group = (word >> 9) & 7; bool absolute = (word >> 12 & 1) != 0;
                 if (a > 0 && (task.SpeedWord & 4) != 0) step = -step;
-                if (group != 0) { ref short entry = ref task.SubgroupRotations[group * 3 + a]; entry = (short)(absolute ? step : entry + step); vm.Host.Drew(task); return Exit.Advance; }
+                if (group != 0)
+                {
+                    // 8001ff50..8001ff7c: only into a table the object has.
+                    if (task.SubgroupTable is not { } table) return Exit.Advance;
+                    var entry = table.AsSpan(group * 8 + 2 + a * 2, 2);
+                    System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(entry, (short)(absolute ? step : System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(entry) + step));
+                    vm.Host.Drew(task); return Exit.Advance;
+                }
                 task.SetObject16(a * 2, absolute ? step : task.ObjectS16(a * 2) + step);
                 task.Set32(0x3c, task.U32(0x3c) | 0x10000000u); vm.Host.Drew(task); return Exit.Advance;
             }, 0xcd + a);
@@ -359,8 +366,13 @@ public sealed partial class BattleEffectVm
         {
             var parent = task.Parent; if (parent == null || (task.U32(0x3c) & 3) == 0) return Exit.Advance;
             if (task.FrameSet is { SheetPictures: false }) task.Set32(0x40, (task.U32(0x40) & 0xfffe1fffu) | 0xeu << 13);
-            Array.Copy(parent.SubgroupRotations, task.SubgroupRotations, task.SubgroupRotations.Length);
-            task.Object[0x3c] = parent.Object[0x3c]; task.Object[0x3d] = parent.Object[0x3d];
+            // 80020e8c..80020f20: with the parent's subgroup table, the child's (made by 8001d4e8) takes its eight entries and
+            // the parent's pivot (+3c / +3d).
+            if (parent.SubgroupTable is { } table)
+            {
+                table.CopyTo(task.MakeSubgroupTable(), 0);
+                task.Object[0x3c] = parent.Object[0x3c]; task.Object[0x3d] = parent.Object[0x3d];
+            }
             vm.SetFrame(task, task.Frame); return Exit.Advance;
         }, 0x93);
         // a9 80021698 / aa 800216f4 / ab 80021730: x / y / z += (s8 * +2c >> 12, scaled by +3a) << 16; x negated when
@@ -453,8 +465,8 @@ public sealed partial class BattleEffectVm
 
         // ---- drawing registers ----
         // 91 80020de8 / 92 80020df8: +2b bit 0 (raw texture) clear / set, then the colour applies (8001f6b0).
-        Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) & 0xfe); vm.Host.Drew(task); return Exit.Advance; }, 0x91);
-        Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) | 1); vm.Host.Drew(task); return Exit.Advance; }, 0x92);
+        Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) & 0xfe); SpritePieces.ApplyLook(task); vm.Host.Drew(task); return Exit.Advance; }, 0x91);
+        Register(static (vm, task, at, o) => { task.Set8(0x2b, task.U8(0x2b) | 1); SpritePieces.ApplyLook(task); vm.Host.Drew(task); return Exit.Advance; }, 0x92);
         // f1 80020f4c: colour +28..+2a; a model task (+3c mode 2) also takes it as its object colour words (+38/+3a/+3c);
         // a sprite (mode 1) applies it to its primitives (8001f6b0).
         Register(static (vm, task, at, o) =>
@@ -462,6 +474,7 @@ public sealed partial class BattleEffectVm
             for (int i = 0; i < 3; i++) task.Set8(0x28 + i, o[i]);
             uint mode = task.U32(0x3c) & 3;
             if (mode == 2) for (int i = 0; i < 3; i++) task.SetObject16(0x38 + i * 2, o[i]);
+            SpritePieces.ApplyLook(task);
             if (mode is 1 or 2) vm.Host.Drew(task);
             return Exit.Advance;
         }, 0xf1);
@@ -473,6 +486,7 @@ public sealed partial class BattleEffectVm
             for (int i = 0; i < 3; i++) task.Set8(0x28 + i, Math.Clamp(task.U8(0x28 + i) + (sbyte)o[i], 0, 0xff));
             uint mode = task.U32(0x3c) & 3;
             if (mode == 2) for (int i = 0; i < 3; i++) task.SetObject16(0x38 + i * 2, task.ObjectS16(0x38 + i * 2) + (sbyte)o[i]);
+            SpritePieces.ApplyLook(task);
             if (mode is 1 or 2) vm.Host.Drew(task);
             // 80021080..800210e0: type 15 with a model (object +34) and +40 bit 1 clear: 800b2aec on both packet buffers with
             // the object's colour words.
@@ -489,7 +503,7 @@ public sealed partial class BattleEffectVm
         }, 0xf2);
         // ba 80020f38 -> 80023290: blend mode +3c bits 5..7 = n &amp; 7, +2b bit 1 = (n &amp; 7) != 0; drawing modes 8/9 step the
         // mode down, others apply the drawing (8001f6b0).
-        Register(static (vm, task, at, o) => { if (Blend(task, o[0])) vm.Host.Drew(task); return Exit.Advance; }, 0xba);
+        Register(static (vm, task, at, o) => { if (Blend(task, o[0])) { SpritePieces.ApplyLook(task); vm.Host.Drew(task); } return Exit.Advance; }, 0xba);
         // bb 80020e14: roll +30 += signed operand.
         Register(static (vm, task, at, o) => { task.Set16(0x30, task.U16(0x30) + (sbyte)o[0]); return Exit.Advance; }, 0xbb);
         // ae 800214d4 / af 80021570 / b6 80021518 / b7 80021544 (kernel table 80018468): the drawing object's rotation word
@@ -564,7 +578,7 @@ public sealed partial class BattleEffectVm
         child.Initialize();
         int type = HeaderType(bank, header);
         if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
-        int mode = DrawingMode(type);
+        int mode = DrawingMode(type); child.HasObject = mode != 0;
         uint drawing = (uint)(type & 0xf) << 13 | (parent.U32(0x40) & 0x1f00u) | (parent.U32(0x40) & 0x40000u);
         uint word = (uint)(mode & 3) | (parent.U32(0x3c) & 8u) | (parent.U32(0x3c) & 0x10u) | (parent.U32(0x3c) & 0xff00u);
         child.Set32(0x3c, (word | 0x04000000u) & ~4u);
@@ -577,6 +591,8 @@ public sealed partial class BattleEffectVm
         child.SpeedWord = (child.SpeedWord & ~0x40u) | (parent.SpeedWord & 0x40u);
         child.SpeedWord = (child.SpeedWord & 0xfff8007fu) | (parent.SpeedWord & 0x7ff80u);
         child.SpeedWord = (child.SpeedWord & ~4u) | (parent.SpeedWord & 4u);
+        // 80023e4c..80023e6c: outside a travelling parent (+a8 bit 0 clear) the child shares the parent's +7c record.
+        child.Travel = parent.Travelling ? null : parent.Travel;
         child.VmWord &= ~1u;
         child.Set16(0x82, parent.S16(0x82)); child.Set8(0x8d, parent.U8(0xaf)); child.Set32(0x78, parent.S32(0x78));
         foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
@@ -602,7 +618,7 @@ public sealed partial class BattleEffectVm
         int header = set.AnimationHeader(animation);
         var task = new BattleEffectTask { Name = name, Primary = set, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? new SpriteSetRecord() };
         task.Initialize();
-        int type = HeaderType(set.Data, header), mode = DrawingMode(type);
+        int type = HeaderType(set.Data, header), mode = DrawingMode(type); task.HasObject = mode != 0;
         if (Actor is { } actor)
         {
             task.Target = actor.Target; task.Set32(0x18, actor.S32(0x18)); task.Set16(0x32, actor.S16(0x32));
@@ -612,7 +628,7 @@ public sealed partial class BattleEffectVm
             task.Set32(0x3c, (int)((task.U32(0x3c) | 0x04000000u) & ~4u));
             task.SpeedWord = (task.SpeedWord & ~4u) | (actor.SpeedWord & 4u);
             task.SpeedWord = (task.SpeedWord & 0xfff8007fu) | (actor.SpeedWord & 0x7ff80u);
-            task.Set32(0x7c, actor.S32(0x7c));
+            task.Set32(0x7c, actor.S32(0x7c)); task.Travel = actor.Travel;
             task.VmWord = (task.VmWord & 0x3fffffffu) | (actor.VmWord & 0xc0000000u);
             task.SpeedWord = (task.SpeedWord & ~3u) | (actor.SpeedWord & 3u);
             task.SoundSet = actor.SoundSet; task.Set8(0x8d, actor.U8(0xaf));
@@ -734,6 +750,17 @@ public sealed partial class BattleEffectVm
         if (task.SetRecordOf != null && (animation < 0 ? task.Alternate : task.Primary) is { } next && !ReferenceEquals(next, attached))
             throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf!.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
         AttachSet(task, animation < 0 ? task.Alternate : task.Primary);
+        // 80024640..800246c8, in a battle: an alternate animation whose record's set (+24 +0) is packed puts its pictures at
+        // (300h, 100h); a primary one takes back the origin the sprite was made with (+7c bytes 0eh..11h), whatever its set.
+        if (OverlayStep)
+        {
+            if (animation < 0) { if ((task.Attached ?? task.Primary) is { SheetPictures: false }) task.Place.Origin = (0x300, 0x100); }
+            else
+            {
+                var travel = task.Travel ?? throw new BattleEffectException($"Sprite task {task.Name} starts animation {animation} in a battle (800245d8), which takes the picture origin from its +7c record, and the task has none.");
+                task.Place.Origin = (BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0xe)), BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0x10)));
+            }
+        }
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
         NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)

@@ -24,8 +24,9 @@ public enum BattleEntryBlend : byte { Opaque, Add, Average }
 /// sin(phase + 2 d), phase 700 + a0 n, amplitude 400 + 80 n until frame 67 and then darkens by 18 per frame, and
 /// approaches by 3c per frame.</item>
 /// </list>
-/// Retail seeds the standard pieces from the C library generator's running state; this takes the seed explicitly and
-/// uses the same generator. SquareRoot0's table approximation is replaced by the exact root (at most 0.2% apart).</summary>
+/// The standard pieces draw from the kernel generator rand() (8003fa38) at its running state: the caller hands in the
+/// campaign's one generator (<see cref="XenoWorld.NextRandom"/>). SquareRoot0's table approximation is replaced by the
+/// exact root (at most 0.2% apart).</summary>
 public sealed class BattleEntryTransition
 {
     public const int SourceHz=30, Width=320, Height=224;
@@ -62,11 +63,11 @@ public sealed class BattleEntryTransition
     private readonly int[] _distance;
     private int _brightness, _phase, _amplitude, _step, _depth, _buffer;
     private readonly byte[] _clear=new byte[2];
-    private uint _random;
+    private readonly Func<int> _random;
 
-    public BattleEntryTransition(BattleEntryMode mode, uint seed)
+    public BattleEntryTransition(BattleEntryMode mode, Func<int> random)
     {
-        Mode=mode; _random=seed;
+        Mode=mode; _random=random;
         bool standard=mode is BattleEntryMode.Encounter or BattleEntryMode.Scripted, tiles=mode is BattleEntryMode.Zoom or BattleEntryMode.Fade;
         if (!standard && !tiles && mode is not (BattleEntryMode.Bulge or BattleEntryMode.Ripple)) throw new ArgumentOutOfRangeException(nameof(mode));
         int columns=tiles?10:20, rows=tiles?7:14, cell=tiles?32:16;
@@ -141,7 +142,7 @@ public sealed class BattleEntryTransition
         new(_px[index],_py[index],_pz[index],_rx.Length==0?(short)0:_rx[index],_ry.Length==0?(short)0:_ry[index],_rz.Length==0?(short)0:_rz[index],_shade0[index],_shade1[index]);
     private void Local(int corner,int x,int y,int u,int v) { _localX[corner]=(short)x; _localY[corner]=(short)y; U[corner]=u; V[corner]=v; }
     /// <summary>The C library generator at 8003fa38.</summary>
-    private int Random() { _random=_random*1103515245+12345; return (int)(_random>>16&0x7fff); }
+    private int Random()=>_random();
     private static byte Saturate(int value)=>(byte)Math.Clamp(value,0,255);
     private static int Drag(int value)=>value-((value<0?value+15:value)>>4);
 

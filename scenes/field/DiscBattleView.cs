@@ -14,7 +14,7 @@ namespace Xeno;
 /// (<see cref="BattleArenaSource"/> → <see cref="FieldDiscDocument.BuildArena"/> → <see cref="FieldScene.LoadField"/>), the
 /// encounter built from the disc decoders and the live campaign (<see cref="BattleEncounter.FromDisc"/>), each combatant drawn
 /// by the one sprite-bank decoder (party: directory 45, <see cref="BattleSprites"/>; enemies: the set's roster,
-/// <see cref="EnemySpriteRoster"/>), and the typed combat rules ticked at the battle's 60 Hz with the player's buttons.
+/// <see cref="EnemySpriteRoster"/>), and the typed combat rules ticked once per drawn battle frame (<see cref="Clock"/>) with the player's buttons.
 /// Enemies decide through the enemy AI interpreter (<see cref="EnemyAiInterpreter"/>); actions play their drawings on the
 /// battle effect interpreter (<see cref="Xeno.Battle.BattlePlayback"/>). A formation with an event program runs it in the
 /// battle event interpreter at retail's call sites (<see cref="BattleEncounter.AdvanceEvent"/>) with the engine routines of
@@ -25,7 +25,7 @@ public partial class DiscBattleView : Node3D
 {
     /// <summary>Battle frames a lost battle runs after its music fade starts (801e211c).</summary>
     public const int DefeatFrames = 2;
-    /// <summary>The battle's frame rate: the battle loop runs every vertical blank.</summary>
+    /// <summary>The vertical blank rate the battle's clock counts in (<see cref="Clock"/>); a drawn frame lasts one or more.</summary>
     public const int BattleHz = 60;
     public FieldScene Field = null!;
     public BattleEncounter Encounter = null!;
@@ -108,6 +108,10 @@ public partial class DiscBattleView : Node3D
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, encounters, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry, arena.ModelParts);
+            // The combatants' sprite records as 800ba984 made them (checks: retail_sprite_draw_cases.py --creation).
+            for (int made = 0; made < Playback.Sprites.Length; made++)
+                if (Playback.Sprites[made] is { } t)
+                    GD.Print($"XENO_BATTLE_SPRITE_MADE slot={made} 2c={t.U16(0x2c):x} scale={t.ObjectS16(6):x},{t.ObjectS16(8):x},{t.ObjectS16(0xa):x} 3c={t.U32(0x3c):x} 82={t.U16(0x82):x} 78={t.U32(0x78):x} b0={t.U8(0xb0):x} animation={t.Animation}");
             Playback.Vm.PictureSlots = world.PictureSlots; LoadTimings.Lap("encounter_playback");
             // The GTE's DQA / DQB (FLAG bit 15 of the battle's entries): InitGeom's, from the battle module's set-up (8001b894),
             // whichever scene launched the battle.
@@ -323,37 +327,47 @@ public partial class DiscBattleView : Node3D
     }
     private static readonly object SoundResident = new();
 
-    /// <summary>One battle frame, in one order: the player's buttons (one edge variable, <see cref="_pressed"/>), the scene's
-    /// presentation clock, the event host's frame (a confirm press drives the event dialogue), then the event slice while the
-    /// battle loop called the event (opening, call sites), else battle end (closing run, result program) or one tick of the
-    /// typed rules; the action playback; the scene shake task (800b3358); the camera (800bbab8) and the interface.</summary>
+    /// <summary>The battle's one clock (<see cref="BattleFrameClock"/>): blanks per drawn frame and update passes.</summary>
+    public Xeno.Battle.BattleFrameClock Clock { get; } = new();
+    /// <summary>The blanks the frame last run lasts (the title loop runs the next <see cref="Tick"/> after them); a frame
+    /// the screen warp holds is one blank of its own VSync loop.</summary>
+    public int FrameVblanks => Playback.Vm.ScreenWarp != null ? 1 : Clock.FrameVblanks;
+
+    /// <summary>One drawn battle frame (800be790 and the battle loop's work before it), in one order: the player's buttons
+    /// (one edge variable, <see cref="_pressed"/>), the event host's frame (a confirm press drives the event dialogue), then
+    /// the event slice while the battle loop called the event (opening, call sites), else battle end (closing run, result
+    /// program) or one tick of the typed rules; the action playback with its update passes (<see cref="BattleFrameClock.Passes"/>:
+    /// the effect tasks, fader and shake once per vertical blank, each catch-up pass after a camera update); the camera
+    /// (800bbab8), the interface (its HUD ticks once per blank) and the event's OP2B counters (once per blank in HUD
+    /// mode 2). The frame's elapsed blanks (<see cref="Cost"/>) end it.</summary>
     public void Tick(int buttons)
     {
         _pressed = buttons & ~_held; _held = buttons;
         // c3 54's screen warp runs a VSync loop of its own inside the opcode: the battle frame waits for it.
         if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
         EndWarp();
+        int passes = Clock.Passes;
+        if (Encounter.Event is { } ev) ev.ClockCountsWaits = true;
         // The warp ran inside a task's step (c3 54): the battle frame it stopped goes on with the rest of the effect tasks and
         // the frame's other work, then draws.
         if (Playback.Vm.FrameHeld)
         {
-            Playback.Frame();
+            Playback.Frame(Clock, CatchUpCamera);
             if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
-            PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
-            if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
+            EndFrame();
             return;
         }
-        // The battle's drawn frame (800716d8 draws before each event slice and in every loop pass): the scene's one
-        // presentation clock steps once per battle frame (sprite animations, screen effect, dialogue reveal).
-        Field.AdvancePresentation();
+        // The scene's presentation clock (screen colour effects: the fader task 800b36bc and the scene shake run in the
+        // update list) steps once per vertical blank.
+        for (int pass = 0; pass < passes; pass++) Field.AdvancePresentation();
         Host.Frame(_pressed);
         // A host routine that draws frames inside itself (800be790 from the voice wait) holds the loop: tasks, camera, view only.
-        if (Host.Holding) Playback.Frame();
-        else if (Encounter.AdvanceEvent()) Playback.Frame();
+        if (Host.Holding) Playback.Frame(Clock, CatchUpCamera);
+        else if (Encounter.AdvanceEvent()) Playback.Frame(Clock, CatchUpCamera);
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.
-            PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface(); Close(); return;
+            PresentFrame(); Clock.End(Xeno.Battle.BattleFrameCost.Elapsed(Encounter.State)); Close(); return;
         }
         else
         {
@@ -367,12 +381,34 @@ public partial class DiscBattleView : Node3D
             }
             // The current action's drawing runs on the battle effect interpreter; its receipt is acknowledged when the drawing
             // ends. An opcode or state the interpreter does not have yet stops the battle with its name and address.
-            else Playback.Frame();
+            else Playback.Frame(Clock, CatchUpCamera);
         }
         // A c3 54 in this frame: its loop's first frame is what the screen shows next.
         if (Playback.Vm.ScreenWarp != null) { HoldWarpFrame(); return; }
-        PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera(); PresentInterface();
+        EndFrame();
+    }
+
+    private void EndFrame()
+    {
+        PresentFrame();
         if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
+        Clock.End(Xeno.Battle.BattleFrameCost.Elapsed(Encounter.State));
+    }
+
+    /// <summary>The frame's view: the Gears' poses, effects and drawings, the camera's last update of the frame with the
+    /// scene shake, the interface with its HUD ticks, and the event's OP2B counters (8008a3ec in HUD mode 2) once per blank.</summary>
+    private void PresentFrame()
+    {
+        PoseGears(); PresentEffects(); PresentDrawings(); Camera.StepShake(); AdvanceCamera();
+        _hudTicks = Clock.HudTicks; PresentInterface();
+        if (Encounter.Event is { } ev && Encounter.State.Script is { CameraMode: 2 })
+            for (int tick = 0; tick < _hudTicks; tick++) ev.Tick();
+    }
+
+    /// <summary>A catch-up pass's camera update (800be8ec): the scene shake's step and 800bbab8.</summary>
+    private void CatchUpCamera()
+    {
+        Camera.StepShake(); ReadCameraSubjects(); Playback.UpdateCamera();
     }
 
     /// <summary>Checks only: each queued action's receipt is acknowledged as soon as it is requested, without drawing it (as the
@@ -409,14 +445,14 @@ public partial class DiscBattleView : Node3D
             }
             if (state.Phase == BattlePhase.Escaped)
             {
-                // A battle tick is half a frame: 0x28 frames are 0x50 ticks.
+                // The fader runs 0x28 * 2 task steps (one per blank); the battle steps 0x28 drawn frames.
                 if (_leaveTicks == 0 && Field.SetScreenColorEffect(new(1, 1, 1, 1), 0x28 * 2, CanvasItemMaterial.BlendModeEnum.Sub) != Error.Ok) throw new InvalidOperationException("Cannot present the escape fader.");
-                if (_leaveTicks++ < 0x28 * 2) return;
+                if (_leaveTicks++ < 0x28) return;
             }
             var finalized = Encounter.FinalizeResults(); if (!finalized.Succeeded) throw new InvalidOperationException(finalized.Error);
             Exit = Encounter.Exit; _finalized = true; _leaveTicks = 0;
         }
-        if (Exit == BattleExit.GameOver && _leaveTicks++ < DefeatFrames * 2) return;
+        if (Exit == BattleExit.GameOver && _leaveTicks++ < DefeatFrames) return;
         GetNode<TitleLoop>("/root/TitleLoop").DiscBattleReturned(Exit);
     }
     /// <summary>The finished battle's result byte (800594d0).</summary>

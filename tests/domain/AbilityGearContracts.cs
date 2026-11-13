@@ -38,7 +38,7 @@ internal static class AbilityGearContracts
             gears.RequestAbility(ability);
             for (; frames < 1200; frames++)
             {
-                playback.Frame(); if ((frames & 1) == 0) playback.UpdateCamera();   // as the drawn battle host steps them
+                playback.Frame(); playback.UpdateCamera();   // as the drawn battle host steps them
                 if (gears.Controllers[Xeno.Battle.BattleGears.AbilitySlot] != null) { seenFrames++; model ??= $"{gears.Rigs[Xeno.Battle.BattleGears.AbilitySlot]!.Resource - 0x100}"; }
                 else if (seenFrames > 0) released = true;
                 if (frames > 4 && playback.Vm.CountedTasks == 0 && playback.Vm.Tasks.Count <= 1 && (seenFrames == 0 || released)) break;

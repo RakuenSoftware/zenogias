@@ -33,6 +33,7 @@ window/hdr/request_hdr_output=true
 driver/threads/thread_model=1
 rendering_device/driver.windows="d3d12"
 viewport/hdr_2d=true
+wol/display_space_blending=true
 renderer/rendering_method="forward_plus"
 renderer/rendering_method.mobile="mobile"
 textures/vram_compression/compress_with_gpu=false

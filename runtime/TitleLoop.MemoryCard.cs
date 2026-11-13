@@ -33,9 +33,14 @@ public partial class TitleLoop
     {
         var path = SlotPath(slot);
         if (!File.Exists(path)) throw new IOException("This save slot is empty.");
-        var file = File.ReadAllBytes(path);
+        return ReadCard(File.ReadAllBytes(path), DiscFieldView.Discs(DiscRoot).Disc(1));
+    }
+
+    /// <summary>801cb304's restore of one card block: the sum checked (801cb71c), the record restored over New Game's
+    /// (801e4d10) with every held Gear recalculated from its parts; play time from data word 0.</summary>
+    public static XenoWorld ReadCard(byte[] file, XenoDisc disc)
+    {
         if (file.Length != XenoMemoryCard.FileSize) throw new InvalidDataException("A Xenogears save is one 0x2000-byte card block.");
-        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
         var record = XenoNewGame.StateImage(disc).AsSpan(0, XenoMemoryCard.RecordSize).ToArray();
         uint time = XenoMemoryCard.Unpack(file, record);
         var world = XenoSaveRecord.Read(record, XenoNames.Load(disc), DiscMenuCatalogs.For(disc).GearEquipment);

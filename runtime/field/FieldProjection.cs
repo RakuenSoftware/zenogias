@@ -43,6 +43,10 @@ public readonly record struct GteDepthCue(int Dqa, int Dqb)
     /// 8001b844, called at 8001b748 before the overlay's 80070f40), whatever the field or the map left.</summary>
     public static GteDepthCue Battle => InitGeom;
 
+    /// <summary>IR0 of a transform whose division gave <paramref name="n"/>: MAC0 = DQB + DQA * n (32 bits) shifted down by 12,
+    /// saturated to 0..1000h (RTPS, and RTPT's last vector).</summary>
+    public int Ir0(long n) => (int)Math.Clamp((long)unchecked((int)(Dqb + (long)Dqa * n)) >> 12, 0, 0x1000);
+
     /// <summary>The MAC0 flags of a transform whose division gave <paramref name="n"/>: bit 16 (positive overflow) and bit
     /// 15 (negative overflow) of DQB + DQA * n beyond 32 bits, bit 12 when IR0 = MAC0 &gt;&gt; 12 leaves 0..1000h.</summary>
     public uint Flags(long n)
@@ -52,9 +56,6 @@ public readonly record struct GteDepthCue(int Dqa, int Dqb)
         long ir0 = mac0 >> 12; if (ir0 is < 0 or > 0x1000) flag |= 1u << 12;
         return flag;
     }
-
-    /// <summary>IR0 of a transform whose division gave <paramref name="n"/>: (DQB + DQA * n) &gt;&gt; 12 saturated to 0..1000h.</summary>
-    public int Ir0(long n) => (int)Math.Clamp((Dqb + (long)Dqa * n) >> 12, 0, 0x1000);
 
     /// <summary>FLAG bit 15 of an RTPS whose SZ3 is <paramref name="sz3"/> (0..ffffh) with projection distance <paramref name="h"/>.</summary>
     public bool NegativeOverflow(int sz3, int h) => (Flags(FieldProjection.Divide(h, sz3)) & 0x8000) != 0;

@@ -101,7 +101,14 @@ public sealed partial class XenoFieldHost
         // Every model record draw skips a primitive whose NCLIP (MAC0 of its first three corners) is not positive (blez,
         // e.g. 8002e1a4..8002e1ac, 8002f070..8002f078): back faces are not drawn.
         var screen = new Rect2(new Vector2((-0x400 - 160) / 160f, (112 - 0x3ff) / 112f), new Vector2((0x3ff + 0x400) / 160f, (0x3ff + 0x400) / 112f));
-        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true);
+        // Every model routine (e.g. 8002e5a4..8002e5dc) then draws a primitive only if some corner's packed SXY is below
+        // 800500fc (y < its high half) and some corner's SX (as an unsigned halfword) is below 800500f8; the field sets them
+        // to 140h and (f0h - 1) << 16 (80072118 -> 8002dff0): x 0..13fh, y 0..eeh. A big primitive whose corners all lie
+        // above or below the screen is not drawn even where it covers it (an outer wall just in front of the eye).
+        var touch = new Rect2(new Vector2(-1, -1), new Vector2(0x140 / 160f, 0xef / 112f));
+        // 80075878..800758b4: the drawn list starts at slot 800b21d4 of each table (AddPrims of entries 800b21d4..0): a primitive
+        // filed past it is never drawn.
+        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true, LastEntry: Math.Max(0, Control.DrawBoundary), Touch: touch);
         if (Scene.OrderingTable != table && Scene.SetOrderingTable(table) != Error.Ok) throw new InvalidOperationException("The field's ordering table was refused.");
         // The field draws into VRAM's 15-bit frame buffer (the oracle's frame is those words, 5 bits a channel shown as v << 3):
         // a written colour keeps its top 5 bits a channel (e.g. a texel modulated to 11 shows 8).
@@ -114,9 +121,10 @@ public sealed partial class XenoFieldHost
             int flags = actor < vm.Entities.Length ? vm.Entities[actor].ObjectFlags : row.Flags;
             int column = cued ? ((flags & 0x10) != 0 ? 5 : 4) : (flags & 0xc) != 0 ? 1 : (flags & 0x4000) != 0 ? 3 : (flags & 0x10) != 0 ? 2 : 0;
             var order = column switch { 2 or 5 => Wol.Engine.World.ModelOrder.Farthest, 3 => Wol.Engine.World.ModelOrder.Nearest, _ => Wol.Engine.World.ModelOrder.Average };
-            // Flags 0x8000: the second table 800c426c + 0x40d0 (80075168..80075190), linked whole into slot 800b21d4 of the first
-            // (80075878..80075898): its own entries in order, all within that slot.
-            Vector2? layer = (flags & 0x8000) != 0 ? new Vector2(Control.DrawBoundary, 1 / 8192f) : null;
+            // Flags 0x8000: the second table 800c426c + 0x40d0 (80075168..80075190). AddPrims (80043b84) puts the second table's entries 800b21d4..0 at the head of the first's slot 800b21d4: all of them
+            // are drawn before that slot's own primitives, so the scene stands them past it, one entry apart in their own order
+            // (entry b at 800b21d4 + 1 + b), behind every drawn entry of the first table.
+            Vector2? layer = (flags & 0x8000) != 0 ? new Vector2(Control.DrawBoundary + 1, 1) : null;
             if (_objectOrders.TryGetValue(actor, out var known) && known == (order, layer)) continue;
             var result = Scene.SetModelOrder(Id(actor), order, layer);
             // An object without a model view (no model, or none drawn yet) or whose model has no primitives keeps none.
