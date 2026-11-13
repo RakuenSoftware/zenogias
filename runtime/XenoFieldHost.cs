@@ -629,7 +629,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 bool drawn = (flags & 0x20) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
+        ObjectPassLinks();
         ObjectPassTurns();
+        ObjectPassOrders();
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {

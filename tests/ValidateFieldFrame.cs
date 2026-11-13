@@ -30,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, traceObjects = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, traceObjects = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1; var hideActors = new List<string>(); var depthActors = new List<string>(); var paintActors = new List<string>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -48,6 +48,9 @@ public partial class ValidateFieldFrame : Node
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--trace-particles") traceParticles = true;
                 else if (arg == "--trace-objects") traceObjects = true;
+                else if (arg.StartsWith("--depth-actors=", StringComparison.Ordinal)) depthActors.AddRange(arg[15..].Split(','));
+                else if (arg.StartsWith("--paint-actors=", StringComparison.Ordinal)) paintActors.AddRange(arg[15..].Split(','));
+                else if (arg.StartsWith("--hide-actors=", StringComparison.Ordinal)) hideActors.AddRange(arg[14..].Split(','));
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
             }
@@ -94,7 +97,43 @@ public partial class ValidateFieldFrame : Node
                 {
                     var meshes = node.FindChildren("*", "MeshInstance3D", true, false); int shown = 0; var box = new Aabb();
                     foreach (var child in meshes) if (child is MeshInstance3D mesh && mesh.IsVisibleInTree() && mesh.Mesh != null) { box = shown == 0 ? mesh.GlobalTransform * mesh.GetAabb() : box.Merge(mesh.GlobalTransform * mesh.GetAabb()); shown++; }
-                    GD.Print($"FIELD_FRAME_OBJECT frame={done} actor={name} visible={node.IsVisibleInTree()} at={node.GlobalPosition} meshes={meshes.Count} shown={shown} box={box.Position}+{box.Size} screen={view.Field.Camera.UnprojectPosition(node.GlobalPosition) / 3} behind={view.Field.Camera.IsPositionBehind(node.GlobalPosition)}");
+                    GD.Print($"FIELD_FRAME_OBJECT frame={done} actor={name} order={view.Field.ModelOrderOf(name)} scale={view.Host.Camera.WorldScale} visible={node.IsVisibleInTree()} at={node.GlobalPosition} meshes={meshes.Count} shown={shown} box={box.Position}+{box.Size} screen={view.Field.Camera.UnprojectPosition(node.GlobalPosition) / 3} behind={view.Field.Camera.IsPositionBehind(node.GlobalPosition)}");
+                }
+                if (traceObjects) foreach (string traced in new[] { "6", "7" }) if (view.Field.Actors.TryGetValue(traced, out var tracedNode))
+                    foreach (var child in tracedNode.FindChildren("*", "MeshInstance3D", true, false)) if (child is MeshInstance3D shownMesh && shownMesh.Mesh != null)
+                        for (int surface = 0; surface < shownMesh.Mesh.GetSurfaceCount(); surface++)
+                        {
+                            var active = shownMesh.GetActiveMaterial(surface);
+                            string texture = active is StandardMaterial3D std ? $"std tex={std.AlbedoTexture?.GetSize()} opaque={(std.AlbedoTexture?.GetImage() is { } img ? CountOpaque(img) : "-")} transp={std.Transparency} shading={std.ShadingMode} albedo={std.AlbedoColor}" : active is ShaderMaterial sm ? $"shader {sm.Shader?.Code.Length} tex={(sm.GetShaderParameter("albedo_texture").AsGodotObject() as Texture2D ?? sm.GetShaderParameter("texture_albedo").AsGodotObject() as Texture2D)?.GetSize()} opaque={((sm.GetShaderParameter("albedo_texture").AsGodotObject() as Texture2D)?.GetImage() is { } simg ? CountOpaque(simg) : "-")} textured={sm.GetShaderParameter("textured")} albedo={sm.GetShaderParameter("albedo_color")} back={sm.GetShaderParameter("light_back")}" : "none";
+                            var arrays = shownMesh.Mesh.SurfaceGetArrays(surface); var colours = arrays[(int)Mesh.ArrayType.Color].AsColorArray();
+                            var firstVertex = shownMesh.GlobalTransform * arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array()[0]; var camNode = view.Field.Camera;
+                            GD.Print($"FIELD_FRAME_SURFACE_POINT actor={traced} at={firstVertex} screen={camNode.UnprojectPosition(firstVertex)} frustum={camNode.IsPositionInFrustum(firstVertex)} cam={camNode.GlobalPosition} fwd={-camNode.GlobalTransform.Basis.Z} far={camNode.Far} near={camNode.Near} fov={camNode.Fov} proj={camNode.Projection} size={camNode.Size} offset={camNode.FrustumOffset} global_mesh={shownMesh.GlobalTransform}");
+                            GD.Print($"FIELD_FRAME_SURFACE actor={traced} surface={surface} vertices={arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length} colour0={(colours.Length > 0 ? colours[0] : default)} {texture}");
+                        }
+                if (traceObjects && view.Field.OrderingTable is { } table) foreach (var (name, node) in view.Field.Actors)
+                {
+                    var order = view.Field.ModelOrderOf(name); if (order == Wol.Engine.World.ModelOrder.Depth) continue;
+                    foreach (var child in node.FindChildren("*", "MeshInstance3D", true, false))
+                    {
+                        if (child is not MeshInstance3D mesh || mesh.Mesh is not ArrayMesh arrays) continue;
+                        var cam = view.Field.Camera; var mv = cam.GlobalTransform.AffineInverse() * mesh.GlobalTransform; var proj = cam.GetCameraProjection();
+                        int prims = 0, refused = 0; float lo = float.MaxValue, hi = float.MinValue;
+                        for (int surface = 0; surface < arrays.GetSurfaceCount(); surface++)
+                        {
+                            var a = arrays.SurfaceGetArrays(surface); var c1 = a[(int)Mesh.ArrayType.Custom1].AsFloat32Array(); var c2 = a[(int)Mesh.ArrayType.Custom2].AsFloat32Array(); var c3 = a[(int)Mesh.ArrayType.Custom3].AsFloat32Array();
+                            for (int v = 0; v + 2 < c1.Length / 4; v += 3)
+                            {
+                                Vector3[] corners = [new(c1[v * 4], c1[v * 4 + 1], c1[v * 4 + 2]), new(c1[v * 4 + 3], c2[v * 4], c2[v * 4 + 1]), new(c2[v * 4 + 2], c2[v * 4 + 3], c3[v * 4]), new(c3[v * 4 + 1], c3[v * 4 + 2], c3[v * 4 + 3])];
+                                bool tri = corners[2] == corners[3]; bool bad = false; var sz = new float[4];
+                                for (int k = 0; k < 4; k++) { var p = mv * corners[k]; sz[k] = MathF.Floor(-p.Z * table.DepthPerUnit); var clip = proj * new Vector4(p.X, p.Y, p.Z, 1); var n = new Vector2(clip.X, clip.Y) / clip.W; if (sz[k] < 0 || sz[k] > 65535 || MathF.Abs(p.X * table.DepthPerUnit) > table.Lateral || MathF.Abs(p.Y * table.DepthPerUnit) > table.Lateral || clip.W <= 0 || !table.Screen.HasPoint(n)) bad = true; }
+                                if (tri) sz[3] = sz[2];
+                                float ord = order == Wol.Engine.World.ModelOrder.Average ? (tri ? MathF.Floor((sz[0] + sz[1] + sz[2]) * table.Weight3) : MathF.Floor((sz[0] + sz[1] + sz[2] + sz[3]) * table.Weight4)) : order == Wol.Engine.World.ModelOrder.Farthest ? MathF.Floor(MathF.Max(MathF.Max(sz[0], sz[1]), MathF.Max(sz[2], sz[3])) * table.ExtremeWeight) : MathF.Floor(MathF.Min(MathF.Min(sz[0], sz[1]), MathF.Min(sz[2], sz[3])) * table.ExtremeWeight);
+                                float depth = MathF.Floor(ord / table.OrderPerEntry) * table.EntryDepth;
+                                prims++; if (bad) refused++; else { lo = MathF.Min(lo, depth); hi = MathF.Max(hi, depth); }
+                            }
+                        }
+                        GD.Print($"FIELD_FRAME_ORDER frame={done} actor={name} order={order} triangles={prims} refused={refused} depth={lo}..{hi} near={cam.Near} far={cam.Far} unit={table.DepthPerUnit} entry={table.EntryDepth}");
+                    }
                 }
                 if (traceParticles) foreach (var d in view.Host.ParticleGroups.Drawn)
                     GD.Print($"FIELD_FRAME_PARTICLE frame={done} group={d.Group} bank={d.Bank} index={d.Index} entry={d.Entry} rgb={d.Packet.R},{d.Packet.G},{d.Packet.B} xy0={d.Packet.X0},{d.Packet.Y0} xy3={d.Packet.X3},{d.Packet.Y3} xy1={d.Packet.X1},{d.Packet.Y1} xy2={d.Packet.X2},{d.Packet.Y2} uv={string.Join(",", d.Particle.Texels)} blend={d.Blend}");
@@ -104,6 +143,9 @@ public partial class ValidateFieldFrame : Node
                 bool effectShown = view.Field.ScreenEffect?.Visible ?? false;
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = false;
                 if (hideParticles) view.Host.ParticlesHidden = true;
+                foreach (string kept in depthActors) view.Field.SetModelOrder(kept, Wol.Engine.World.ModelOrder.Depth);
+                foreach (string painted in paintActors) if (view.Field.Actors.TryGetValue(painted, out var paintedNode)) foreach (var child in paintedNode.FindChildren("*", "MeshInstance3D", true, false)) if (child is MeshInstance3D paintedMesh) paintedMesh.MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(1, 0, 0), CullMode = BaseMaterial3D.CullModeEnum.Disabled, NoDepthTest = true };
+                foreach (string hidden in hideActors) if (view.Field.Actors.TryGetValue(hidden, out var hiddenNode)) hiddenNode.Visible = false;
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage();
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);

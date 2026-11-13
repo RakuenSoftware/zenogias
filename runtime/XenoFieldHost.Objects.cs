@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using Godot;
+using Wol.Engine.World;
 using Xeno.Field;
 
 namespace Xeno;
@@ -41,6 +42,78 @@ public sealed partial class XenoFieldHost
             }
             else drawn = PsxGte.MulMatrix(roll.Value, PsxGte.ScaleMatrix(own, scale, scale, scale));
             node.Basis = SceneBasis(Multiply(Inverse(view.Value), Rotation(drawn)));
+        }
+    }
+
+    /// <summary>Linked objects' model views with the local transform they had before the link.</summary>
+    private readonly Dictionary<int, (Node3D View, Transform3D Local)> _linkedObjects = new();
+
+    /// <summary>
+    /// A model object linked to another actor (script entity +0x75, f9; 0xff none) and drawn on no rig record (+0x128 0xffff)
+    /// takes the object pass's whole matrix 80074c74..80074d24: field entity +0x2c = the linked actor's +0x2c times its own
+    /// model matrix +0xc (8004931c), so its place and turn are taken in the linked actor's frame
+    /// (<see cref="FieldInterpreter.ActorWholeMatrix"/>), whether or not the linked actor is drawn. The actor's node keeps its
+    /// own place (the script's words read back from it); its model view is placed at that whole matrix every frame, and goes
+    /// back to its own local transform when the link is cleared.
+    /// </summary>
+    private void ObjectPassLinks()
+    {
+        if (SceneData is not { } data || Interpreter is not { } vm) return;
+        for (int actor = 0; actor < data.Archive.ObjectsCount && actor < vm.Entities.Length; actor++)
+        {
+            var row = data.Archive.Object(actor); var words = Actor(actor);
+            bool linked = !row.Sprite && words.Linked != 0xff && words.RigRecord == 0xffff;
+            if (!linked)
+            {
+                if (_linkedObjects.Remove(actor, out var was) && GodotObject.IsInstanceValid(was.View)) was.View.Transform = was.Local;
+                continue;
+            }
+            if (!Scene.Actors.TryGetValue(Id(actor), out var node) || FirstModelView(node) is not { } view) continue;
+            if (!_linkedObjects.ContainsKey(actor)) _linkedObjects[actor] = (view, view.Transform);
+            var whole = vm.ActorWholeMatrix(actor);
+            var scene = new Transform3D(SceneBasis(Rotation(whole)), new Vector3(whole.TX / 64f, -whole.TY / 64f, whole.TZ / 64f));
+            view.Transform = node.Transform.AffineInverse() * scene * new Transform3D(Basis.Identity, _linkedObjects[actor].Local.Origin);
+        }
+        static Node3D? FirstModelView(Node3D node) { foreach (var child in node.GetChildren()) if (child is ModelInstance model) return model; return null; }
+    }
+
+    private readonly Dictionary<int, Wol.Engine.World.ModelOrder> _objectOrders = new();
+
+    /// <summary>
+    /// The object pass links every primitive of a drawn model into the ordering table 800c426c + 0xcc (80075140..80075194,
+    /// 8002c700 with the object's draw column +0x12), and the GPU draws the table far entry first. The column (80073e38)
+    /// chooses the entry: columns 0, 1 and 4 file a primitive by its average depth (AVSZ3 / AVSZ4 with ZSF3 0x155 / ZSF4 0x100,
+    /// set by 80048bf4..80048c04, e.g. 8002ef0c), shifted by 80050100 (2: 8002f0a0..8002f0a4); columns 2 and 5 by its
+    /// farthest corner (max SZ1..SZ3 shifted by 80050100 + 2: 8002e600..8002e62c, 8002f278..8002f2a8); column 3 by its nearest
+    /// (8002ea6c..8002ea98). The column is 4 / 5 (flags 0x10) while the depth cue 800b218e is set, else 1 for flags &amp; 0xc,
+    /// 3 for 0x4000, 2 for 0x10, 0 otherwise. The scene places each primitive at its entry's depth (FieldScene's ordering
+    /// table): SZ is the view depth in GTE units, 64 x the world scale / 1000h per scene unit, and an entry is 16 SZ deep. A
+    /// primitive the GTE flags as an error (a corner behind the eye, too far aside or projected past the screen limits) is
+    /// not drawn.
+    /// </summary>
+    private void ObjectPassOrders()
+    {
+        if (SceneData is not { } data || Interpreter is not { } vm) return;
+        float perUnit = 64f * Math.Max(1, Camera.WorldScale) / 4096f;
+        // RTPT / RTPS set FLAG bit 31 (the draws skip the primitive: bltz FLAG, 8002f024) when a corner's SZ leaves 0..ffffh
+        // (bit 18), IR1 / IR2 leave -8000h..7fffh (bits 24, 23) or SX / SY leave -400h..3ffh (bits 14, 13); the screen offset
+        // is (160, 112) of the 320 x 224 frame, so SX -400h..3ffh is x / w -7.4 .. 5.39 and SY is y / w (up) -8.13 .. 10.14.
+        var screen = new Rect2(new Vector2((-0x400 - 160) / 160f, (112 - 0x3ff) / 112f), new Vector2((0x3ff + 0x400) / 160f, (0x3ff + 0x400) / 112f));
+        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff);
+        if (Scene.OrderingTable != table && Scene.SetOrderingTable(table) != Error.Ok) throw new InvalidOperationException("The field's ordering table was refused.");
+        bool cued = Lighting.Fog != 0;
+        for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
+        {
+            var row = data.Archive.Object(actor);
+            if (row.Sprite) continue;
+            int flags = actor < vm.Entities.Length ? vm.Entities[actor].ObjectFlags : row.Flags;
+            int column = cued ? ((flags & 0x10) != 0 ? 5 : 4) : (flags & 0xc) != 0 ? 1 : (flags & 0x4000) != 0 ? 3 : (flags & 0x10) != 0 ? 2 : 0;
+            var order = column switch { 2 or 5 => Wol.Engine.World.ModelOrder.Farthest, 3 => Wol.Engine.World.ModelOrder.Nearest, _ => Wol.Engine.World.ModelOrder.Average };
+            if (_objectOrders.TryGetValue(actor, out var known) && known == order) continue;
+            var result = Scene.SetModelOrder(Id(actor), order);
+            // An object without a model view (no model, or none drawn yet) or whose model has no primitives keeps none.
+            if (result is not (Error.Ok or Error.DoesNotExist or Error.Unavailable)) throw new InvalidOperationException($"Object {actor}: the ordering rule was refused ({result}).");
+            if (result == Error.Ok) _objectOrders[actor] = order;
         }
     }
 
