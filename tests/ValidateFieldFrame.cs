@@ -30,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, traceObjects = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -47,6 +47,7 @@ public partial class ValidateFieldFrame : Node
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : arg[14..] == "all" ? -3 : int.Parse(arg[14..]);
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--trace-particles") traceParticles = true;
+                else if (arg == "--trace-objects") traceObjects = true;
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
             }
@@ -89,6 +90,12 @@ public partial class ValidateFieldFrame : Node
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
                 if (!frames.Contains(done)) continue;
                 if (traceParticles && view.Host.Vram?.Texture(Xeno.Disc.FieldScenePictures.ParticlePicture) is { } particlePage) particlePage.GetImage().SavePng($"{capture}-particles-f{done:d4}.png");
+                if (traceObjects) foreach (var (name, node) in view.Field.Actors)
+                {
+                    var meshes = node.FindChildren("*", "MeshInstance3D", true, false); int shown = 0; var box = new Aabb();
+                    foreach (var child in meshes) if (child is MeshInstance3D mesh && mesh.IsVisibleInTree() && mesh.Mesh != null) { box = shown == 0 ? mesh.GlobalTransform * mesh.GetAabb() : box.Merge(mesh.GlobalTransform * mesh.GetAabb()); shown++; }
+                    GD.Print($"FIELD_FRAME_OBJECT frame={done} actor={name} visible={node.IsVisibleInTree()} at={node.GlobalPosition} meshes={meshes.Count} shown={shown} box={box.Position}+{box.Size} screen={view.Field.Camera.UnprojectPosition(node.GlobalPosition) / 3} behind={view.Field.Camera.IsPositionBehind(node.GlobalPosition)}");
+                }
                 if (traceParticles) foreach (var d in view.Host.ParticleGroups.Drawn)
                     GD.Print($"FIELD_FRAME_PARTICLE frame={done} group={d.Group} bank={d.Bank} index={d.Index} entry={d.Entry} rgb={d.Packet.R},{d.Packet.G},{d.Packet.B} xy0={d.Packet.X0},{d.Packet.Y0} xy3={d.Packet.X3},{d.Packet.Y3} xy1={d.Packet.X1},{d.Packet.Y1} xy2={d.Packet.X2},{d.Packet.Y2} uv={string.Join(",", d.Particle.Texels)} blend={d.Blend}");
                 // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
