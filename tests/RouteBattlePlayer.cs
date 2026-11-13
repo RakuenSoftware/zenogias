@@ -18,7 +18,7 @@ namespace Xeno.Tests;
 /// Buttons (pad word): circle 0x20 ui_accept (3-AP input, confirm), triangle 0x10 battle_medium (2 AP), square 0x80
 /// field_jump (1 AP), cross 0x40 ui_cancel (end the combo / cancel), directions ui_*.
 /// </summary>
-public sealed class RouteBattlePlayer
+public sealed partial class RouteBattlePlayer
 {
     private static readonly string[] Ring = ["ui_right", "ui_down", "ui_left", "ui_up"];
     private readonly Action<string> _log;
