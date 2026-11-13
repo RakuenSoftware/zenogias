@@ -227,6 +227,7 @@ public partial class ValidateDiscOpening : Node
             routeIndex = routeIndexStart;
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
+            var passedViews = new HashSet<ulong>();
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
             int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
@@ -285,6 +286,8 @@ public partial class ValidateDiscOpening : Node
                 }
                 int entered = IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId
                     : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null ? TitleLoop.WorldMapField : -1;
+                ulong enteredView = entered < 0 ? 0 : IsInstanceValid(loop.DiscField)
+                    ? loop.DiscField!.GetInstanceId() : loop.WorldMapView!.GetInstanceId();
                 if (entered >= 0 && entered != routeField)
                 {
                     int departed = routeField; routeField = entered;
@@ -301,9 +304,12 @@ public partial class ValidateDiscOpening : Node
                         routeIndex = next; learnField = -1; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0;
                     }
                 }
-                while (routeIndex < route.Count && route[routeIndex].Field == entered && route[routeIndex].X == PassStep)
+                // A second pass of the same field requires its actual reload. Battle returns retain the view;
+                // a same-ID field reload creates a new instance and can satisfy the next visit.
+                if (enteredView != 0 && !passedViews.Contains(enteredView) && routeIndex < route.Count && route[routeIndex].Field == entered && route[routeIndex].X == PassStep)
                 {
-                    GD.Print($"DISC_OPENING route visited field={entered} point={routeIndex} tick={tick}"); routeIndex++;
+                    GD.Print($"DISC_OPENING route visited field={entered} view={enteredView} point={routeIndex} tick={tick}");
+                    passedViews.Add(enteredView); routeIndex++;
                 }
                 if (inputWaitPoint >= 0 && inputWaitPoint != routeIndex) inputWaitPoint = -1;
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
@@ -528,7 +534,7 @@ public partial class ValidateDiscOpening : Node
                     System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{loop.DiscField.FieldId}-materials.txt"), string.Join(" ", System.Linq.Enumerable.Select(liveMesh.Materials, m => m.ToString())));
                     GD.Print($"DISC_OPENING materials dumped field={loop.DiscField.FieldId} tick={tick}");
                 }
-                if (control && routeIndex < route.Count && inputWaitPoint != routeIndex)
+                if (control && routeIndex < route.Count && inputWaitPoint != routeIndex && route[routeIndex].X != PassStep)
                 {
                     // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
                     // map position, 4096 to a unit, the world-map owner's).
