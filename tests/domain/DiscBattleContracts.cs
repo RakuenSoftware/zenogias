@@ -132,6 +132,7 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
+        var gearFeedback=new Xeno.Tests.GearPlayer.Feedback();
         var routePlayer = player ? new Xeno.Tests.RouteBattlePlayer(line => Console.WriteLine($"DISC_BATTLE_PLAYER {line}")) : null;
         int itemsUsed = 0, itemTurns = 2, listTicks = 0, ethers = 0, abilityGearFrames = 0, etherShown = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0, warpFrames = 0; string stop = ""; bool calling = false;
@@ -164,6 +165,7 @@ internal static class DiscBattleContracts
         }
         for (; ticks < 36000; ticks++, EndFrame())
         {
+            gearFeedback.Observe(encounter);
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
             if (drawing?.Vm.ScreenWarp != null) { drawing.Vm.HoldFrame(); warpFrames++; continue; }
             // Then the battle frame the warp stopped goes on (the rest of the effect tasks and of the playback's frame).
@@ -233,7 +235,7 @@ internal static class DiscBattleContracts
                 // the Gear page as a player would (GearPlayer: Booster while the tank is at least half full, Bart's Wild Smile,
                 // attack levels, learned Deathblows, Charge); on foot the player
                 // confirms the ring's command.
-                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? state[state.Cycle.Slot].Mounted ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0x20 : 0;
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? state[state.Cycle.Slot].Mounted ? Xeno.Tests.GearPlayer.Command(encounter, booster: true, feedback: gearFeedback) : 0x20 : 0;
                 if (buttons != 0) attacks++;
                 encounter.SetButtons(buttons);
             }
@@ -250,7 +252,7 @@ internal static class DiscBattleContracts
                 // tank allows, learned Deathblows, Booster while the tank is at least half full, Charge when fuel runs short;
                 // pressed on one tick, released on the next. Tapping only the weakest attack decided 62.2 by a few HP either
                 // way, by nothing but the random sequence.
-                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0;
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? Xeno.Tests.GearPlayer.Command(encounter, booster: true, feedback: gearFeedback) : 0;
                 if (buttons != 0) attacks++;
                 encounter.SetButtons(buttons);
             }

@@ -22,6 +22,7 @@ public sealed partial class RouteBattlePlayer
 {
     private static readonly string[] Ring = ["ui_right", "ui_down", "ui_left", "ui_up"];
     private readonly Action<string> _log;
+    private readonly GearPlayer.Feedback _gearFeedback=new();
     private readonly Dictionary<(int Menu, int Direction), int> _ring = new();
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
@@ -47,6 +48,7 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The button held this frame (null: none).</summary>
     public string? Step(BattleEncounter encounter)
     {
+        int known=_gearFeedback.ZeroTargets;_gearFeedback.Observe(encounter);if(known!=_gearFeedback.ZeroTargets)_log($"Gear basic zero observed targets=0x{_gearFeedback.ZeroTargets:x}");
         if (_hold > 0) { _hold--; return _button; }
         if (_rest > 0) { _rest--; return null; }
         if (!encounter.PlayerCanAct) { _tapAge++; return _tapAge % 12 < Tap ? "ui_accept" : null; }
@@ -55,7 +57,7 @@ public sealed partial class RouteBattlePlayer
         Observe(encounter);
         if (state.Cycle.Requested != _turn || state.Cycle.Slot != _turnSlot) Decide(encounter);
         // A Gear's turn: the Gear page as GearPlayer plays it (attack levels, learned Deathblows, Charge, Booster).
-        if (actor.Mounted) { int mask = GearPlayer.Command(encounter, booster: true); return mask == 0 ? null : Press(Action(mask)); }
+        if (actor.Mounted) { int mask = GearPlayer.Command(encounter, booster: true, feedback: _gearFeedback); return mask == 0 ? null : Press(Action(mask)); }
         var selection = state.Selection;
         if (selection.Stage == BattleSelectionStage.List)
         {

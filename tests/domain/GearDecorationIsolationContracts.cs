@@ -9,7 +9,7 @@ namespace Xeno.Tests.Domain;
 /// The cockpit decoration (80088b80) runs on its own generator (project owner decision 2026-11-11, docs/BOOT_RUNTIME.md):
 /// drawing it never reads or advances <c>XenoWorld.RandomSeed</c>, so battle results do not depend on how long a player
 /// stays in the command menu. Each run fights the same battle three ways with the route qualifier's Gear policy
-/// (GearCombatContracts.Policy, ordinary button edges only): without the cockpit, with the cockpit presented every tick
+/// (Xeno.Tests.GearPlayer.Command, ordinary button edges only): without the cockpit, with the cockpit presented every tick
 /// as the HUD frame does (DiscBattleView.PrepareCockpit, BattleCockpitFrame: turn reset, Update while +adh, GearCockpit.Append), and with the cockpit plus
 /// <c>wait</c> idle ticks in the menu before every press. The battle seed must be unchanged by every presented frame, and
 /// all three must end identically (phase, every slot's HP, fuel and status words, the battle seed). A control fight
@@ -43,14 +43,16 @@ internal static class GearDecorationIsolationContracts
         var world=XenoWorld.ReadSave(save);world.RandomSeed=unchecked(world.RandomSeed+(uint)run*2654435761u);
         var encounter=new BattleEncounter(world,combat,new(new XenogearsCombatRules()));var state=encounter.State;
         var decoration=new GearCockpitDecoration();var glyphs=new CockpitGlyph[GearCockpit.Capacity];long turn=-1;
+        var feedback=new Xeno.Tests.GearPlayer.Feedback();
         bool released=true;int idle=0;
         for(int tick=0;tick<400000 && state.Phase is not (BattlePhase.Victory or BattlePhase.Defeat);tick++)
         {
+            feedback.Observe(encounter);
             if(encounter.PlayerCanAct)
             {
                 if(!released){encounter.SetButtons(0);released=true;idle=0;}
                 else if(idle<wait){idle++;waited++;}
-                else{encounter.SetButtons(GearCombatContracts.Policy(encounter));released=false;}
+                else{encounter.SetButtons(Xeno.Tests.GearPlayer.Command(encounter,feedback:feedback));released=false;}
             }
             var advanced=encounter.AdvanceTick();if(!advanced.Succeeded)throw new Exception(advanced.Error);
             if(present)
