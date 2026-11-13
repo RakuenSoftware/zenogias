@@ -106,7 +106,7 @@ public static class FieldModelMeshes
             if (primitive.Environment)
             {
                 int status = Relocate(primitive.TexturePage, textureOrigin);
-                var group = Group(textures.Page(status, primitive.Clut, (0, 0, 128, 128)), "opaque", 1.0, true);
+                var group = Group(fullPages ? textures.Page(status, primitive.Clut, (0, 0, 128, 128)) : textures.PageName(status, primitive.Clut, (0, 0, 128, 128)), "opaque", 1.0, true);
                 var flat = FlatNormal(primitive);
                 for (int corner = 0; corner < 3; corner++)
                 {
@@ -129,7 +129,8 @@ public static class FieldModelMeshes
             }
             else { left = top = 0; width = height = 1; }
             if (fullPages) { left = top = 0; width = height = 256; }
-            string texture = primitive.Textured ? textures.Page(page, primitive.Clut, (left, top, width, height)) : "";
+            // Packed models (all but whole-page ones) only name their rectangles here: Pack decodes them into the atlas.
+            string texture = !primitive.Textured ? "" : fullPages ? textures.Page(page, primitive.Clut, (left, top, width, height)) : textures.PageName(page, primitive.Clut, (left, top, width, height));
             int blendMode = primitive.SemiTransparent ? page >> 5 & 3 : -1;
             string blend = blendMode < 0 ? "opaque" : BlendNames[blendMode];
             // Mode 3 adds a quarter of the source: a textured group carries it as its opacity (the add blend scales the source by
@@ -195,7 +196,7 @@ public static class FieldModelMeshes
                 positions.Add((key, x + 8, y + 8, w, h)); regions.Add(new(u, v, w, h, x, y)); x += w + 16; row = Math.Max(row, h + 16);
             }
             int height = 1 << BitLength(Math.Max(1, y + row - 1));
-            string atlas = textures.Atlas(status, clut, new(width, height, regions.ToArray()));
+            string atlas = textures.Atlas(status, clut, new(width, height, regions.ToArray()), regionPictures: false);
             foreach (var (key, px, py, w, h) in positions) packed[key] = (atlas, px, py, w, h, width, height);
         }
         foreach (var block in model.Blocks)

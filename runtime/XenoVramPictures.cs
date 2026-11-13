@@ -38,6 +38,8 @@ public sealed class XenoVramPictures
     public Xeno.Disc.PsxVram Words { get; }
     private ushort[] _words => Words.Words;
     private readonly List<Picture> _pictures = new();
+    /// <summary>The bound pictures by name (a field binds thousands of sprite frames: a rebind finds its predecessor at once).</summary>
+    private readonly Dictionary<string, Picture> _byName = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Rect2I> _copySources = new();
     private readonly Dictionary<string, Vector2I> _copyTargets = new();
     private readonly HashSet<string> _captures = new(StringComparer.Ordinal);
@@ -76,7 +78,8 @@ public sealed class XenoVramPictures
         {
             if (!textures.TryGetValue(key, out var resource) || resource.AsGodotObject() is not ImageTexture texture) throw new ArgumentException("A VRAM picture has no loaded texture: " + key);
             var reads = new List<Rect2I>(); foreach (var (x, y, width, height) in set.Reads(key)) reads.Add(new Rect2I(x, y, width, height));
-            owner.Bind(key, texture, reads.ToArray(), () => set.Render(key).Pixels);
+            // FieldDiscDocument.Texture made every picture as RGBA8 without mipmaps: no read back of its image.
+            owner.Bind(key, texture, reads.ToArray(), () => set.Render(key).Pixels, texture.GetFormat(), false);
         }
         return owner;
     }
@@ -92,8 +95,9 @@ public sealed class XenoVramPictures
     /// made (no read back of its image).</summary>
     public void Bind(string name, ImageTexture texture, Rect2I[] reads, Func<byte[]> render, Image.Format format, bool mipmaps)
     {
-        _pictures.RemoveAll(picture => picture.Name == name);
-        _pictures.Add(new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = format, Mipmaps = mipmaps, Render = render, Reads = reads });
+        if (_byName.Remove(name, out var previous)) _pictures.RemoveAll(picture => picture.Name == name || ReferenceEquals(picture, previous));
+        var bound = new Picture { Name = name, Texture = texture, PictureWidth = texture.GetWidth(), PictureHeight = texture.GetHeight(), Format = format, Mipmaps = mipmaps, Render = render, Reads = reads };
+        _pictures.Add(bound); _byName[name] = bound;
     }
 
     private static byte[] Inflate(byte[] packed)
@@ -127,7 +131,7 @@ public sealed class XenoVramPictures
             var picture = new Picture { Name = name, Texture = texture, Map = map, Depth = depth, Palette = py * Width + px, PictureWidth = width, PictureHeight = height, Format = image.GetFormat(), Mipmaps = image.HasMipmaps(),
                 Words = right > left ? new Rect2I(left, top, right - left, bottom - top) : default, Colours = depth == 2 ? default : new Rect2I(px, py, depth == 0 ? 16 : 256, 1) };
             if (depth != 2 && (py >= Height || px + picture.Colours.Size.X > Width)) throw new ArgumentException("A composed palette lies outside VRAM.");
-            composer._pictures.Add(picture);
+            composer._pictures.Add(picture); composer._byName[name] = picture;
         }
         if (offset != raw.Length) throw new ArgumentException("Installed VRAM data has unread bytes.");
         using var copies = vram["copies"].AsGodotDictionary();
@@ -166,7 +170,7 @@ public sealed class XenoVramPictures
     public bool HasMovie(string movie) => _movies.ContainsKey(movie);
     public ushort Word(int x, int y) => _words[y * Width + x];
     /// <summary>The RGBA8 pixels of a composed picture as last flushed, or null.</summary>
-    public byte[]? Pixels(string texture) { foreach (var picture in _pictures) if (picture.Name == texture) return picture.Pixels; return null; }
+    public byte[]? Pixels(string texture) => _byName.TryGetValue(texture, out var picture) ? picture.Pixels : null;
     /// <summary>Names of the live pictures that sample a word of <paramref name="area"/> (diagnostics).</summary>
     public List<string> PicturesReading(Rect2I area)
     {
@@ -180,7 +184,7 @@ public sealed class XenoVramPictures
         return names;
     }
     /// <summary>The texture a live picture updates.</summary>
-    public ImageTexture? Texture(string name) { foreach (var picture in _pictures) if (picture.Name == name) return picture.Texture; return null; }
+    public ImageTexture? Texture(string name) => _byName.TryGetValue(name, out var picture) ? picture.Texture : null;
     public IEnumerable<string> PictureNames { get { foreach (var picture in _pictures) yield return picture.Name; } }
 
     private void Decode(Picture picture)
