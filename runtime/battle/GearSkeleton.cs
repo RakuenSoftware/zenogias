@@ -54,9 +54,13 @@ public sealed class GearSkeleton
                 skeleton.Set32(record, Translation + axis * 4, pose.Translations[bone, axis]);
             }
             skeleton.Set8(record, 4, 1); skeleton.Set8(record, 5, 1);
+            // 8009edc4 / 8009edfc: +0a the record's index, +8 its object (the link's block, ffffh none).
+            skeleton.Set16(record, 0xa, record); skeleton.Set16(record, 8, rig.Bones[bone].Model & 0xffff);
         }
-        // 8009edd8: every record starts drawn (+7 = 1; timeline 7, 72 and the clone moves change it).
-        for (int record = 0; record < skeleton.Count; record++) skeleton.Set8(record, 7, 1);
+        // 8009edd8: every record starts drawn (+7 = 1; timeline 7, 72 and the clone moves change it); the root not
+        // (8009ed60: +7 = 0, +8 = ffffh).
+        for (int record = 1; record < skeleton.Count; record++) skeleton.Set8(record, 7, 1);
+        skeleton.Set16(0, 8, 0xffff);
         return skeleton;
     }
 

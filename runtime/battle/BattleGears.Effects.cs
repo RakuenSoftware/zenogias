@@ -89,10 +89,17 @@ public sealed partial class BattleGears
         var bytes = new byte[0x20];
         for (int k = 0; k < bytes.Length; k++)
         {
+            // CompMatrix 8004931c reads the rotation (+0..+11) and the low half-words of the translation (+14, +18, +1c:
+            // its MVMVA takes them as an SVECTOR); the pad +12 and the translation's high halves are not read.
+            if (k is 0x12 or 0x13 or 0x16 or 0x17 or 0x1a or 0x1b or 0x1e or 0x1f) continue;
             var b = Heap.ByteAt(at + (uint)k, out string writer);
             if (b == null || !blocks.Owns(writer))
-                throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads the matrix at skeleton +{at - blocks.Skeleton:x}h ({at - blocks.Skeleton - (uint)(s.Count * GearSkeleton.RecordSize):x}h past its block, 800ae42c / 800afc9c), byte +{k:x} in {writer}: " +
-                    (b == null ? "those bytes are not modelled." : "past the Gear's own set-up blocks, where the battle's other allocations are not modelled in retail order."));
+            {
+                string why = b != null ? "past the Gear's own set-up blocks, where the battle's other allocations are not modelled in retail order."
+                    : blocks.Blocks.Find(x => x.Owner.Name == writer) is { Owner: GearPacketMemory memory } block ? $"{memory.Why((int)(at + (uint)k - block.Address))} (block +{at + (uint)k - block.Address:x})."
+                    : "those bytes are not modelled.";
+                throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads the matrix at skeleton +{at - blocks.Skeleton:x}h ({at - blocks.Skeleton - (uint)(s.Count * GearSkeleton.RecordSize):x}h past its block, 800ae42c / 800afc9c), byte +{k:x} in {writer}: {why}");
+            }
             bytes[k] = b.Value;
         }
         short H(int o) => (short)(bytes[o] | bytes[o + 1] << 8);
