@@ -95,7 +95,7 @@ public sealed class BattlingMenu
     readonly BattlingProgram _program;
     readonly Dictionary<char,int> _lookup;
     readonly BattlingGlyph[] _glyphs;
-    readonly string[] _levels, _practice;
+    readonly string[] _levels, _practice, _gearNames;
     readonly int[] _speeds;
     readonly byte[] _rates;
     readonly short[] _unlock;
@@ -165,7 +165,7 @@ public sealed class BattlingMenu
         Require(0x8008162c,0x27bdffc0); Require(0x8008151c,0x27bdffd8); Require(0x80081d34,0x27bdffe0); Require(0x80081a44,0x3c028009);
         Require(0x8007ff70,0x27bdffe8); Require(0x80080964,0x340200ff); Require(0x800812bc,0x27bdffc8); Require(0x8007e964,0x3c038009);
         TextScale=(int)program.Word(0x800912dc);
-        _levels=Strings(0x800912f4,3); _practice=Strings(0x8009132c,14);
+        _levels=Strings(0x800912f4,3); _practice=Strings(0x8009132c,14); _gearNames=program.GearNames();
         _speeds=new int[8]; for (int index=0;index<8;index++) _speeds[index]=(int)program.Word(0x8009130c+(uint)index*4);
         _rates=program.Bytes(0x80091300,5).ToArray();
         var rules=program.RuleRecords(); _unlock=new short[BattlingProgram.GearCount];
@@ -333,7 +333,7 @@ public sealed class BattlingMenu
     /// <summary>80081d2c: one frame of program state 0.</summary>
     public void Frame(in BattlingMenuPad pad)
     {
-        _pad=pad; Glyphs.Clear(); Events.Clear();
+        _pad=pad; Glyphs.Clear(); Events.Clear(); Portraits.Clear();
         if (Capture!=0) { Events.Add(new(BattlingMenuEventKind.Backdrop)); Capture=0; }
         int menu=Current;
         if (menu==FirstGear) { GearSelect(); return; }
@@ -642,6 +642,58 @@ public sealed class BattlingMenu
         GearSelectDraw();
     }
 
+    // ---- the versus screen 8007f258 ----------------------------------------------------------------------------
+
+    /// <summary>[80092718]/[80092724]: each side's slide of its neighbours (±0x24, eased by 2); [8009271c]/[80092728] the
+    /// centre's slide (eased by 4).</summary>
+    public int FirstSlide, FirstShift, SecondSlide, SecondShift;
+
+    /// <summary>One portrait 8007f258 draws through 8007f05c(index, side, x, brightness).</summary>
+    public readonly record struct Portrait(int Gear, int Side, int X, int Brightness);
+    public readonly List<Portrait> Portraits=new();
+
+    static int Ease(int value, int step)=>value==0?0:value>0?value-step:value+step;
+
+    /// <summary>
+    /// 8007f258: a cursor that moved since the last call starts its side's slide (±0x24, the other way when it wrapped by 4
+    /// or more); the slides ease to 0 (neighbours by 2, the centre by 4); each side's centre is drawn at its slide's
+    /// brightness and, while that side's choice is open, three neighbours from the table 800912e0 (by the slide's sign);
+    /// then "VS" centred at (0xa0, 0x78) and the two names at (0x50, 0x78) and (0xf0, 0x78), each in the colour of its
+    /// player's Gear line (8007ee08; 8007ee68 for a Gear whose kernel bit 8006f978 is set, which nothing here sets), and
+    /// the colour back to white.
+    /// </summary>
+    public void VersusScreen()
+    {
+        Portraits.Clear();
+        int d=StartFirst-FirstCursor;
+        if (d!=0) { if (Math.Abs(d)>=4) d=-d; FirstSlide=FirstShift=d>0?-0x24:0x24; }
+        d=StartSecond-SecondCursor;
+        if (d!=0) { if (Math.Abs(d)>=4) d=-d; SecondSlide=SecondShift=d>0?-0x24:0x24; }
+        FirstSlide=Ease(FirstSlide,2); FirstShift=Ease(FirstShift,4); SecondSlide=Ease(SecondSlide,2); SecondShift=Ease(SecondShift,4);
+        StartFirst=FirstCursor; StartSecond=SecondCursor;
+        static int Scaled(int value)=>value*64/36;
+        var table=_program.Bytes(0x800912e0,16).ToArray();
+        short T(int row, int word)=>BinaryPrimitives.ReadInt16LittleEndian(table.AsSpan(row*8+word*2));
+        foreach (var (side,cursor,slide,shift,chosenBit) in (ReadOnlySpan<(int,int,int,int,int)>)[(0,FirstCursor,FirstSlide,FirstShift,1),(1,SecondCursor,SecondSlide,SecondShift,2)])
+        {
+            int row=slide>=0?1:0;
+            Portraits.Add(new(GearAt(cursor),side,shift,Scaled(0x24-Math.Abs(shift))));
+            if ((Chosen&chosenBit)!=0) continue;
+            Portraits.Add(new(GearAt(cursor+T(row,0)),side,T(row,3)+slide,Scaled(Math.Abs(slide))));
+            Portraits.Add(new(GearAt(cursor+T(row,1)),side,-0x24,0));
+            Portraits.Add(new(GearAt(cursor+T(row,2)),side,0x24,0));
+        }
+        TextX=0xa0; TextY=0x78; Centred("VS");
+        TextX=0x50; TextY=0x78; Highlight(FirstOnGear!=0); Centred(GearName(Gears[Wrap(FirstCursor)]));
+        TextX=0xf0; TextY=0x78; Highlight(SecondOnGear!=0); Centred(GearName(Gears[Wrap(SecondCursor)]));
+        Highlight(false);
+    }
+
+    /// <summary>8007f05c's wrap of a list index (once each way) into the list 800928ec of [80092888] Gears.</summary>
+    int Wrap(int index) { int n=Gears.Count; if (index>n-1) index-=n; if (index<0) index+=n; return index; }
+    int GearAt(int index)=>Gears[Wrap(index)];
+    string GearName(int gear)=>_gearNames[gear];
+
     /// <summary>8007fbec: the vibration lines under each Gear (only for a type-4 pad of a human player whose choice is
     /// open; otherwise the line is skipped by the cursor), the "on the Gear line" flags, and the versus screen.</summary>
     void GearSelectDraw()
@@ -669,7 +721,7 @@ public sealed class BattlingMenu
         }
         else Item(SecondGear,1).Flags|=4;
         Highlight(false);
-        Events.Add(new(BattlingMenuEventKind.Versus));
+        VersusScreen(); Events.Add(new(BattlingMenuEventKind.Versus));
     }
 
     /// <summary>800809d8: the program's own menu opens: sounds stop, the main record (3), the main and versus records'

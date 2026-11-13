@@ -93,6 +93,10 @@ class Battling(Machine):
         for address in (0x80036e4c, 0x800363f0, 0x80035734, 0x8003708c, 0x800379c8, 0x8003700c, 0x80037324, 0x800374e8):
             S.setdefault(address, ret())
         S[0x80029afc] = self.read_list
+        # 8002954c(lba, destination, bytes): a raw sector read (the field launch's portrait records, 80080644); 800289d0(n):
+        # the LBA of file n of the chosen directory.
+        S[0x8002954c] = self.raw_read
+        S[0x800289d0] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.lba(self.base + self.a(0)))
         # DrawOTagEnv 80044d48(order table, draw environment): the frame (80089190, the frame block's +0x70 head with the
         # 3-D tables linked into it); PutDrawEnv 80044da0 returns.
         S[0x80044d48] = self.draw
@@ -145,6 +149,15 @@ class Battling(Machine):
             m.mem_write(P(destination), self.file(self.base + number))
             at += 8
         m.reg_write(UC_MIPS_REG_V0, 0)
+
+    def raw_read(self, m):
+        with XenogearsDisc(self.disc_path) as d:
+            m.mem_write(P(self.a(1)), d.read(self.a(0), self.a(2)))
+        m.reg_write(UC_MIPS_REG_V0, 0)
+
+    def lba(self, index):
+        with XenogearsDisc(self.disc_path) as d:
+            return d.entries[index][0]
 
     def sound(self, name):
         def record(m):

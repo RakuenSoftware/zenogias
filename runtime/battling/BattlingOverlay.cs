@@ -166,8 +166,12 @@ public sealed partial class BattlingOverlay : IFieldWindowSink
         // 80081e6c (the screens without an arena) set black over the whole 320 x 218 screen.
         Splice();
         Link(new([0xe1000020u]));
-        Link(new([0x60000000u,0,0x140|0xdau<<16]));
+        ClearTile();
     }
+
+    /// <summary>The main loop's clear TILE (frame block +0xe8, 80089058) as the screens without an arena leave it (80081e6c):
+    /// black over the whole 320 x 218 screen.</summary>
+    public void ClearTile() => Link(new([0x60000000u,0,0x140|0xdau<<16]));
 
     /// <summary>80081100(message, line) after its change test (the menu's help event): the message renders into the line's plane (80081094: 80034eac(text, raster,
     /// 0x3f, line), the width at +0x2c, x (0x140 - width) / 2 at +0x2e) and the strip is loaded at (0x140, 0x30, 0x42,
@@ -259,10 +263,58 @@ public sealed partial class BattlingOverlay : IFieldWindowSink
         for (int i=0;i<0x1500;i++) { _fireOld[i]=_fireNew[i]; _fireImage[i]=(byte)_fireNew[i]; }
     }
 
+    // ---- the versus screen's portraits 8007f05c ---------------------------------------------------------------
+
+    /// <summary>The colour words of the portrait primitives (0x80099da8 + buffer * 0x190, ten of 0x28 bytes): a raw draw
+    /// (brightness 0x40) writes only the code byte, so the slot keeps the grey of its last modulated draw.</summary>
+    readonly uint[,] _portraitColours=new uint[2,10];
+
+    /// <summary>80080644 / 80080780 (8007efb4's rectangles): Gear i's portrait record of the picture file (data file 6, 0x1000
+    /// bytes: 128 CLUT words, then 60 x 64 8-bit texels) at (0x1a0 + 0x20 * (i / 7), 0x40 * (i % 7)), its CLUT at (0x200,
+    /// 0x1ff - i).</summary>
+    public void LoadPortraits(IEnumerable<int> gears)
+    {
+        var file=Program.DataFile(BattlingProgram.PortraitsFile);
+        foreach (int gear in gears)
+        {
+            int at=gear*0x1000;
+            if (at+0x1000>file.Length) throw new System.IO.InvalidDataException($"The Battling picture file has no portrait {gear}.");
+            var clut=new ushort[0x80]; for (int i=0;i<clut.Length;i++) clut[i]=(ushort)(file[at+i*2]|file[at+i*2+1]<<8);
+            Vram.Write(0x200,0x1ff-gear,0x80,1,clut);
+            var image=new ushort[0x1e*0x40]; for (int i=0;i<image.Length;i++) image[i]=(ushort)(file[at+0x100+i*2]|file[at+0x100+i*2+1]<<8);
+            Vram.Write(0x1a0+0x20*(gear/7),0x40*(gear%7),0x1e,0x40,image);
+        }
+    }
+
+    /// <summary>8007f05c for each portrait in call order, into 80092938: x = side's base (0x33 / 0xd3) + the slide; at
+    /// brightness 0x40 a raw POLY_FT4 60 x 64 at y 0x30, else a grey (brightness + 0x40) modulated one shrunk by
+    /// brightness / 16; texels (U, V)..(U + 0x3b, V + 0x3f) with U = image x * 2 written as a halfword (its bits above 8
+    /// carry into the v byte of the top corners, 8007f150), the record's CLUT, page GetTPage(1, 0, x &amp; 0xff80, y).</summary>
+    public void Portraits(IReadOnlyList<BattlingMenu.Portrait> portraits)
+    {
+        for (int slot=0;slot<portraits.Count;slot++)
+        {
+            var p=portraits[slot]; int gear=p.Gear;
+            int x=p.X+(p.Side!=0?0xd3:0x33);
+            int imageX=0x1a0+0x20*(gear/7), imageY=0x40*(gear%7), u=imageX*2;
+            uint uv0=(uint)(u|imageY<<8)&0xffff, uv1=(uint)((u+0x3b)|imageY<<8)&0xffff, uv2=(uint)(u|(imageY+0x3f)<<8)&0xffff, uv3=(uint)((u+0x3b)|(imageY+0x3f)<<8)&0xffff;
+            uint clut=(uint)MenuPacket.Clut(0x200,0x1ff-gear), page=(uint)MenuPacket.Page(1,0,imageX&0xff80,imageY);
+            int x0,y0,w,h; uint code;
+            if (p.Brightness==0x40) { code=0x2d000000u|_portraitColours[Buffer,slot]&0xffffff; x0=x; y0=0x30; w=0x3c; h=0x40; }
+            else
+            {
+                uint c=(uint)(p.Brightness+0x40); _portraitColours[Buffer,slot]=c|c<<8|c<<16; code=0x2c000000u|_portraitColours[Buffer,slot];
+                int s=p.Brightness>>4; x0=x+4-s; y0=0x34-s; w=0x34+2*s; h=0x38+2*s;
+            }
+            uint Xy(int px, int py)=>(uint)(px&0xffff)|(uint)(py&0xffff)<<16;
+            Link(new([code,Xy(x0,y0),clut<<16|uv0,Xy(x0+w,y0),page<<16|uv1,Xy(x0,y0+h),uv2,Xy(x0+w,y0+h),uv3]));
+        }
+    }
+
     /// <summary>8008e3cc(level, mode 0): the POLY_FT4 over the screen ((0, 0)..(0x140, 0xda), texels (0, 0)..(0x6f, 0x2a),
     /// page GetTPage(1, 1, 0x140, 0x100), CLUT (0, 0x1fd)) in colour level * 2 / 3 (raw at 0x80), semi-transparent; then the
     /// picture's first 0x2b rows loaded at (0x140, 0x100, 0x38, 0x2b) and the draw mode 800454dc(0, 1, GetTPage(0, 2, 0, 0)).</summary>
-    public void Fire(int level)
+    public void Fire(int level, int mode=0)
     {
         int colour=level*2/3;
         Link(MenuPacket.TexturedQuad([(0,0),(0x140,0),(0,0xda),(0x140,0xda)],[(0,0),(0x6f,0),(0,0x2a),(0x6f,0x2a)],
@@ -270,6 +322,8 @@ public sealed partial class BattlingOverlay : IFieldWindowSink
         var words=new ushort[0x38*0x2b];
         for (int i=0;i<words.Length;i++) words[i]=(ushort)(_fireImage[i*2]|_fireImage[i*2+1]<<8);
         Upload(0x140,0x100,0x38,0x2b,words);
+        // 8008e528..8008e590: mode 1 above level 0x80 links a semi-transparent TILE over the screen in (2 level) per channel.
+        if (mode!=0 && level>0x80) Link(new([(0x60000000u|(uint)(level*2|level<<9|level<<17))|0x02000000u,0,0x140|0xdau<<16]));
         // 8008e598..8008e5f4: the draw mode GetTPage(0, 2, 0, 0) with dithering (mode 0: no brightening tile before it).
         Link(DitheredMode(MenuPacket.Page(0,2,0,0)));
     }

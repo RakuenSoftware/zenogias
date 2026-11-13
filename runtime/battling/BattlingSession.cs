@@ -77,6 +77,7 @@ public sealed class BattlingSession
         Terrain=terrain??throw new ArgumentNullException(nameof(terrain)); _arenaPalette=arenaPalette??throw new ArgumentNullException(nameof(arenaPalette));
         Text=text; SoundOutput=sound;
         Overlay=new BattlingOverlay(program,vram,program.Disc.Executable());
+        LoadFrames=gear => (int)Math.Ceiling(program.GearFileSectors(gear)/150.0*59.94/2-1e-9)+1;
     }
 
     /// <summary>
@@ -120,7 +121,58 @@ public sealed class BattlingSession
             case BattlingRule.Practice: Match.SecondComputer=1; Match.State.GameKind=4; program=1; break;
             default: Match.SecondComputer=0; Script.StartTutorial(Match); program=7; break;
         }
-        FirstRound(program,_arenaPalette((int)request.Rule,request.OpponentGear));
+        int palette=_arenaPalette((int)request.Rule,request.OpponentGear);
+        if (request.Rule!=BattlingRule.Bout) { FirstRound(program,palette); return; }
+        // 80085750 -> 80080644(A, B): both portraits uploaded, the list cursors on the two Gears (the field's list is all 49
+        // in order, 8007eee8(0)), both chosen; the versus screen shows while player 2's Gear loads (80085264 is 0).
+        Menu.FirstCursor=Menu.StartFirst=request.PlayerGear; Menu.SecondCursor=Menu.StartSecond=request.OpponentGear; Menu.Chosen=3;
+        Overlay.LoadPortraits([request.PlayerGear,request.OpponentGear]);
+        BeginLoading(program,palette,true);
+    }
+
+    /// <summary>The frames of the outer loop while player 2's Gear file loads (80085958..80085988, one more than the read
+    /// takes, the poll's last frame included), then, with the versus screen, the four frames of 80084ae0 after it.</summary>
+    int _loadingFrames, _afterLoad, _pendingProgram, _pendingPalette;
+    bool _versus;
+    /// <summary>The loop's frames for player 2's Gear (the read starts as the loop's first poll runs): 8008509c's asynchronous
+    /// read of the stored file at double speed (CdlSetmode 0xa0, 150 sectors a second, 8002a428), one frame being two
+    /// vertical blanks at 59.94 Hz; seek and spin-up are the drive's and not modelled. A retail oracle's machine reads at
+    /// once (one frame).</summary>
+    public Func<int,int> LoadFrames;
+    public bool Loading=>_loadingFrames>0 || _afterLoad>0;
+
+    void BeginLoading(int program, int palette, bool versus)
+    {
+        _pendingProgram=program; _pendingPalette=palette; _versus=versus;
+        _loadingFrames=LoadFrames(Match.Second.Gear.Id); _afterLoad=versus?4:0;
+        GearsChanged?.Invoke(palette);
+    }
+
+    /// <summary>
+    /// One frame of the load wait: in the loop (versus screen: 80085970 the fire step, 8007f258) the draw 80084a64 (the fire,
+    /// the printer's glyphs and help lines, the splice, the clear TILE); after it 80084ae0 (the fire step, 8007f258, the
+    /// glyphs 80080d20 and the fire with its darkening TILE 8008e3cc(0xc0, 1), all in 80092938, no splice). The first
+    /// round (80085ae8) follows the last.
+    /// </summary>
+    void LoadingFrame()
+    {
+        if (_loadingFrames>0)
+        {
+            _loadingFrames--;
+            if (_versus) { Overlay.FireStep(ref Match.State.Random); Menu.VersusScreen(); Overlay.Portraits(Menu.Portraits); }
+            Overlay.MenuLoop(Menu); Menu.ClearGlyphs();
+        }
+        else
+        {
+            _afterLoad--;
+            Overlay.FireStep(ref Match.State.Random); Menu.VersusScreen(); Overlay.Portraits(Menu.Portraits);
+            Overlay.MenuDraw(Menu); Menu.ClearGlyphs();
+            Overlay.Fire(0xc0,1);
+            Overlay.ClearTile();
+        }
+        Presented?.Invoke(false);
+        Sounds?.Refresh();
+        if (!Loading) FirstRound(_pendingProgram,_pendingPalette);
     }
 
     /// <summary>The match and its script machine for two Gears (8008509c both players), bound to the fight update's
@@ -167,6 +219,7 @@ public sealed class BattlingSession
                 case BattlingMenuEventKind.StopSounds: SoundOutput?.StopAllSounds(); break;
                 case BattlingMenuEventKind.ProgramState: if (!MenuLoop) Match.Program=e.A; break;
                 case BattlingMenuEventKind.Marks: Match.First.Marks|=(BattlingFighterMarks)e.A; Match.Second.Marks|=(BattlingFighterMarks)e.A; break;
+                case BattlingMenuEventKind.Pictures: Overlay.LoadPortraits(System.Linq.Enumerable.Range(0,BattlingProgram.GearCount)); break;
                 case BattlingMenuEventKind.Exit: OptionWord=Menu.OptionWord; Match.Result=0; Finish(); return;
             }
         if (!MenuLoop) { Match.Level=Menu.Level; Match.Rounds=Menu.Rounds; Match.State.MotionSpeed=Menu.MotionSpeed; Match.Computer.PracticeBehaviour=Menu.Practice; Match.RoundNumber=Menu.RoundsStarted; }
@@ -192,7 +245,8 @@ public sealed class BattlingSession
         int program=1;
         if (tutorial) { Script.StartTutorial(Match); program=7; }
         Menu.Start=0; MenuLoop=false;
-        FirstRound(program,0);
+        // 80085264: the tutorial's load shows the menu loop's draw without the versus screen and its four frames.
+        BeginLoading(program,0,!tutorial);
     }
 
     /// <summary>The frame's draw: the pause menu (program state 0, 800849e0) draws the menu (80080d20) into 80092938; the
@@ -300,6 +354,7 @@ public sealed class BattlingSession
 
     void StepProgram(ushort first, ushort second, Span<BattlingPadSample> samples)
     {
+        if (Loading) { LoadingFrame(); return; }
         if (MenuLoop)
         {
             // 80085908: the outer loop's menu; a started mode leaves it (80092924). Every other frame (the first one on) the fire steps

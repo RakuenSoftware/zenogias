@@ -40,6 +40,8 @@ public static class BattlingDrawContracts
             // new bits; no pad types are written.
             ushort previous=0;
             session.VerticalBlanks=static _ => 0;
+            // The oracle reads files at once: the load wait is the loop's one frame.
+            session.LoadFrames=static _ => 1;
             session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,0,0); };
             session.Start(request,scenario.GetProperty("seed").GetUInt32());
             // The program start's loads (text colours, the fire's colours) belong to the first frame.
