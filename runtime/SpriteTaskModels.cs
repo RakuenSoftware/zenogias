@@ -98,6 +98,10 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
             {
                 if (scene.SetModel(actor, model) != Error.Ok) throw new InvalidOperationException($"Model actor {actor} cannot take model {model}.");
                 _shown[actor] = model;
+                // 800257b0..800257d8: the model is drawn through 8002c700 in column +42 & 4 (0 or 4), both filing each primitive by
+                // its average depth: placed so in a scene with an ordering table (the field's), as the field's objects are.
+                var ordered = scene.SetModelOrder(actor, ModelOrder.Average);
+                if (ordered is not (Error.Ok or Error.Unavailable)) throw new InvalidOperationException($"Model actor {actor}: the ordering rule was refused ({ordered}).");
             }
             var node = scene.Actors[actor]; node.Visible = true;
             scene.SetActorPosition(actor, place(task));

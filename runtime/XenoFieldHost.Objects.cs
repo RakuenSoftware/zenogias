@@ -77,7 +77,7 @@ public sealed partial class XenoFieldHost
         static Node3D? FirstModelView(Node3D node) { foreach (var child in node.GetChildren()) if (child is ModelInstance model) return model; return null; }
     }
 
-    private readonly Dictionary<int, Wol.Engine.World.ModelOrder> _objectOrders = new();
+    private readonly Dictionary<int, (Wol.Engine.World.ModelOrder Order, Vector2? Layer)> _objectOrders = new();
 
     /// <summary>
     /// The object pass links every primitive of a drawn model into the ordering table 800c426c + 0xcc (80075140..80075194,
@@ -98,8 +98,10 @@ public sealed partial class XenoFieldHost
         // RTPT / RTPS set FLAG bit 31 (the draws skip the primitive: bltz FLAG, 8002f024) when a corner's SZ leaves 0..ffffh
         // (bit 18), IR1 / IR2 leave -8000h..7fffh (bits 24, 23) or SX / SY leave -400h..3ffh (bits 14, 13); the screen offset
         // is (160, 112) of the 320 x 224 frame, so SX -400h..3ffh is x / w -7.4 .. 5.39 and SY is y / w (up) -8.13 .. 10.14.
+        // Every model record draw skips a primitive whose NCLIP (MAC0 of its first three corners) is not positive (blez,
+        // e.g. 8002e1a4..8002e1ac, 8002f070..8002f078): back faces are not drawn.
         var screen = new Rect2(new Vector2((-0x400 - 160) / 160f, (112 - 0x3ff) / 112f), new Vector2((0x3ff + 0x400) / 160f, (0x3ff + 0x400) / 112f));
-        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff);
+        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true);
         if (Scene.OrderingTable != table && Scene.SetOrderingTable(table) != Error.Ok) throw new InvalidOperationException("The field's ordering table was refused.");
         bool cued = Lighting.Fog != 0;
         for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
@@ -109,11 +111,14 @@ public sealed partial class XenoFieldHost
             int flags = actor < vm.Entities.Length ? vm.Entities[actor].ObjectFlags : row.Flags;
             int column = cued ? ((flags & 0x10) != 0 ? 5 : 4) : (flags & 0xc) != 0 ? 1 : (flags & 0x4000) != 0 ? 3 : (flags & 0x10) != 0 ? 2 : 0;
             var order = column switch { 2 or 5 => Wol.Engine.World.ModelOrder.Farthest, 3 => Wol.Engine.World.ModelOrder.Nearest, _ => Wol.Engine.World.ModelOrder.Average };
-            if (_objectOrders.TryGetValue(actor, out var known) && known == order) continue;
-            var result = Scene.SetModelOrder(Id(actor), order);
+            // Flags 0x8000: the second table 800c426c + 0x40d0 (80075168..80075190), linked whole into slot 800b21d4 of the first
+            // (80075878..80075898): its own entries in order, all within that slot.
+            Vector2? layer = (flags & 0x8000) != 0 ? new Vector2(Control.DrawBoundary, 1 / 8192f) : null;
+            if (_objectOrders.TryGetValue(actor, out var known) && known == (order, layer)) continue;
+            var result = Scene.SetModelOrder(Id(actor), order, layer);
             // An object without a model view (no model, or none drawn yet) or whose model has no primitives keeps none.
             if (result is not (Error.Ok or Error.DoesNotExist or Error.Unavailable)) throw new InvalidOperationException($"Object {actor}: the ordering rule was refused ({result}).");
-            if (result == Error.Ok) _objectOrders[actor] = order;
+            if (result == Error.Ok) _objectOrders[actor] = (order, layer);
         }
     }
 

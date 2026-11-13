@@ -128,7 +128,8 @@ public partial class ValidateFieldFrame : Node
                                 for (int k = 0; k < 4; k++) { var p = mv * corners[k]; sz[k] = MathF.Floor(-p.Z * table.DepthPerUnit); var clip = proj * new Vector4(p.X, p.Y, p.Z, 1); var n = new Vector2(clip.X, clip.Y) / clip.W; if (sz[k] < 0 || sz[k] > 65535 || MathF.Abs(p.X * table.DepthPerUnit) > table.Lateral || MathF.Abs(p.Y * table.DepthPerUnit) > table.Lateral || clip.W <= 0 || !table.Screen.HasPoint(n)) bad = true; }
                                 if (tri) sz[3] = sz[2];
                                 float ord = order == Wol.Engine.World.ModelOrder.Average ? (tri ? MathF.Floor((sz[0] + sz[1] + sz[2]) * table.Weight3) : MathF.Floor((sz[0] + sz[1] + sz[2] + sz[3]) * table.Weight4)) : order == Wol.Engine.World.ModelOrder.Farthest ? MathF.Floor(MathF.Max(MathF.Max(sz[0], sz[1]), MathF.Max(sz[2], sz[3])) * table.ExtremeWeight) : MathF.Floor(MathF.Min(MathF.Min(sz[0], sz[1]), MathF.Min(sz[2], sz[3])) * table.ExtremeWeight);
-                                float depth = MathF.Floor(ord / table.OrderPerEntry) * table.EntryDepth;
+                                var layer = view.Field.ModelLayerOf(name); float depth = (layer.X + MathF.Floor(ord / table.OrderPerEntry) * layer.Y) * table.EntryDepth;
+                                if (bad && refused == 0) { var p0 = mv * corners[0]; var c0 = proj * new Vector4(p0.X, p0.Y, p0.Z, 1); GD.Print($"FIELD_FRAME_REFUSED actor={name} vertex={a[(int)Mesh.ArrayType.Vertex].AsVector3Array()[v]},{a[(int)Mesh.ArrayType.Vertex].AsVector3Array()[v + 1]} c1={corners[1]} c2={corners[2]} c3={corners[3]} corner={corners[0]} view={p0} ndc={new Vector2(c0.X, c0.Y) / c0.W} w={c0.W} sz={sz[0]}"); }
                                 prims++; if (bad) refused++; else { lo = MathF.Min(lo, depth); hi = MathF.Max(hi, depth); }
                             }
                         }

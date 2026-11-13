@@ -886,6 +886,10 @@ public sealed partial class XenoFieldHost : IFieldHost
                 float Target(int index) => (short)((warp.Values[index] + (long)warp.Steps[index] * warp.Ticks) >> 16);
                 var grid = new Vector2I(20, 14); const float turn = Mathf.Tau / 4096;
                 error = Scene.PrepareScreenDistortion(grid);
+                // 800a4a44..800a4a7c build grid row j (j < 14) on the frame's lines 16 j..16 j + 16, and the draw puts it at line
+                // 16 j + 20h (+ its wave; row 0 at 20h, 800a535c..800a5374, 800a5340..800a5358): the distorted picture stands
+                // 32 lines lower than the frame it copies, the top 32 lines keeping the frame as drawn.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(new Vector2(0, 0x20 / 224f));
                 if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
                 if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
                 break;
