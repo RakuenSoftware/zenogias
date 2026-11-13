@@ -298,6 +298,10 @@ public sealed class WorldMapCutscene
     public readonly List<WorldMapParticlePacket> Packets = new();
     /// <summary>Whether the set-up called 800863e0; the clouds themselves start when the map runs (<see cref="StartClouds"/>).</summary>
     public bool CloudsRequested { get; internal set; }
+    /// <summary>Whether the set-up built the minimap's packets (80073e30): only then does the draw task's 800740b8 show one.</summary>
+    public bool MinimapBuilt { get; internal set; }
+    /// <summary>80073e30, the minimap's packet build.</summary>
+    public const uint MinimapBuild = 0x80073e30;
     public WorldMapClouds? Clouds { get; private set; }
     /// <summary>The cloud quads the draw task linked this frame, in the GPU's order.</summary>
     public readonly List<WorldMapQuad> CloudQuads = new();
@@ -483,6 +487,9 @@ public static partial class WorldMapCutsceneRoutines
             // 800863e0: the clouds, drawn from the kernel generator; started with the campaign's generator when the map runs
             // (WorldMapTasks.StartCutscene: the routines draw from it).
             else if (call.Target == WorldMapClouds.InitAddress) map.CloudsRequested = true;
+            // 80073e30: the minimap's packets built (the playable set-up's 80072464); without it 800740b8 links packets
+            // nothing filled, so no minimap shows.
+            else if (call.Target == MinimapBuild) map.MinimapBuilt = true;
             else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
         }
         Through(stores.Count);

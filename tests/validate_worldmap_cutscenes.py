@@ -43,6 +43,7 @@ FADE_STEP,FADE_COLOUR,FADING,DISTANCE,HOOK,CLOCK=0x8009d3cc,0x8009cca4,0x8009c17
 MINIMAP_HIDDEN=STATE+0x1842
 DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
+MINIMAP_BUILD=0x80073e30   # the minimap's packet build (the playable set-up's 80072464)
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
     0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
@@ -398,7 +399,9 @@ class Cutscene:
         if ALLOCATE in targets:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
-        self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[]
+        # 80073e30 (the minimap's packet build): whether the set-up reaches it (its body is stubbed like every other call).
+        built=[];hook=self.cpu.hook_add(UC_HOOK_CODE,lambda *_:built.append(1),begin=MINIMAP_BUILD,end=MINIMAP_BUILD)
+        self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[];self.cpu.hook_del(hook)
         # 80097bc0 (the window start, retail code here) clears the chunk table 8009c184..8009c580; the chunk loader it calls
         # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
         box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
@@ -408,7 +411,7 @@ class Cutscene:
         for slot in range(64):
             record=box.read(LIST+slot*0x80,0x80)
             if struct.unpack_from('<I',record,0x1c)[0]:tasks.append(struct.unpack_from('<2I',record,0x18))
-        return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls)
+        return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls,minimap_built=int(bool(built)))
 
     def effects(self):
         """The emitters and particles as two digests (SHA-1 of the retail bytes, first 16 hex digits) and the live particle
@@ -702,7 +705,7 @@ def main():
             box=Sandbox(disc);cut=Cutscene(box);box.call(0x80071b9c,mode,0)
             plan=cut.setup(mode,bytes(0x2400),disc)
             words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
-            setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
+            setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words,minimap_built=plan['minimap_built']))
             print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)
         # 80093a5c (the sea surface) alone over the cutscene records' terrain: random points, draw clocks and wave phases,
         # run as retail code with the coprocessor routines computed (OuterProduct0, VectorNormal).

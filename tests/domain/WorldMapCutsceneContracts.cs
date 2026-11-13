@@ -129,7 +129,7 @@ internal static class WorldMapCutsceneContracts
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
-        int matched = 0, refused = 0, words = 0, tasks = 0;
+        int matched = 0, refused = 0, words = 0, tasks = 0, minimaps = 0;
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); uint setup = expected.GetProperty("setup").GetUInt32();
@@ -148,10 +148,17 @@ internal static class WorldMapCutsceneContracts
                 if ((uint)known != word.GetUInt32()) throw new Exception($"Mode {mode}: the set-up stores {known:x} at {address:x8}, retail {word.GetUInt32():x}.");
                 words++;
             }
+            // 80073e30: a set-up that builds the minimap's packets is the only one whose draw task shows it.
+            if (expected.TryGetProperty("minimap_built", out var built))
+            {
+                var started = WorldMapCutscene.Start(program, mode, WorldMapPackage.Load(set, 1, mode + 1, program));
+                if (started.MinimapBuilt != (built.GetInt32() != 0)) throw new Exception($"Mode {mode}: minimap built {started.MinimapBuilt}, retail {built.GetInt32()}.");
+                minimaps++;
+            }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUP_MATCH mode={mode} tasks={registrations.Count}{(unconverted.Length > 0 ? " computed:" + unconverted : "")}");
             matched++;
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words} minimap_checks={minimaps}");
     }
 
     /// <summary>The playable map's effects (<see cref="WorldMapEncounters.StartEffects"/>, <see cref="WorldMapEncounters.FootTrail"/>,

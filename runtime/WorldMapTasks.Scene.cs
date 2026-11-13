@@ -54,7 +54,7 @@ public sealed partial class WorldMapTasks
     public WorldMapCutscene? Cutscene => _cutscene;
     /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
-    public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
+    public bool MinimapDrawn => _cutscene == null || _cutscene.MinimapBuilt && Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoFieldState field, FieldScene scene, WorldMapEncounters owner, WorldMapBanks banks, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
