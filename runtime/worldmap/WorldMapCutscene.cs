@@ -489,7 +489,7 @@ public static partial class WorldMapCutsceneRoutines
             else if (call.Target == WorldMapClouds.InitAddress) map.CloudsRequested = true;
             // 80073e30: the minimap's packets built (the playable set-up's 80072464); without it 800740b8 links packets
             // nothing filled, so no minimap shows.
-            else if (call.Target == MinimapBuild) map.MinimapBuilt = true;
+            else if (call.Target == WorldMapCutscene.MinimapBuild) map.MinimapBuilt = true;
             else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
         }
         Through(stores.Count);
@@ -889,7 +889,7 @@ public static partial class WorldMapCutsceneRoutines
                 if (map.Clouds is { } drawn)
                 {
                     int h = map.Program.Projection;
-                    drawn.Draw(map.Program, (uint)map.Hook, map.View, map.Camera, map.Pitch, map.Yaw, map.Target[0], map.Target[2], h, map.CentreY, WorldMapClouds.Cue(h), map.CloudQuads);
+                    drawn.Draw(map.Program, (uint)map.Hook, map.View, map.Camera, map.Pitch, map.Yaw, map.Target[0], map.Target[2], h, map.CentreY, WorldMapTrees.Cue(map.Package), map.CloudQuads);
                     WorldMapQuadOrder.DrawOrder(map.CloudQuads);
                 }
                 else if (!map.CloudsRequested) throw new NotSupportedException($"The draw task {_update:x8} draws the clouds (80086798) its set-up did not start (800863e0).");
