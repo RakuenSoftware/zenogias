@@ -40,6 +40,7 @@ public static class SpriteCharacterDefinition
         var physics = new Dictionary<string, object?>(); var locomotion = new Dictionary<string, object?>(); var instant = new List<object?>();
         var frames = new SortedDictionary<int, SpriteFrame>(); var children = new List<SpriteModelChild>();
         var launches = new Dictionary<string, object?>(); int? walkSpeed = null;
+        var used = new SortedSet<int>();
         foreach (int id in animationIds ?? Enumerable.Range(0, bank.AnimationCount))
         {
             string name = id switch { 0 => "idle", 1 => "walk", _ => $"animation.{id}" };
@@ -53,7 +54,7 @@ public static class SpriteCharacterDefinition
                     var item = clip.Instant ? new Dictionary<string, object?> { ["frame"] = 0, ["ticks"] = 1 } : new Dictionary<string, object?> { ["frame"] = sample.Frame, ["ticks"] = sample.Ticks, ["flip_x"] = sample.FlipX, ["flip_y"] = sample.FlipY };
                     if (sample.Scale != null) item["scale"] = sample.Scale.Value;
                     samples.Add(item);
-                    if (!frames.ContainsKey(sample.Frame)) frames[sample.Frame] = bank.Frame(sample.Frame, sheet, variant);
+                    used.Add(sample.Frame);
                 }
                 var markers = new List<object?>();
                 foreach (var cue in clip.Cues) markers.AddRange(Markers(cue));
@@ -79,6 +80,10 @@ public static class SpriteCharacterDefinition
                 if (direction == 0 && id == 1) walkSpeed = clip.Speeds.Length > 0 ? clip.Speeds[0] : null;
             }
         }
+        // The sampled frames compose independently (each reads the bank and the sheet's VRAM): on the worker pool.
+        int[] numbers = used.ToArray(); var composed = new SpriteFrame[numbers.Length];
+        Compose(numbers.Length, index => composed[index] = bank.Frame(numbers[index], sheet, variant));
+        for (int index = 0; index < numbers.Length; index++) frames[numbers[index]] = composed[index];
         if (launches.Count > 0 && walkSpeed > 0)
         {
             // Launch speeds are relative to the walk animation's own speed; the last listed speed holds until landing (87).
@@ -144,9 +149,13 @@ public static class SpriteCharacterDefinition
     {
         var animations = (Dictionary<string, object?>)result.Definition["animations"]!; var frameTable = (Dictionary<string, object?>)result.Definition["frames"]!;
         var loops = (Dictionary<string, object?>)result.Definition["loops"]!; var completion = (Dictionary<string, object?>)result.Definition["completion"]!;
+        // The frames compose independently (each reads the bank and the sheet's VRAM, writes nothing): composed on the
+        // worker pool, entered in order.
+        var composed = new SpriteFrame[bank.FrameCount + 1];
+        Compose(bank.FrameCount, index => composed[index + 1] = bank.Frame(index + 1, sheet, variant));
         for (int number = 1; number <= bank.FrameCount; number++)
         {
-            var frame = bank.Frame(number, sheet, variant); int key = numberOffset + number;
+            var frame = composed[number]; int key = numberOffset + number;
             result.Frames[key] = frame;
             var item = new Dictionary<string, object?> { ["size"] = new List<object?> { frame.Image.Width, frame.Image.Height } };
             if (frame.Empty) item["offset"] = new List<object?> { 0, 0 };
@@ -162,6 +171,14 @@ public static class SpriteCharacterDefinition
                 }
             }
         }
+    }
+
+    /// <summary>Runs <paramref name="count"/> independent frame compositions on the worker pool; a failure surfaces as the
+    /// composition's own exception (the first), as it would from the sequential loop.</summary>
+    private static void Compose(int count, Action<int> compose)
+    {
+        try { System.Threading.Tasks.Parallel.For(0, count, compose); }
+        catch (AggregateException error) { System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(error.Flatten().InnerExceptions[0]).Throw(); }
     }
 
     private static IEnumerable<object?> Markers(SpriteCue cue)

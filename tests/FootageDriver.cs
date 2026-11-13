@@ -68,6 +68,14 @@ public partial class FootageDriver : Node
             if (continueSlot > 0 && saveRoot == "") throw new ArgumentException("--continue needs --save-root (the player's own saves are never used).");
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             if (saveRoot != "") loop.SaveRoot = saveRoot;
+            // --load-timings (analysis only): each field opcode's time joins the load report as op_XX (sums per opcode).
+            if (LoadTimings.Enabled && traceFrom < 0)
+                DiscFieldView.InterpreterCreated = vm =>
+                {
+                    var table = (Action<FieldInterpreter>?[])typeof(FieldInterpreter).GetField("_handlers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(vm)!;
+                    for (int code = 0; code < table.Length; code++)
+                        if (table[code] is { } original) { string name = $"op_{code:x2}"; table[code] = machine => { using var timing = LoadTimings.Measure(name); original(machine); }; }
+                };
             // --trace-ops=FROM-TO (analysis only): every field instruction executed in that tick range, with actor and PC.
             if (traceFrom >= 0)
                 DiscFieldView.InterpreterCreated = vm =>
@@ -107,6 +115,7 @@ public partial class FootageDriver : Node
                         GD.Print($"FOOTAGE slow_frame ms={ms:F1} tick_ms={tickMs:F1} {at} pipelines(canvas,mesh,surface,draw,spec)=" +
                             string.Join(',', p.Select((v, i) => v - pipelines[i])) + $" gc={g[0] - gcs[0]},{g[1] - gcs[1]},{g[2] - gcs[2]}");
                         if (ms > worst) { worst = ms; worstAt = at; }
+                        LoadTimings.Report($"slow_frame tick={tick - 1}"); // --load-timings: what was built in it
                     }
                     pipelines = p; gcs = g;
                 }

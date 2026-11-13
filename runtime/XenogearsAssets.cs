@@ -46,12 +46,6 @@ public partial class XenogearsAssets : Node
     private void OnAssetScalingChanged() => Revision = unchecked(Revision + 1);
     /// <summary>Whether the copy install (disc1/, disc2/ with disc.json) is at <see cref="TitleLoop.DiscRoot"/>.</summary>
     public static bool CopiedDiscsInstalled => Xeno.Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(TitleLoop.DiscRoot));
-    /// <summary>Texture at the requested enlargement; draw sizes stay in original pixels.</summary>
-    private static ImageTexture ScaledTexture(Image image, TextureScaling scaling)
-    {
-        if (!scaling.Enlarges) return ImageTexture.CreateFromImage(image);
-        using var enlarged = scaling.Apply(image); return ImageTexture.CreateFromImage(enlarged);
-    }
     public long Revision { get; private set; }
     /// <summary>Checks the copy install and binds the enabled packs. The discs are read on demand (each read checks its file's
     /// size; install verified every hash), so the start reads only the two disc.json indexes.</summary>
