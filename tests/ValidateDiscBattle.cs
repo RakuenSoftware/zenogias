@@ -26,6 +26,7 @@ public partial class ValidateDiscBattle : Node
         try
         {
             string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; string traceSprites = ""; var traceTicks = new System.Collections.Generic.HashSet<int>(); var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
+            int readTicks = 0, readAge = 0, dialogueCaptureCount = 0; string readText = "";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -35,6 +36,9 @@ public partial class ValidateDiscBattle : Node
                 else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
                 // --wait=N: the player waits N ticks at the first command before confirming (the camera frames the turn).
                 else if (arg.StartsWith("--wait=", StringComparison.Ordinal)) wait = int.Parse(arg[7..]);
+                // --read=N: read each event-dialogue page for N ticks after typing completes before confirming it.
+                // Default 0 retains the fast confirm taps used by existing battle checks.
+                else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
                 // --fight: the player confirms the ring's command at every turn and confirms through the result screen.
                 else if (arg == "--fight") fight = true;
                 // --gear-player: in a fight a mounted fighter's turn is played on the Gear pages with the controller buttons a
@@ -168,21 +172,27 @@ public partial class ValidateDiscBattle : Node
                 }
                 // Every dialogue window's open and close tick (timing comparisons against footage).
                 bool windowNow = IsInstanceValid(view) && view.Field.Dialogues.ContainsKey(DiscBattleEventHost.DialogueChannel);
+                if (!windowNow) { readAge = 0; readText = ""; dialogueCaptured = false; }
                 if (windowNow != windowShown) { GD.Print($"DISC_BATTLE_WINDOW tick={tick} frame={(IsInstanceValid(view) ? view.Clock.Frames : -1)} {(windowNow ? "open" : "close")}"); windowShown = windowNow; }
                 if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {
+                    if (readText != window.Label.Text) { readText = window.Label.Text; readAge = 0; dialogueCaptured = false; }
                     if (window.Label.VisibleCharacters < 0 || window.Label.VisibleCharacters >= window.Label.GetTotalCharacterCount())
                     {
+                        readAge++;
                         if (!dialogueCaptured && capture != "")
                         {
                             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                            GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", "-dialogue.png"));
+                            dialogueCaptureCount++;
+                            GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", dialogueCaptureCount == 1 ? "-dialogue.png" : $"-dialogue{dialogueCaptureCount}.png"));
                         }
                         if (!dialogueCaptured) GD.Print($"DISC_BATTLE_EVENT dialogue tick={tick} text=\"{window.Label.Text.Replace("\n", " ")}\" box={window.Panel.Position}/{window.Panel.Size} captured={dialogueCaptured == false && capture != ""}");
                         dialogueCaptured = true;
                     }
+                    else readAge = 0;
                     // A player reading the window: confirm every 16 ticks.
-                    if (tick % 16 == 0) Input.ActionPress("ui_accept"); else if (tick % 16 == 2) Input.ActionRelease("ui_accept");
+                    if (tick % 16 == 0 && readAge >= readTicks) Input.ActionPress("ui_accept");
+                    else if (tick % 16 == 2 || readAge < readTicks) Input.ActionRelease("ui_accept");
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
