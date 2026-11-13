@@ -57,9 +57,6 @@ public readonly record struct GteDepthCue(int Dqa, int Dqb)
         return flag;
     }
 
-    /// <summary>IR0 of a transform whose division gave <paramref name="n"/>: (DQB + DQA * n) &gt;&gt; 12 saturated to 0..1000h.</summary>
-    public int Ir0(long n) => (int)Math.Clamp((Dqb + (long)Dqa * n) >> 12, 0, 0x1000);
-
     /// <summary>FLAG bit 15 of an RTPS whose SZ3 is <paramref name="sz3"/> (0..ffffh) with projection distance <paramref name="h"/>.</summary>
     public bool NegativeOverflow(int sz3, int h) => (Flags(FieldProjection.Divide(h, sz3)) & 0x8000) != 0;
 }

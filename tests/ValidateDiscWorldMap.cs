@@ -143,6 +143,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
                 else if (arg == "--map-menu") _mapMenu = true;
+                else if (arg.StartsWith("--return-captures=", StringComparison.Ordinal)) _returnCaptures = int.Parse(arg[18..]);
                 else if (arg.StartsWith("--map-gear-menu=", StringComparison.Ordinal)) foreach (string visit in arg[16..].Split(';')) { var parts = visit.Split('@'); _gearMenus.Add((parts[0].Split(',').Select(int.Parse).ToArray(), parts.Length > 1 ? int.Parse(parts[1]) : 200)); }
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
@@ -220,6 +221,14 @@ public partial class ValidateDiscWorldMap : Node
                         summary += $" map_battle=won gold+{world.Gold - goldBefore} exp+{expBefore - exp}";
                         if (owner.X != mapX || owner.Z != mapZ) throw new InvalidOperationException($"The map did not resume where its battle started: ({owner.X >> 12},{owner.Z >> 12}) after, ({mapX >> 12},{mapZ >> 12}) before.");
                         await Capture("map-after-battle");
+                        // --return-captures=N: N pictures 16 ticks (8 map frames) apart while the return's fade runs, the pad idle.
+                        for (int shot = 0; shot < _returnCaptures; shot++)
+                        {
+                            Hold(null);
+                            for (int wait = 0; wait < 16; wait++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                            GD.Print($"DISC_WORLDMAP return frame shot={shot} fade_level={owner.FadeLevel} fade_frames={owner.FadeFrames}");
+                            await Capture($"return-{shot:00}");
+                        }
                         if (_mapMenu && !_mapMenuDone) { await MapMenu(loop); summary += " map_menu=ok"; }
                         stage = 2; schedule = exitWalk.Count > 0 ? exitWalk : mapWalk; step = 0; left = schedule[0].Item2;
                         GD.Print($"DISC_WORLDMAP map resumed at ({owner.X >> 12},{owner.Z >> 12}) battle at ({mapX >> 12},{mapZ >> 12}) enabled={owner.Enabled}");

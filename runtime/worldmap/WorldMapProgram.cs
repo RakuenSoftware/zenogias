@@ -49,6 +49,11 @@ public sealed class WorldMapProgram
     public int FootPeriod { get; }
     public int AboardPeriod { get; }
     public int FadeFrames { get; }
+    /// <summary>The fader's opening level (0x800923dc), its step a frame (8009d3cc = 4, 0x80072324) and its draw mode
+    /// (8009cca4 = 2, 0x80072320: subtract).</summary>
+    public int FadeTop { get; }
+    public int FadeStep { get; }
+    public int FadeBlend { get; }
     public int FootSpeed { get; }
     public int CameraDistance { get; }
     public int CameraPitch { get; }
@@ -125,8 +130,10 @@ public sealed class WorldMapProgram
         Expect("encounter periods", (0x80075258, 0x30424000), (0x80075260, 0x24020300), (0x80075264, 0x24020180));
         FootPeriod = 0x180; AboardPeriod = 0x300;
         // 0x800923dc / 0x80072324 / 0x800928f0: the fader starts at 0xf8, loses 4 a frame; the busy flag clears below zero.
-        Expect("world-map fade", (0x800923dc, 0x240200f8), (0x80072324, 0x24020004));
-        FadeFrames = 0xf8 / 4 + 1;
+        // 0x80072318/0x80072320: the set-up's fader draw mode 8009cca4 = 2 (abr 2: the tile's level is subtracted from the frame).
+        Expect("world-map fade", (0x800923dc, 0x240200f8), (0x80072324, 0x24020004), (0x80072318, 0x24020002), (0x80072320, 0xac22cca4), (0x8007232c, 0xac22d3cc));
+        FadeTop = 0xf8; FadeStep = 4; FadeBlend = 2;
+        FadeFrames = FadeTop / FadeStep + 1;
         // 0x8008a384: the party leader's speed +4a on foot, map units per 30 Hz frame.
         Expect("world-map walking speed", (0x8008a384, 0x24020008));
         FootSpeed = 8;
