@@ -7,16 +7,45 @@ namespace Xeno.Tests;
 /// (ValidateTransport, ValidateGearEncounter) and the Godot-free disc battle checks.</summary>
 public static class GearPlayer
 {
+    /// <summary>A player's remembered visible zeroes, scoped to one encounter and target. Miss popups are distinct.</summary>
+    public sealed class Feedback
+    {
+        private Xeno.Combat.BattleEncounter? _encounter;
+        private readonly long[] _serial=new long[Xeno.Combat.BattleState.SlotCount];
+        public int ZeroTargets { get; private set; }
+        public bool Resisted(int target)=>(uint)target<Xeno.Combat.BattleState.SlotCount && (ZeroTargets&(1<<target))!=0;
+        public void Observe(Xeno.Combat.BattleEncounter encounter)
+        {
+            if(!ReferenceEquals(_encounter,encounter)){_encounter=encounter;Array.Clear(_serial);ZeroTargets=0;}
+            var state=encounter.State;var queue=state.Queue;
+            bool basic=queue.Actor is { Slot:<3,Mounted:true } actor && actor.Character.Id==0 && queue.Program==Xeno.Combat.BattleProgram.PlayerAttack && queue.Playback.Phase==Wol.Engine.Combat.SequencePhase.Playing && queue.Playback.Current.Kind==Xeno.Combat.BattleActionKind.Attack && queue.Playback.Current.DamageRecord is >=0 and <3;
+            for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)
+            {
+                ref readonly var popup=ref state.Displays[slot];
+                if(popup.Serial<=_serial[slot])continue;
+                _serial[slot]=popup.Serial;
+                if(basic && popup.Kind==0 && popup.Amount==0 && (queue.Playback.Current.TargetMask&(1<<slot))!=0)ZeroTargets|=1<<slot;
+            }
+        }
+    }
+
     /// <summary>Gear commands a player would choose from visible state: Bart keeps Wild Smile on the enemy Gear, each pilot
     /// builds one attack level with a basic attack, spends it on the strongest learned Deathblow, and Charges when fuel runs short.
+    /// Fei with no learned Gear Deathblow switches to Guided Shot against a target whose basic hit displayed zero.
     /// With <paramref name="booster"/> a pilot
     /// whose Gear is not boosting (Gear +80h bit 8000h), whose tank is at least half full and whose ring offers Booster turns
-    /// the ring right to it (page 15h, 800829f4) and confirms it, before anything else.</summary>
-    public static int Command(Xeno.Combat.BattleEncounter encounter,bool booster=false)
+    /// the ring right to it (page 15h, 800829f4) and confirms it before other attack commands.</summary>
+    public static int Command(Xeno.Combat.BattleEncounter encounter,bool booster=false,Feedback? feedback=null)
     {
+        feedback?.Observe(encounter);
         var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
         if(selection.Stage is Xeno.Combat.BattleSelectionStage.Targeting or Xeno.Combat.BattleSelectionStage.List)return 0x20;
-        var controls=state.Controls;int opening=0;
+        var controls=state.Controls;
+        // A visible zero from a basic hit prompts Fei without a Gear Deathblow to try affordable Guided Shot.
+        // It spends EP through the ordinary list/target input path; the learned Deathblow policy remains unchanged.
+        if(pilot.Id==0 && actor.MaxAttackLevel==0 && feedback?.Resisted(state.SelectedTarget)==true && (actor.CommandTable&0x20)==0 && encounter.TechniqueAvailable(0))
+            return controls.TechniqueCommand?0x20:controls.AttackPage?0x40:controls.AttackCommand?0x1000:0x2000;
+        int opening=0;
         for(int tier=Math.Min(state.GearTurnLevel,3);tier>=1 && opening==0 && table.Length==15;tier--)
             for(int strength=3;strength>=1;strength--)
             {

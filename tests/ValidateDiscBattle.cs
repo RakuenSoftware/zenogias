@@ -92,7 +92,7 @@ public partial class ValidateDiscBattle : Node
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
             if (loop.DiscBattle == null) throw new InvalidOperationException("The disc battle did not start.");
             var view = loop.DiscBattle ?? throw new InvalidOperationException("The disc battle did not start.");
-            var state = view.Encounter.State; var world = loop.Campaign!;
+            var state = view.Encounter.State; var world = loop.Campaign!;var gearFeedback=new GearPlayer.Feedback();
             view.AcknowledgePlayback = acknowledge; int resultShown = -1, resultTick = -1;
             GD.Print($"DISC_BATTLE_VIEW battle={battle} arena_actors={view.Field.Actors.Count} sprites={view.Field.SpriteStates.Count} hz={DiscBattleView.BattleHz}");
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -129,6 +129,7 @@ public partial class ValidateDiscBattle : Node
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
             {
+                if(IsInstanceValid(view))gearFeedback.Observe(view.Encounter);
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
                 if (turnTick >= 0) foreach (var (at, action) in keys) { if (tick == turnTick + at) Input.ActionPress(action); else if (tick == turnTick + at + 2) Input.ActionRelease(action); }
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
@@ -241,7 +242,7 @@ public partial class ValidateDiscBattle : Node
                     if (gearPlayer && IsInstanceValid(view) && view.ResultStage < 0 && state.Cycle.Stage != Xeno.Combat.TurnStage.Finished && view.Encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted)
                     {
                         // Held for two frames, released for two: the battle reads one edge per press (DiscBattleView.Tick).
-                        int buttons = tick % 4 == 0 ? Xeno.Tests.GearPlayer.Command(view.Encounter, booster: true) : 0;
+                        int buttons = tick % 4 == 0 ? Xeno.Tests.GearPlayer.Command(view.Encounter, booster: true, feedback:gearFeedback) : 0;
                         if (tick % 4 == 0) { foreach (var (mask, action) in Buttons) if ((buttons & mask) != 0) Input.ActionPress(action); if (buttons != 0) gearInputs++; }
                         else if (tick % 4 == 2) foreach (var (_, action) in Buttons) Input.ActionRelease(action);
                     }
