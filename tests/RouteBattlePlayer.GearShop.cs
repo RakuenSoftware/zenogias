@@ -8,57 +8,61 @@ public sealed partial class RouteBattlePlayer
 {
     /// <summary>A workshop customer using the currently displayed Gear resources. The caller sends the returned action
     /// through Input and owns every scene tick. Only full affordable fuel/HP service is accepted; equipment and partial
-    /// spending decisions stop for the route owner. An optional explicit pilot/engine plan buys only that upgrade before service.</summary>
+    /// spending decisions stop for the route owner. Optional explicit pilot/engine and pilot/armor plans buy those upgrades before service.</summary>
     public sealed class GearShopPlayer
     {
         private readonly HashSet<int> _finished = [];
         private int _frames;
-        private readonly int _enginePilot=-1,_targetEngine=-1;
-        private bool _engineDone;
-        public GearShopPlayer() { }
-        public GearShopPlayer(int pilotId,int targetEngineId)
+        private readonly int _enginePilot,_targetEngine,_armorPilot,_targetArmor;
+        private bool _engineDone,_armorDone;
+        public GearShopPlayer(int pilotId=-1,int targetEngineId=0,int armorPilot=-1,int targetArmor=0)
         {
-            if((uint)pilotId>=11 || targetEngineId<=0 || targetEngineId>=150)throw new ArgumentOutOfRangeException(nameof(targetEngineId));
-            _enginePilot=pilotId;_targetEngine=targetEngineId;
+            if(pilotId < -1 || pilotId>=11 || pilotId>=0 && (targetEngineId<=0 || targetEngineId>=150))throw new ArgumentOutOfRangeException(nameof(targetEngineId));
+            if(armorPilot < -1 || armorPilot>=11 || armorPilot>=0 && (targetArmor<=0 || targetArmor>=150))throw new ArgumentOutOfRangeException(nameof(targetArmor));
+            _enginePilot=pilotId;_targetEngine=targetEngineId;_armorPilot=armorPilot;_targetArmor=targetArmor;
         }
         public string Decision { get; private set; } = "";
         public int PilotsChecked => _finished.Count;
 
-        private string? UpgradeEngine(GearShopState state)
+        private string? Upgrade(GearShopState state,GearPartKind kind,int plannedPilot,int targetItem)
         {
             var pilot=state.Pilot!;var world=state.Campaign!;
-            if(!state.Listed().Any(p=>p.Id==_enginePilot)) { Decision=$"Planned engine pilot {_enginePilot} is not listed by this merchant.";return null; }
-            if(state.Sale!=null) { Decision="Planned engine upgrade encountered an unrelated sale.";return null; }
-            if(pilot.Id!=_enginePilot)
+            string part=kind==GearPartKind.Engine?"engine":"armor";
+            if(!state.Listed().Any(p=>p.Id==plannedPilot)) { Decision=$"Planned {part} pilot {plannedPilot} is not listed by this merchant.";return null; }
+            if(state.Sale!=null) { Decision=$"Planned {part} upgrade encountered an unrelated sale.";return null; }
+            if(pilot.Id!=plannedPilot)
             {
-                if(state.List!=null || state.Question!=null){Decision="Planned engine upgrade encountered another pilot's pending transaction.";return null;}
+                if(state.List!=null || state.Question!=null){Decision=$"Planned {part} upgrade encountered another pilot's pending transaction.";return null;}
                 return "ui_page_down";
             }
-            if(_targetEngine>=state.Equipment.Engines.Length || !state.Merchant.Stock.ToArray().Any(e=>e.Kind==GearPartKind.Engine && e.Item==_targetEngine) || !state.Admits(GearPartKind.Engine,_targetEngine,pilot.Gear.Id))
-            {Decision=$"Planned engine {_targetEngine} is not offered for pilot {_enginePilot}.";return null;}
-            var target=state.Equipment.Engines[_targetEngine];var current=state.Equipment.Engines[pilot.Gear.EngineId];
-            if(target.Output<=current.Output){Decision=$"Planned engine {_targetEngine} does not improve pilot {_enginePilot}'s output.";return null;}
+            if(targetItem>=(kind==GearPartKind.Engine?state.Equipment.Engines.Length:state.Equipment.Armour.Length) || !state.Merchant.Stock.ToArray().Any(e=>e.Kind==kind && e.Item==targetItem) || !state.Admits(kind,targetItem,pilot.Gear.Id))
+            {Decision=$"Planned {part} {targetItem} is not offered for pilot {plannedPilot}.";return null;}
+            bool improves=kind==GearPartKind.Engine
+                ? state.Equipment.Engines[targetItem].Output>state.Equipment.Engines[pilot.Gear.EngineId].Output
+                : state.Equipment.Armour[targetItem].Defence>state.Equipment.Armour[pilot.Gear.ArmourId].Defence && state.Equipment.Armour[targetItem].EtherDefence>=state.Equipment.Armour[pilot.Gear.ArmourId].EtherDefence;
+            if(!improves){Decision=$"Planned {part} {targetItem} does not improve pilot {plannedPilot}'s equipment.";return null;}
+            int price=state.Price(kind,targetItem);
             // Native 801d2b74 requires the full price before the existing part's trade-in is credited.
-            if(world.Gold<(uint)target.Price){Decision=$"Planned engine {_targetEngine} needs full price {target.Price}, gold={world.Gold}; no partial purchase.";return null;}
+            if(world.Gold<(uint)price){Decision=$"Planned {part} {targetItem} needs full price {price}, gold={world.Gold}; no partial purchase.";return null;}
             if(state.List is { } list)
             {
-                if(!list.Tune || list.Kind!=(int)GearPartKind.Engine){Decision="Planned engine upgrade encountered an unrelated equipment list.";return null;}
-                int row=Array.IndexOf(list.Items,_targetEngine);if(row<0){Decision="Planned engine is absent from the displayed list.";return null;}
+                if(!list.Tune || list.Kind!=(int)kind){Decision=$"Planned {part} upgrade encountered an unrelated equipment list.";return null;}
+                int row=Array.IndexOf(list.Items,targetItem);if(row<0){Decision=$"Planned {part} is absent from the displayed list.";return null;}
                 int index=list.Scroll+list.Cursor;
                 if(index!=row)return row>index?"ui_down":"ui_up";
-                if(!state.RowBright(row) || list.Cost!=(uint)target.Price || list.TradeIn!=state.TradeIn(GearPartKind.Engine) || list.Left!=world.Gold-list.Cost+list.TradeIn)
-                {Decision="Planned engine price or trade-in does not match the displayed transaction.";return null;}
+                if(!state.RowBright(row) || list.Cost!=(uint)price || list.TradeIn!=state.TradeIn(kind) || list.Left!=world.Gold-list.Cost+list.TradeIn)
+                {Decision=$"Planned {part} price or trade-in does not match the displayed transaction.";return null;}
                 if(state.Question is { } question)
                 {
-                    if(question.Answer!=GearShopAnswer.Purchase || !question.Cursor){Decision="Planned engine upgrade encountered an unexpected question.";return null;}
+                    if(question.Answer!=GearShopAnswer.Purchase || !question.Cursor){Decision=$"Planned {part} upgrade encountered an unexpected question.";return null;}
                     return question.Yes?"ui_accept":"ui_left";
                 }
                 return "ui_accept";
             }
-            if(state.Question!=null){Decision="Planned engine upgrade encountered an unrelated question.";return null;}
+            if(state.Question!=null){Decision=$"Planned {part} upgrade encountered an unrelated question.";return null;}
             if(!state.Options)return state.Selection==3?"ui_accept":"ui_up";
             if(state.Selection!=3)return "ui_cancel";
-            return state.Option==2?"ui_accept":"ui_up";
+            return state.Option==(int)kind?"ui_accept":"ui_up";
         }
 
         public string? Step(GearShopState state, bool opening)
@@ -68,7 +72,12 @@ public sealed partial class RouteBattlePlayer
             if(_enginePilot>=0 && !_engineDone)
             {
                 if(state.Campaign!.Roster.TryGet(_enginePilot,out var planned) && planned.Gear.EngineId==_targetEngine && state.Question==null)_engineDone=true;
-                else return UpgradeEngine(state);
+                else return Upgrade(state,GearPartKind.Engine,_enginePilot,_targetEngine);
+            }
+            if(_armorPilot>=0 && !_armorDone)
+            {
+                if(state.Campaign!.Roster.TryGet(_armorPilot,out var planned) && planned.Gear.ArmourId==_targetArmor && state.Question==null)_armorDone=true;
+                else return Upgrade(state,GearPartKind.Armour,_armorPilot,_targetArmor);
             }
             if (state.Question is { } question)
             {

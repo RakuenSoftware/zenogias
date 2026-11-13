@@ -8,7 +8,7 @@ public sealed partial class RouteBattlePlayer
     /// and use the shared affordable Gear service player. Item merchants follow explicit purchase or surplus-sale plans.</summary>
     public sealed class DiscMenuPlayer
     {
-        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget, _sellItem, _sellKeep;
+        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget, _sellItem, _sellKeep, _armorPilot, _armorTarget;
         private int _frames;
         private GearShopPlayer? _gear;
         private ShopPlayer? _shop;
@@ -20,10 +20,10 @@ public sealed partial class RouteBattlePlayer
         public string Decision { get; private set; } = "";
         public int GearPilotsChecked => _gear?.PilotsChecked ?? 0;
 
-        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0, int sellItem = 0, int sellKeep = 0)
+        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0, int sellItem = 0, int sellKeep = 0, int armorPilot = -1, int armorTarget = 0)
         {
             _medicineItem = medicineItem; _medicineTarget = medicineTarget; _enginePilot = enginePilot; _engineTarget = engineTarget;
-            _sellItem = sellItem; _sellKeep = sellKeep;
+            _sellItem = sellItem; _sellKeep = sellKeep; _armorPilot = armorPilot; _armorTarget = armorTarget;
         }
 
         public string? Step(TitleLoop loop)
@@ -57,8 +57,8 @@ public sealed partial class RouteBattlePlayer
             }
             if (loop.GearShop.IsOpen)
             {
-                _gear ??= _enginePilot<0?new GearShopPlayer():new GearShopPlayer(_enginePilot,_engineTarget);
-                Description = $"Gear service merchant={loop.GearShop.State!.Merchant.Merchant}" + (_enginePilot<0?"":$" engine pilot={_enginePilot} target={_engineTarget}");
+                _gear ??= new GearShopPlayer(_enginePilot,_engineTarget,_armorPilot,_armorTarget);
+                Description = $"Gear service merchant={loop.GearShop.State!.Merchant.Merchant}" + (_enginePilot<0?"":$" engine pilot={_enginePilot} target={_engineTarget}") + (_armorPilot<0?"":$" armor pilot={_armorPilot} target={_armorTarget}");
                 var action = _gear.Step(loop.GearShop.State!, loop.GearShop.Opening);
                 Decision = _gear.Decision; return action;
             }
@@ -100,6 +100,8 @@ public sealed partial class RouteBattlePlayer
             }
             if (_gear != null && _enginePilot>=0 && (loop.Campaign==null || !loop.Campaign.Roster.TryGet(_enginePilot,out var planned) || planned.Gear.EngineId!=_engineTarget))
                 Decision="The Gear menu closed before the explicit engine plan completed.";
+            if (_gear != null && _armorPilot>=0 && (loop.Campaign==null || !loop.Campaign.Roster.TryGet(_armorPilot,out var armored) || armored.Gear.ArmourId!=_armorTarget))
+                Decision="The Gear menu closed before the explicit armor plan completed.";
             if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
                 Decision = "The medicine menu closed below the explicit stock target.";
             if (_sale != null && (!_sale.Complete || loop.Campaign == null || loop.Campaign.Inventory.Quantity(_sellItem) > _sellKeep))

@@ -53,6 +53,7 @@ internal static class GearShopPlayerContracts
         }
         Console.WriteLine($"XENO_GEAR_SERVICE_PLAYER checks={checks} failed=0");
         RunEnginePlans(disc,catalogs);
+        RunArmorPlans(disc,catalogs);
     }
     private static void RunEnginePlans(XenoDisc disc,DiscMenuCatalogs catalogs)
     {
@@ -96,6 +97,56 @@ internal static class GearShopPlayerContracts
             checks++;
         }
         Console.WriteLine($"XENO_GEAR_ENGINE_PLAYER checks={checks} full_price=1200 net_cost=800 failed=0");
+    }
+
+    private static void RunArmorPlans(XenoDisc disc,DiscMenuCatalogs catalogs)
+    {
+        int checks=0;
+        foreach(string scenario in new[]{"upgrade","exact_price","net_only","poor","already","missing","other_pilot","already_unlisted","combined"})
+        {
+            var world=XenoNewGame.Create(disc);
+            world.Gold=scenario switch{"exact_price"=>500u,"net_only"=>475u,"poor"=>499u,"combined"=>1820u,_=>1000u};
+            foreach(var member in world.Roster.Active.Concat(world.Roster.Inactive))
+            {
+                member.Available=member.Id==0 || (scenario is "other_pilot" or "already_unlisted") && member.Id==2;
+                member.Gear.ArmourId=3;
+            }
+            int targetPilot=scenario=="other_pilot"?2:0,target=scenario=="missing"?149:6;
+            if(scenario is "already" or "already_unlisted")world.Roster.Get(0).Gear.ArmourId=6;
+            if(scenario=="already_unlisted")world.Roster.Get(0).Available=false;
+            var state=new XenoFieldState(4,0,catalogs).GearShop!;var receipt=new PresentationReceipt(603,0,1);
+            if(!state.Request(world,receipt,2))throw new Exception("Armor plan could not open native merchant.");
+            foreach(var member in state.Listed()){member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
+            var before=state.Listed().ToDictionary(p=>p.Id,p=>(p.Gear.ArmourId,p.Gear.EngineId));uint gold=world.Gold;
+            int[] party=world.Roster.Active.Select(p=>p.Id).ToArray();
+            var player=new RouteBattlePlayer.GearShopPlayer(scenario=="combined"?0:-1,scenario=="combined"?5:0,targetPilot,target);
+            for(int frame=0;state.IsOpen && player.Decision=="" && frame<2000;frame++)
+            {
+                string? action=player.Step(state,false);if(action==null)continue;
+                int code=action switch{"ui_right"=>0,"ui_down"=>1,"ui_left"=>2,"ui_up"=>3,"ui_accept"=>4,"ui_cancel"=>5,"ui_page_down"=>9,_=>throw new Exception(action)};
+                if(state.Question!=null)state.QuestionPress(code);
+                else if(state.List!=null)state.ListPress(code);
+                else if(code==9)state.CyclePilot(code);
+                else if(code==4 && !state.Options){if(state.Selection==0)state.Cancel(receipt);else state.OpenOptions(state.Selection==3?4:2);}
+                else if(code==4){if(state.Selection==3 && state.Option==3)state.OpenFuel();else state.OpenList();}
+                else state.Move(code);
+            }
+            bool refused=scenario is "net_only" or "poor" or "missing";
+            if(refused)
+            {
+                if(player.Decision=="" || !state.IsOpen || world.Gold!=gold || before.Any(p=>world.Roster.Get(p.Key).Gear.ArmourId!=p.Value.ArmourId))throw new Exception("Armor plan changed an unavailable transaction: "+scenario);
+            }
+            else
+            {
+                uint expected=gold-(scenario is "already" or "already_unlisted"?0u:475u)-(scenario=="combined"?800u:0u);
+                if(state.IsOpen || player.Decision!="" || world.Gold!=expected || world.Roster.Get(targetPilot).Gear.ArmourId!=6)throw new Exception($"Armor plan {scenario} did not complete native trade: gold={world.Gold} expected={expected}, decision={player.Decision}");
+                if(before.Any(p=>p.Key!=targetPilot && world.Roster.Get(p.Key).Gear.ArmourId!=p.Value.ArmourId))throw new Exception("Armor plan changed another pilot.");
+            }
+            if(before.Any(p=>world.Roster.Get(p.Key).Gear.EngineId!=(scenario=="combined" && p.Key==0?5:p.Value.EngineId)))throw new Exception("Armor plan changed an unplanned engine.");
+            if(!party.SequenceEqual(world.Roster.Active.Select(p=>p.Id)))throw new Exception("Armor plan changed party membership.");
+            checks++;
+        }
+        Console.WriteLine($"XENO_GEAR_ARMOR_PLAYER checks={checks} full_price=500 net_cost=475 failed=0");
     }
 
 }

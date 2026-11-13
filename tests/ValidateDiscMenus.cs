@@ -18,7 +18,7 @@ public partial class ValidateDiscMenus : Node
     private string _prefix = "user://disc-menus";
     private int _captures;
     private bool _gearService;
-    private int _enginePilot=-1,_engineTarget;
+    private int _enginePilot=-1,_engineTarget,_armorPilot=-1,_armorTarget;
     private int _medicineItem=-1,_medicineTarget;
     private int _sellItem=-1,_sellKeep;
 
@@ -39,6 +39,7 @@ public partial class ValidateDiscMenus : Node
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
                 else if (arg == "--gear-service") _gearService = true;
+                else if(arg.StartsWith("--gear-armor=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-armor=PILOT:ARMOR");_armorPilot=int.Parse(parts[0]);_armorTarget=int.Parse(parts[1]);_gearService=true;}
                 else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-engine=PILOT:ENGINE");_enginePilot=int.Parse(parts[0]);_engineTarget=int.Parse(parts[1]);_gearService=true;}
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK");_medicineItem=int.Parse(parts[0]);_medicineTarget=int.Parse(parts[1]); }
                 else if (arg.StartsWith("--sell-surplus=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--sell-surplus=ITEM:KEEP_STOCK");_sellItem=int.Parse(parts[0]);_sellKeep=int.Parse(parts[1]); }
@@ -202,15 +203,15 @@ public partial class ValidateDiscMenus : Node
         var shop = loop.GearShop.State!;
         if (_gearService)
         {
-            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget);
-            uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;bool capturedUpgrade=false;
+            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget,armorPilot:_armorPilot,armorTarget:_armorTarget);
+            uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;int beforeArmor=_armorPilot<0?-1:loop.Campaign.Roster.Get(_armorPilot).Gear.ArmourId;bool capturedUpgrade=false;
             await Capture("gear-service-start");
             for (int frame = 0; loop.GearShop.IsOpen; frame++)
             {
                 if (frame >= 2400) throw new Exception("Normal-pad Gear service exceeded 2400 frames.");
                 string? action = player.Step(loop);
                 if (player.Decision != "") throw new Exception(player.Decision);
-                if(!capturedUpgrade && _enginePilot>=0 && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-engine-confirm");capturedUpgrade=true;}
+                if(!capturedUpgrade && (_enginePilot>=0 || _armorPilot>=0) && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-upgrade-confirm");capturedUpgrade=true;}
                 if (action != null) RouteBattlePlayer.PressInput(action,true);
                 await Frame();
                 if (action != null) RouteBattlePlayer.PressInput(action,false);
@@ -219,6 +220,7 @@ public partial class ValidateDiscMenus : Node
             player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
             await Capture("gear-service-closed");
             if(_enginePilot>=0)GD.Print($"DISC_MENUS gear_engine pilot={_enginePilot} engine={beforeEngine}->{loop.Campaign!.Roster.Get(_enginePilot).Gear.EngineId} gold={beforeGold}->{loop.Campaign.Gold}");
+            if(_armorPilot>=0)GD.Print($"DISC_MENUS gear_armor pilot={_armorPilot} armor={beforeArmor}->{loop.Campaign!.Roster.Get(_armorPilot).Gear.ArmourId} gold={beforeGold}->{loop.Campaign.Gold}");
             GD.Print($"DISC_MENUS gear_service closed pilots={player.GearPilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
             return;
         }
