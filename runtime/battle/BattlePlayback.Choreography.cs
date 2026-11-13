@@ -27,6 +27,7 @@ public sealed partial class BattlePlayback
         var bank = BattleEffectBanks.Choreography(_disc, asset);
         var task = new BattleEffectTask { Name = $"choreography {asset}", Primary = bank, Alternate = bank, Ticker = BattleEffectTicker.Sprite };
         task.Initialize();
+        task.Travel = new byte[BattleEffectTask.TravelSize];   // 800239a0: the record +7c (task + f4h)
         task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation)) : throw new BattleEffectException($"Battle event choreography {asset}: clip {animation} names the alternate set, which 801e9978 does not give (+4c).");
         task.AliasTable = bank.AnimationTable + (bank.AnimationCount + 1) * 2;
         task.Set32(0x40, (int)((task.U32(0x40) & 0xfffe1fffu) | 0x8000u));

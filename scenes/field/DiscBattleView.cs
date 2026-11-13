@@ -108,6 +108,10 @@ public partial class DiscBattleView : Node3D
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, encounters, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
             Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry, arena.ModelParts);
+            // The combatants' sprite records as 800ba984 made them (checks: retail_sprite_draw_cases.py --creation).
+            for (int made = 0; made < Playback.Sprites.Length; made++)
+                if (Playback.Sprites[made] is { } t)
+                    GD.Print($"XENO_BATTLE_SPRITE_MADE slot={made} 2c={t.U16(0x2c):x} scale={t.ObjectS16(6):x},{t.ObjectS16(8):x},{t.ObjectS16(0xa):x} 3c={t.U32(0x3c):x} 82={t.U16(0x82):x} 78={t.U32(0x78):x} b0={t.U8(0xb0):x} animation={t.Animation}");
             Playback.Vm.PictureSlots = world.PictureSlots; LoadTimings.Lap("encounter_playback");
             // The GTE's DQA / DQB (FLAG bit 15 of the battle's entries): InitGeom's, from the battle module's set-up (8001b894),
             // whichever scene launched the battle.

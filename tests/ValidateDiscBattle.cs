@@ -25,7 +25,7 @@ public partial class ValidateDiscBattle : Node
         int code = 1;
         try
         {
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; string traceSprites = ""; var traceTicks = new System.Collections.Generic.HashSet<int>(); var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -54,6 +54,10 @@ public partial class ValidateDiscBattle : Node
                 // --dump-shatter=FILE: the first frame a shatter draws, its inputs and the screen corners drawn (for
                 // tests/battlefx/retail/retail_shatter_projection_check.py).
                 else if (arg.StartsWith("--dump-shatter=", StringComparison.Ordinal)) dumpShatter = arg[15..];
+                // --trace-sprites=FILE --trace-ticks=T1,T2..: every sprite draw (800bab0c / 80025258) of those ticks, its inputs
+                // and the packets it linked (tests/battlefx/retail/retail_sprite_draw_cases.py runs retail's draw on them).
+                else if (arg.StartsWith("--trace-sprites=", StringComparison.Ordinal)) traceSprites = arg[16..];
+                else if (arg.StartsWith("--trace-ticks=", StringComparison.Ordinal)) traceTicks = arg[14..].Split(',').Select(int.Parse).ToHashSet();
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -94,7 +98,29 @@ public partial class ValidateDiscBattle : Node
                 var body = view.Field.Actors[actor.ActorId];
                 GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
-            int tick = 0, stage = 0, turnTick = -1, gearInputs = 0; long lastRequest = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false, windowShown = false, traceEvent = OS.GetEnvironment("XENO_TRACE_EVENT") != ""; string lastTrace = ""; int reported = 0, eventFrames = 0;
+            int tick = 0, stage = 0, turnTick = -1, gearInputs = 0;
+            var spriteTraced = new System.Collections.Generic.List<object>();
+            if (traceSprites != "")
+            {
+                static int[] Matrix(Xeno.Field.GteMatrix m) => [m.M11, m.M12, m.M13, m.M21, m.M22, m.M23, m.M31, m.M32, m.M33, m.TX, m.TY, m.TZ];
+                view.SpriteTrace = d =>
+                {
+                    if (!traceTicks.Contains(tick)) return;
+                    spriteTraced.Add(new System.Collections.Generic.Dictionary<string, object?>
+                    {
+                        ["tick"] = tick, ["name"] = d.Name, ["routine"] = $"{d.Routine:x8}", ["record"] = Convert.ToHexString(d.Record), ["object"] = Convert.ToHexString(d.Object),
+                        ["parts"] = Convert.ToHexString(d.Parts), ["table"] = d.Table == null ? null : Convert.ToHexString(d.Table), ["parent_entry"] = (int)d.ParentEntry,
+                        ["note"] = d.Note, ["view"] = Matrix(d.Frame), ["offset"] = new[] { d.OffsetX, d.OffsetY }, ["frozen"] = d.Frozen,
+                        ["packets"] = d.Packets.Select(p => (object)new System.Collections.Generic.Dictionary<string, object>
+                        {
+                            ["entry"] = p.Entry, ["xy"] = new[] { (int)p.Packet.X0, p.Packet.Y0, p.Packet.X1, p.Packet.Y1, p.Packet.X2, p.Packet.Y2, p.Packet.X3, p.Packet.Y3 },
+                            ["uv"] = new[] { (int)p.Packet.U0, p.Packet.V0, p.Packet.U1, p.Packet.V1, p.Packet.U2, p.Packet.V2, p.Packet.U3, p.Packet.V3 },
+                            ["colour"] = $"{p.Packet.Colour:x8}", ["page"] = (int)p.Packet.Page, ["clut"] = (int)p.Packet.Clut,
+                        }).ToList(),
+                    });
+                    System.IO.File.WriteAllText(traceSprites, System.Text.Json.JsonSerializer.Serialize(spriteTraced));
+                };
+            } long lastRequest = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false, windowShown = false, traceEvent = OS.GetEnvironment("XENO_TRACE_EVENT") != ""; string lastTrace = ""; int reported = 0, eventFrames = 0;
             var host = view.Host;
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
