@@ -353,8 +353,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>One battle frame of the playback: start the current action's drawing, run the effect tasks, and
     /// acknowledge the receipt when the drawing has ended. While a c3 54's warp stopped the effect tasks inside the frame
     /// (<see cref="BattleEffectVm.FrameHeld"/>) the frame ends there; the next call goes on with the effect tasks and the rest
-    /// of the frame.</summary>
-    public void Frame()
+    /// of the frame. <paramref name="clock"/> gives the frame's update passes (<see cref="BattleFrameClock.Passes"/>): the
+    /// blanks the previous frame took beyond its first run the kernel update list again (800be8d4..800be8fc), each after a
+    /// camera update (<paramref name="camera"/>, 800bbab8); a global pause running out zeroes the count (<see cref="BattleFrameClock.PauseEnded"/>).</summary>
+    public void Frame(BattleFrameClock? clock = null, Action? camera = null)
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
         if (Vm.FrameHeld) { Vm.Frame(); if (!Vm.FrameHeld) FrameAfterTasks(state, playback); return; }
@@ -380,8 +382,17 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         // 800be790: the Gear controllers (800be89c 800a9a50 -> 800a9d88) run before the update list (800be8cc 8001c964).
         _gearFrames++; Gears?.Frame();
-        Vm.Frame();
+        UpdatePass(clock);
+        for (int pass = 0, extra = clock?.CatchUp ?? 0; pass < extra && !Vm.FrameHeld; pass++) { camera?.Invoke(); UpdatePass(clock); }
         if (!Vm.FrameHeld) FrameAfterTasks(state, playback);
+    }
+
+    /// <summary>One run of the kernel update list (8001c964); a global pause that runs out zeroes the catch-up count.</summary>
+    private void UpdatePass(BattleFrameClock? clock)
+    {
+        bool paused = Vm.GlobalPause > 0;
+        Vm.Frame();
+        if (paused && Vm.GlobalPause == 0) clock?.PauseEnded();
     }
 
     /// <summary>The battle frame after the effect tasks: travel, turn end, the published sprite table and the
