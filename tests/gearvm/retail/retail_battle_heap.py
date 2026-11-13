@@ -200,6 +200,8 @@ class Battle:
     def boot(self):
         """The boot's heap (80019638) and its locked text blocks (80019774..80019838), then New Game's record (8001b970)."""
         c = self.cpu
+        # 80019660 -> 80028230 -> 800282ec: source boot establishes a0 (including the double-speed bit) before reads.
+        self.call(0x8002a428, 0xa0)
         c.reg_write(UC_MIPS_REG_A0, 0x80065b0c); c.reg_write(UC_MIPS_REG_A1, 0x6300); c.reg_write(UC_MIPS_REG_RA, RET); c.emu_start(0x80038ec0, RET, count=1000)
         self.call(0x80031a68, HEAP_BOOT, HEAP_TOP)
         self.call(0x80028470, 0, 1)

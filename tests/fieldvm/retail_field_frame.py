@@ -216,6 +216,8 @@ class Field:
         New Game's record (8001b970: the kernel record into 8006d634 with the names as font codes, 80033b34) and New Game's
         window colour (800594d4 = 88 76 54, 8001bb74)."""
         c = self.cpu
+        # Boot 80019660 -> 80028230 -> 800282ec sets mode a0 through this original helper; stream setup retains it.
+        self.call(0x8002a428, 0xa0)
         for data, routine in ((self.font, 0x80033558), (self.system_text, 0x800335f4)):
             at = self.call(0x80031bdc, len(data), 0)
             c.mem_write(P(at), data); self.call(routine, at)
