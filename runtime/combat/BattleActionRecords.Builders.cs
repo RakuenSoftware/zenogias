@@ -4,17 +4,19 @@ namespace Xeno.Combat;
 
 /// <summary>
 /// The record builders of a calculated sequence, in retail order. Traced: an enemy's plan (80079778 for the turn and
-/// end-of-turn programs: index 0, 80085350, 80085388, the rows of 800793f0, the end 80079674), the rows a reaction adds
-/// inside an on-foot attack (80079ab0 -> 800793f0), the player's approach (800879a8, 800819a4), an on-foot attack input
-/// (80087af0), a Gear's basic attack (8008add0) and Deathblow (8008b908) input, and the return (80080b64). Any other
-/// sequence (items, techniques, Combos, the automatic turn, mode-4 records, a Gear input with a reaction) runs builders
-/// not traced here, so the records become unknown.
+/// end-of-turn programs: index 0, 80085350, 80085388, the rows of 800793f0, the end 80079674); the target choice 800879a8
+/// (80087a38 / 80081d90 / 80080dc0); the command phase's approach record 800819a4 (once per phase, +2e9) and the automatic
+/// turn's copy (80080e60); the attack input 80087af0 of both bodies with the reaction's rows (80079ab0 -> 800793f0); the
+/// ability input 8008add0 (Ether, Special Options, the automatic Ether); the item input 8008b908; the Combo 8008c4a8 (no
+/// command calls it in the C# yet); the return 80080b64. Builders that are not traced make the records unknown
+/// (<see cref="Forget"/>). The follow-up pass 80072324 (8007237c) builds nothing reachable: its clear at its caller's s2 ends
+/// retail first (XenogearsCombatRules).
 /// </summary>
 public sealed partial class BattleActionRecords
 {
 
     /// <summary>The records the sequence <paramref name="plan"/> of <paramref name="actor"/> (program
-    /// <paramref name="program"/>) builds as it is calculated.</summary>
+    /// <paramref name="program"/>) builds as it is calculated, at the builders' retail call sites.</summary>
     public void Build(BattleState battle, BattleParticipant actor, BattleProgram program, TurnKind turn, ReadOnlySpan<BattleAction> plan)
     {
         _battle = battle; int slot = actor.Slot;
@@ -24,31 +26,82 @@ public sealed partial class BattleActionRecords
             else Forget($"the {program} sequence of enemy slot {slot}");
             return;
         }
-        if (turn == TurnKind.Automatic) { Forget("the automatic turn 80080c94"); return; }
+        // The automatic turn's target is its choice (800c3e2c, 80080d94); a command phase's the actor's +3c.
+        int target = turn == TurnKind.Automatic ? battle.Controls.Automatic.Target : actor.CurrentTarget;
+        // 80080c94, the turn the game plays: 800879a8(slot, target) first whatever the command (80080dc0).
+        if (turn == TurnKind.Automatic) ResetKinds(0xff, slot, Bit(target));
         switch (program)
         {
             case BattleProgram.PlayerApproach:
-                // 80081d90 -> 800879a8 (the first target choice of the phase): every kind ffh, actor and +16; then 800819a4
-                // builds the approach record unless the party position holds character 4 (800d2d24, 80081a54).
-                ResetKinds(0xff, slot);
-                if (actor.Character.Id != 4) Record(0xfd, slot);
-                foreach (ref readonly var action in plan) if (action.Kind != BattleActionKind.Approach) { Forget($"a {action.Kind} in the approach sequence of slot {slot}"); return; }
+                // 80081194 -> 80087a38 (the Attack choice) and 80081d90 (a new target): 800879a8, every kind ffh with the
+                // actor and the target's bit. The approach record is the first input's (800819a4).
+                foreach (ref readonly var action in plan)
+                    if (action.Kind != BattleActionKind.Approach) { Forget($"a {action.Kind} in the approach sequence of slot {slot}"); return; }
+                    else { ResetKinds(0xff, slot, action.TargetMask != 0 ? action.TargetMask & 0xffff : Bit(target)); _targetChosen = true; }
                 return;
             case BattleProgram.PlayerAttack:
+                if (turn == TurnKind.Automatic) ApproachRecord(slot, actor.Character.Id, target);        // 80080e60..80080f4c
+                else if (!_approachBuilt)
+                {
+                    // Every attack input of a command phase comes after the Attack choice (80081194 -> 80087a38: 800879a8);
+                    // a caller that inputs without the approach command still passed it in retail.
+                    if (!_targetChosen) { ResetKinds(0xff, slot, Bit(target)); _targetChosen = true; }
+                    _approachBuilt = true; ApproachRecord(slot, actor.Character.Id, target);   // 800819a4 (+2e9)
+                }
                 for (int i = 0; i < plan.Length; i++)
                 {
                     ref readonly var action = ref plan[i];
-                    if (action.Owner != 0) { Forget($"reaction rows outside an on-foot attack (slot {slot})"); return; }
+                    if (action.Owner != 0) { Forget($"reaction rows outside an attack input (slot {slot})"); return; }
                     switch (action.Kind)
                     {
                         case BattleActionKind.Approach or BattleActionKind.Relocate: break;   // moves only (80087edc / 800881b8)
-                        case BattleActionKind.Attack when !actor.Mounted: i = FootAttack(actor, plan, i); break;
-                        case BattleActionKind.Attack when action.DamageRecord < 12:
-                            GearAttack(actor, in action, action.DamageRecord < 3 ? action.Animation & 0xff : 0xf5); break;
+                        case BattleActionKind.Attack:
+                        {
+                            // 80087af0 for both bodies (on foot 80081f98 / 80080fec, mounted 80083f00): the reaction's rows
+                            // follow the attack record.
+                            int at = i;
+                            while (at + 1 < plan.Length && plan[at + 1].Owner != 0) at++;
+                            var rows = plan.Slice(i + 1, at - i);
+                            var impact = action.Impact;
+                            AttackInput(slot, target, Flagged(target), action.DamageRecord, impact, false, rows);
+                            i = at; break;
+                        }
                         case BattleActionKind.Return: Return(slot); break;
                         default: Forget($"a {action.Kind} (record {action.DamageRecord}) in the attack sequence of slot {slot} (mounted {actor.Mounted})"); return;
                     }
+                    if (!_indexKnown) return;
                 }
+                return;
+            case BattleProgram.PlayerTechnique:
+                // 8008add0 (on foot 80082fd4 / 80081750, mounted Special Options 800837a0, the automatic Ether 80081088): its
+                // record and the return 80080b64. A cast pose is drawn from the record, it builds none.
+                foreach (ref readonly var action in plan)
+                    switch (action.Kind)
+                    {
+                        case BattleActionKind.CastPrepare or BattleActionKind.Return: break;
+                        case BattleActionKind.Attack:
+                        {
+                            int mask = action.TargetMask & 0xffff;
+                            AbilityInput(slot, mask, FlaggedEnemies(mask), action.DamageRecord, action.Impact, false); break;
+                        }
+                        default: Forget($"a {action.Kind} in the technique sequence of slot {slot}"); return;
+                    }
+                return;
+            case BattleProgram.PlayerItem:
+                // 8008b908 (80082c00 / 80081368 / 80082314 / 80083390 after the item list): kind f5h, +3a the word 800d2c98,
+                // which the item calculation (80098c6c) sets to c2h only under 800d2c9eh bit 15 and otherwise leaves from the
+                // last calculation: not modelled, so +3a is written unknown.
+                foreach (ref readonly var action in plan)
+                    switch (action.Kind)
+                    {
+                        case BattleActionKind.Return: break;
+                        case BattleActionKind.Item:
+                        {
+                            int mask = action.TargetMask & 0xffff;
+                            ItemInput(slot, mask, FlaggedEnemies(mask), Unwritten, action.Impact, false); break;
+                        }
+                        default: Forget($"a {action.Kind} in the item sequence of slot {slot}"); return;
+                    }
                 return;
             case BattleProgram.PlayerReturn:
                 foreach (ref readonly var action in plan)
@@ -61,54 +114,122 @@ public sealed partial class BattleActionRecords
         }
     }
 
-    /// <summary>80080b64: the return record (kind feh, the actor) at the index, which does not advance.</summary>
-    private void Return(int slot) => Record(0xfe, slot, halfwords: false, advance: false);
+    /// <summary>[800c3eac]+2e9: the command phase built its approach record (800819a4 sets it; 80080194 clears it at the
+    /// phase's start).</summary>
+    private bool _approachBuilt;
+    /// <summary>The command phase passed the Attack choice (80087a38 -> 800879a8).</summary>
+    private bool _targetChosen;
+    /// <summary>80080160 (80080194): a party member's command phase starts; its first input builds the approach record.</summary>
+    public void BeginCommandPhase() { _approachBuilt = false; _targetChosen = false; }
 
-    /// <summary>80087af0, an on-foot attack input: 80085388; an f3h record when the actor's target has entity +34 bit 800h
-    /// (80087cc0); the attack record (kind 800d2c98, the animation; 80087e34) and the index past it; the reaction's rows
-    /// (80079ab0 -> 800793f0, 80087e94); then the commit 80085c88 of the attack record (80087eac). Returns the last plan
-    /// entry it used.</summary>
-    private int FootAttack(BattleParticipant actor, ReadOnlySpan<BattleAction> plan, int at)
+    /// <summary>80089c08: the slot's bit (table 800c3448).</summary>
+    public static int Bit(int slot) => (uint)slot < 16 ? 1 << slot : throw new InvalidOperationException($"80089c08 reads the bit of slot {slot} past the table 800c3448.");
+
+    /// <summary>The f3h test of 80087cc0 / 8008c5b0: the target's entity +34 (800ccd1c + slot*170h) bit 800h.</summary>
+    private bool Flagged(int target) => (uint)target < BattleState.SlotCount ? (Status34(target) & 0x800) != 0
+        : throw new InvalidOperationException($"80087cc0 reads the entity of target {target}.");
+    /// <summary>8008ac88's mask: the enemies (slots 3..10) of <paramref name="mask"/> whose entity +34 has bit 800h.</summary>
+    private int FlaggedEnemies(int mask)
     {
-        ref readonly var attack = ref plan[at];
+        int flagged = 0;
+        for (int slot = 3; slot < BattleState.SlotCount; slot++)
+            if ((mask & 0xfff8 & (1 << slot)) != 0 && (Status34(slot) & 0x800) != 0) flagged |= 1 << slot;
+        return flagged;
+    }
+
+    /// <summary>80080b64: the return record (kind feh, the actor) at the index, which does not advance.</summary>
+    public void Return(int slot) => Record(0xfe, slot, Untouched, Untouched, advance: false);
+
+    /// <summary>800819a4 (80081a44..80081b28) and the automatic turn's copy 80080e60..80080f4c: unless the battle's character
+    /// byte (800d2d24) is 4, the approach record: the actor, kind fdh, +3a 0, +16 the target's bit; the index advances.</summary>
+    public void ApproachRecord(int slot, int character, int target)
+    {
+        if (character == 4) return;
+        Record(0xfd, slot, Bit(target), 0);
+    }
+
+    /// <summary>800d2c98: the record number the last calculation (80085ccc) was given; -1 unknown.</summary>
+    private int _calculated = -1;
+
+    /// <summary>80087af0 after its move (80087ba8..80087eac): 80085388; when the target is flagged (entity +34 bit 800h) an
+    /// f3h record (actor, +3a the target's bit, +16 untouched); 80085ccc(slot, target bit, record); the attack record (actor,
+    /// +16 the mask 800d2c94, kind the record number 800d2c98, +3a untouched) and the index past it; the reaction's rows
+    /// (80079ab0 -> 800793f0, only for a target from slot 3 on); then the commit 80085c88 of the attack record.
+    /// <paramref name="totals"/>: run 80085454's accumulators here (the rules have run them otherwise).</summary>
+    public void AttackInput(int slot, int target, bool flagged, int record, ReadOnlySpan<DamagePacket> packets, bool totals, ReadOnlySpan<BattleAction> rows = default)
+    {
         Clear();
-        if (!_indexKnown) return at;
-        var target = actor.CurrentTarget;
-        if ((uint)target >= BattleState.SlotCount) { Forget($"80087cc0 reads the entity of target {target} of slot {actor.Slot}"); return at; }
-        if ((Status34(target) & 0x800) != 0) Record(0xf3, actor.Slot);
-        int record = _index;
-        Record(attack.Animation & 0xff, actor.Slot);
-        int last = at;
-        while (last + 1 < plan.Length && plan[last + 1].Owner != 0)
+        if (!_indexKnown) return;
+        if (flagged) Record(0xf3, slot, Untouched, Bit(target));
+        _calculated = record & 0xffff;
+        int at = _index;
+        Record(_calculated & 0xff, slot, Bit(target), Untouched);
+        foreach (ref readonly var row in rows)
         {
-            last++;
-            EnemyRow(plan[last].Owner - 1, in plan[last]);
-            if (!_indexKnown) return last;
+            EnemyRow(row.Owner - 1, in row);
+            if (!_indexKnown) return;
         }
-        Commit(record, attack.Impact);
-        return last;
+        CommitAt(at, packets, totals);
+    }
+
+    /// <summary>8008add0, an ability input (Ether, Special Option): every kind ffh; 8008ac88's f3h record (actor, +3a the
+    /// flagged enemies of the mask) when any is flagged; 80085388; 80085ccc(slot, mask, record); the commit at the index; the
+    /// record (kind 800d2c98, actor, +16 the mask) and the index past it; the return record 80080b64.</summary>
+    public void AbilityInput(int slot, int mask, int flaggedEnemies, int record, ReadOnlySpan<DamagePacket> packets, bool totals)
+    {
+        ResetKinds();
+        if (!_indexKnown) { Forget($"the ability input of slot {slot} at an unknown record index"); return; }
+        if (flaggedEnemies != 0) Record(0xf3, slot, Untouched, flaggedEnemies);
+        Clear();
+        _calculated = record & 0xffff;
+        CommitAt(_index, packets, totals);
+        Record(_calculated & 0xff, slot, mask & 0xffff, Untouched);
+        Return(slot);
+    }
+
+    /// <summary>8008b908, an item input: every kind ffh; 8008ac88's f3h record; 80085388; 80085c48 (mask); the commit at the
+    /// index; the record (kind f5h, +3a the word 800d2c98 <paramref name="word"/>, actor, +16 the mask) and the index past
+    /// it; the return record.</summary>
+    public void ItemInput(int slot, int mask, int flaggedEnemies, int word, ReadOnlySpan<DamagePacket> packets, bool totals)
+    {
+        ResetKinds();
+        if (!_indexKnown) { Forget($"the item input of slot {slot} at an unknown record index"); return; }
+        if (flaggedEnemies != 0) Record(0xf3, slot, Untouched, flaggedEnemies);
+        Clear();
+        CommitAt(_index, packets, totals);
+        Record(0xf5, slot, mask & 0xffff, word);
+        Return(slot);
+    }
+
+    /// <summary>8008c4a8, a Combo (its Deathblow test 8008c81c failed): 80087a38's 800879a8 (every kind ffh, actor, target
+    /// bit); an f3h record when the target is flagged (actor, +3a the target's bit); no 80085388; for each input byte
+    /// (+2c4.., up to seven, ffh ends) 80085ccc(slot, target bit, byte + 7), the commit at the index and the record (kind
+    /// byte + 7, actor, +16 the target's bit), the index past it; the return record. (The row move 80087edc follows.)</summary>
+    public void ComboInput(int slot, int target, bool flagged, ReadOnlySpan<int> inputs, ReadOnlySpan<DamagePacket[]> packets, bool totals)
+    {
+        ResetKinds(0xff, slot, Bit(target));
+        if (!_indexKnown) { Forget($"the Combo of slot {slot} at an unknown record index"); return; }
+        if (flagged) Record(0xf3, slot, Untouched, Bit(target));
+        for (int i = 0; i < 7 && i < inputs.Length; i++)
+        {
+            if ((inputs[i] & 0xff) == 0xff) continue;   // 8008c688: an ffh byte builds nothing (the loop runs all seven)
+            _calculated = (inputs[i] + 7) & 0xffff;
+            CommitAt(_index, packets[i], totals);
+            Record((inputs[i] + 8 + 0xff) & 0xff, slot, Bit(target), Untouched);
+        }
+        Return(slot);
+    }
+
+    private void CommitAt(int record, ReadOnlySpan<DamagePacket> packets, bool totals)
+    {
+        if (!totals) { Commit(record, packets); return; }
+        Span<DamagePacket> copy = stackalloc DamagePacket[BattleState.SlotCount];
+        packets.CopyTo(copy); CommitTotals(copy); Commit(record, copy);
     }
 
     private BattleState? _battle;
     /// <summary>Entity +34 (800ccd1c + slot*170h) of a combatant, which the f3h tests read.</summary>
     private int Status34(int slot) => (_battle ?? throw new InvalidOperationException("No battle is building records."))[slot].Character.Status34;
-
-    /// <summary>8008add0 (basic, kind 800d2c98) / 8008b908 (Deathblow, kind f5h), a Gear's attack input: every kind ffh;
-    /// 8008ac88's f3h record for the enemies of the mask (slots 3..10) with entity +34 bit 800h; 80085388; the commit at
-    /// the index; the attack record and the index past it; the return record 80080b64.</summary>
-    private void GearAttack(BattleParticipant actor, in BattleAction attack, int kind)
-    {
-        ResetKinds();
-        if (!_indexKnown) { Forget($"the Gear attack of slot {actor.Slot} at an unknown record index"); return; }
-        int flagged = 0;
-        for (int slot = 3; slot < BattleState.SlotCount; slot++)
-            if ((attack.TargetMask & 0xfff8 & (1 << slot)) != 0 && (Status34(slot) & 0x800) != 0) flagged |= 1 << slot;
-        if (flagged != 0) Record(0xf3, actor.Slot);
-        Clear();
-        Commit(_index, attack.Impact);
-        Record(kind, actor.Slot);
-        Return(actor.Slot);
-    }
 
     /// <summary>80079778 (turn and end-of-turn programs): index 0, 80085350, 80085388, the actor into record 0; the rows
     /// (800793f0); 80079674: a mounted actor's 1bh record, then the return record feh.</summary>
@@ -123,7 +244,7 @@ public sealed partial class BattleActionRecords
             EnemyRow(actor.Slot, in action);
             if (!_indexKnown) return;
         }
-        if (actor.Mounted) Record(0x1b, actor.Slot, halfwords: false);
+        if (actor.Mounted) Record(0x1b, actor.Slot, Untouched, Untouched);
         Return(actor.Slot);
     }
 
@@ -134,7 +255,7 @@ public sealed partial class BattleActionRecords
         switch (row.Kind)
         {
             case BattleActionKind.Attack:                                   // 80078998
-                Named(slot, in row); Commit(_index, row.Impact); Record(row.Animation & 0xff, slot); break;
+                Named(slot, in row); _calculated = row.Animation & 0xff; Commit(_index, row.Impact); Record(row.Animation & 0xff, slot); break;
             case BattleActionKind.Approach: Record(0xfd, slot); break;      // 80078b34
             case BattleActionKind.DefaultAnimation: Record(0xfc, slot); break;   // 80078c9c
             case BattleActionKind.Animation: Record(row.Animation & 0xff, slot); break;   // 80078cec (row byte 4)

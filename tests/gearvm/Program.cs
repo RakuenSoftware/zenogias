@@ -22,6 +22,7 @@ internal static class Program
             "arena" => ArenaRun.Run(args[1], int.Parse(args[2]), int.Parse(args[3])),
             "updates" => UpdateCases.Run(args[1]),
             "records" => RecordCases.Run(args[1]),
+            "builders" => BuilderCases.Run(args[1]),
             "heap" => HeapCases.Run(args[1]),
             "setupheap" => SetupHeapCases.Run(args[1], int.Parse(args[2]), int.Parse(args[3])),
             "packets" => PacketCases.Run(args[1..]),
