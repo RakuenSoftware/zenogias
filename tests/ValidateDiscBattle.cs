@@ -280,7 +280,9 @@ public partial class ValidateDiscBattle : Node
             for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
             if (IsInstanceValid(view) && view.Encounter.Event is { } ev) GD.Print($"DISC_BATTLE_EVENT summary executed={ev.Executed} event_frames={eventFrames} calling={ev.Calling} halted={view.Encounter.State.Script!.Halted} camera_mode={view.Encounter.State.Script.CameraMode} closed={view.Closed} phase={view.Encounter.State.Phase}");
             GD.Print($"DISC_BATTLE_VIEW stop tick={tick} reason=\"{(loop.Failure == "" ? "tick budget" : loop.Failure.Split('\n')[0])}\"");
-            code = captured && (!escape && !fight || returned) ? 0 : 1;
+            // A screenshot taken before a runtime failure is not a successful capture run. Return-mode checks retain
+            // their separate contract: the battle returned, even when the destination field stops at an unimplemented opcode.
+            code = captured && (escape || fight ? returned : loop.Failure == "") ? 0 : 1;
         }
         catch (Exception error) { GD.PrintErr("DISC_BATTLE_VIEW error " + error); }
         GetTree().Quit(code);
