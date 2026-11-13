@@ -640,7 +640,11 @@ public sealed partial class XenoFieldHost : IFieldHost
             // (the actor's node stays: a Gear slot's rig bound to it is its child).
             if (Drawings.IsSprite(actor) && Scene.Actors.ContainsKey(actor.ToString()))
             {
-                if (Scene.SpriteStates.TryGetValue(actor.ToString(), out var sprite)) sprite.Visible = (entity.Flags4 & 0x2000) == 0;
+                if (Scene.SpriteStates.TryGetValue(actor.ToString(), out var sprite))
+                {
+                    if ((entity.Flags4 & 0x2000) != 0) { if (_gearSlotSprites.Add(actor)) sprite.Visible = false; }
+                    else if (_gearSlotSprites.Remove(actor)) sprite.Visible = true;
+                }
                 bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
@@ -682,6 +686,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();
+    /// <summary>Sprite actors the draw pass leaves to their Gear slot (+4 bit 0x2000): their sprite is hidden while it is set.</summary>
+    private readonly HashSet<int> _gearSlotSprites = new();
     private int _projectionApplied;
     private float? _unlimitedFar;
     private int _drawnBoundary = -1;
