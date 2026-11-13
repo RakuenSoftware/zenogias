@@ -19,6 +19,7 @@ namespace Xeno.Tests;
 public partial class ValidateDiscTitle : Node
 {
     private string _prefix = "user://disc-title"; private int _captures;
+    private bool _routeMenuPlayer;
 
     /// <summary>Milliseconds from the process's start to the game's first C# code (<see cref="LaunchClock"/>). Godot draws
     /// the boot splash before it starts .NET, so the splash - the first frame the player sees - was on screen by then:
@@ -46,6 +47,7 @@ public partial class ValidateDiscTitle : Node
                 else if (arg.StartsWith("--talk=", StringComparison.Ordinal)) talk = int.Parse(Value());
                 else if (arg == "--save-word") saveWord = true;
                 else if (arg == "--boot") boot = true;
+                else if (arg == "--route-menu-player") _routeMenuPlayer = true;
                 else if (arg.StartsWith("--attract=", StringComparison.Ordinal)) _attract = int.Parse(Value());
                 else if (arg.StartsWith("--movie-seconds=", StringComparison.Ordinal)) _movieSeconds = double.Parse(Value(), System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--menus=", StringComparison.Ordinal))
@@ -198,7 +200,26 @@ public partial class ValidateDiscTitle : Node
             if (!loop.DiscMenuOpen) throw new Exception($"Request {request:x2} was not served.");
             await Seconds(0.4); await Capture($"request-{request:x2}");
             var world = loop.Campaign!;
-            switch (request)
+            if (_routeMenuPlayer && request is FieldMenus.NameEntry or FieldMenus.PartyOrganization)
+            {
+                var player = new RouteBattlePlayer.DiscMenuPlayer();
+                for (int frame = 0; loop.DiscMenuOpen; frame++)
+                {
+                    if (frame >= 2400) throw new Exception("Route menu player exceeded 2400 frames.");
+                    string? action = player.Step(loop);
+                    if (player.Decision != "") throw new Exception(player.Decision);
+                    if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+                    await Frame();
+                    if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+                    Fail(loop);
+                }
+                player.Finish(loop);
+                if (player.Decision != "") throw new Exception(player.Decision);
+                for (int frame = 0; loop.Paused && !loop.DiscMenuOpen && frame < 900; frame++) { await Frame(); Fail(loop); }
+                if (loop.Paused || loop.DiscMenuOpen) throw new Exception("The route menu did not restore the field.");
+                GD.Print("DISC_TITLE route_menu_player closed " + player.Description);
+            }
+            else switch (request)
             {
                 case FieldMenus.PartyOrganization:
                 {
@@ -236,6 +257,12 @@ public partial class ValidateDiscTitle : Node
             }
             for (int frame = 0; frame < 120 && loop.DiscMenuOpen; frame++) { await Frame(); Fail(loop); }
             await Seconds(0.3); Fail(loop);
+            if (_routeMenuPlayer)
+            {
+                // Party completion schedules its native party reload on the next field tick.
+                for (int frame = 0; loop.Paused && frame < 900; frame++) { await Frame(); Fail(loop); }
+                if (loop.Paused) throw new Exception("The field remained paused after its menu reload.");
+            }
             GD.Print($"DISC_TITLE request {request:x2} closed open={loop.DiscMenuOpen} request_word={menus.Request:x2} pending={menus.Pending} paused={loop.Paused} field={loop.FieldId}");
             await Capture($"after-{request:x2}");
             if (loop.DiscMenuOpen) throw new Exception($"Request {request:x2} did not close.");

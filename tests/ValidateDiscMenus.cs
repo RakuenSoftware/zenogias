@@ -241,24 +241,25 @@ public partial class ValidateDiscMenus : Node
     private async Task BuyMedicine(TitleLoop loop)
     {
         var state=loop.Shop.State!;
-        var player=new RouteBattlePlayer.ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu,_medicineItem,_medicineTarget);
-        var world=state.Campaign!;int before=world.Inventory.Quantity(player.Item);uint gold=world.Gold;
-        GD.Print($"DISC_MENUS medicine_plan merchant={state.Catalog.Merchant} item={player.Item} name={player.Name} owned={before} target={player.TargetStock} gold={gold}");
+        var player=new RouteBattlePlayer.DiscMenuPlayer(_medicineItem,_medicineTarget);
+        var world=state.Campaign!;int before=world.Inventory.Quantity(_medicineItem);uint gold=world.Gold;
+        GD.Print($"DISC_MENUS medicine_plan merchant={state.Catalog.Merchant} item={_medicineItem} owned={before} target={_medicineTarget} gold={gold}");
         await Capture("medicine-start");bool question=false;
         for(int frame=0;loop.Shop.IsOpen;frame++)
         {
             if(frame>=2400)throw new Exception("Normal-pad medicine plan exceeded 2400 frames.");
             if(!question && state.Page==ShopPage.BuyConfirm){question=true;await Capture("medicine-total");}
-            string? action=player.Step(state,loop.Shop.Opening);
+            string? action=player.Step(loop);
             if(player.Decision!="")throw new Exception(player.Decision);
             if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=true});
             await Frame();
             if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=false});
             Fail(loop);
         }
-        if(world.Inventory.Quantity(player.Item)<player.TargetStock)throw new Exception("Merchant closed without the planned medicine stock.");
+        player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
+        if(world.Inventory.Quantity(_medicineItem)<_medicineTarget)throw new Exception("Merchant closed without the planned medicine stock.");
         await Capture("medicine-closed");
-        GD.Print($"DISC_MENUS medicine_bought item={player.Item} owned={before}->{world.Inventory.Quantity(player.Item)} gold={gold}->{world.Gold} native_input=1");
+        GD.Print($"DISC_MENUS medicine_bought item={_medicineItem} owned={before}->{world.Inventory.Quantity(_medicineItem)} gold={gold}->{world.Gold} native_input=1");
     }
 
     private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.Abilities == null && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null

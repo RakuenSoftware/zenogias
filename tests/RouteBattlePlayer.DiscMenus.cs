@@ -1,0 +1,92 @@
+using System;
+
+namespace Xeno.Tests;
+
+public sealed partial class RouteBattlePlayer
+{
+    /// <summary>Deliberate normal-pad choices for the field's owned menus: keep the displayed name and party,
+    /// and use the shared affordable Gear service player. A merchant needs a separate purchase plan.</summary>
+    public sealed class DiscMenuPlayer
+    {
+        private readonly int _medicineItem, _medicineTarget;
+        private int _frames;
+        private GearShopPlayer? _gear;
+        private ShopPlayer? _shop;
+        private NameEntryState? _name;
+        private string _originalName = "";
+        private int[]? _party;
+        public string Description { get; private set; } = "";
+        public string Decision { get; private set; } = "";
+
+        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0)
+        {
+            _medicineItem = medicineItem; _medicineTarget = medicineTarget;
+        }
+
+        public string? Step(TitleLoop loop)
+        {
+            int frame = _frames++;
+            if (loop.NameEntry.IsOpen)
+            {
+                if (_name == null)
+                {
+                    _name = loop.NameEntry.State!; _originalName = new string(_name.Text);
+                    Description = $"name slot={_name.Target.Index} keep=\"{_originalName}\"";
+                }
+                if (loop.GetViewport().GuiGetFocusOwner()?.Name.ToString() != "End")
+                {
+                    if (frame > 30) Decision = "Name entry did not focus its default End button.";
+                    return null;
+                }
+                return frame % 4 == 0 ? "ui_accept" : null;
+            }
+            if (loop.PartyOrganization.IsOpen)
+            {
+                var state = loop.PartyOrganization.State!;
+                if (_party == null)
+                {
+                    _party = state.Party.ToArray();
+                    Description = "party keep=" + string.Join(",", _party);
+                    if (state.Changed) Decision = "The party was already exchanged before its input owner started.";
+                }
+                // Cancel first releases any picked entry, then leaves with the displayed order.
+                return Decision == "" && frame % 4 == 0 ? "ui_cancel" : null;
+            }
+            if (loop.GearShop.IsOpen)
+            {
+                _gear ??= new GearShopPlayer();
+                Description = $"Gear service merchant={loop.GearShop.State!.Merchant.Merchant}";
+                var action = _gear.Step(loop.GearShop.State!, loop.GearShop.Opening);
+                Decision = _gear.Decision; return action;
+            }
+            if (loop.Shop.IsOpen)
+            {
+                var state = loop.Shop.State!;
+                if (_medicineItem == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate purchase plan is required.";
+                else
+                {
+                    _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicineItem, _medicineTarget);
+                    Description = $"medicine item={_medicineItem} ({_shop.Name}) target={_medicineTarget} merchant={state.Catalog.Merchant}";
+                    string? action = _shop.Step(state, loop.Shop.Opening); Decision = _shop.Decision; return action;
+                }
+            }
+            else if (Description == "") Decision = "The field opened a menu without a normal-pad player.";
+            return null;
+        }
+
+        public void Finish(TitleLoop loop)
+        {
+            if (_name != null && new string(_name.Text) != _originalName) Decision = "The default-name input changed the displayed name.";
+            if (_party != null)
+            {
+                int slot = 0;
+                foreach (int member in _party)
+                    if (member >= 0 && (loop.Campaign == null || slot >= loop.Campaign.Roster.Active.Count || loop.Campaign.Roster.Active[slot++].Id != member))
+                        Decision = "The party input did not preserve the displayed order.";
+                if (loop.Campaign == null || slot != loop.Campaign.Roster.Active.Count) Decision = "The party input did not preserve the displayed membership.";
+            }
+            if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
+                Decision = "The medicine menu closed below the explicit stock target.";
+        }
+    }
+}
