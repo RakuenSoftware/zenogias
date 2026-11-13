@@ -132,6 +132,7 @@ public partial class DiscBattleView
         if (state.Queue.NameNext && state.Queue.Actor is { Slot: >= 3 }) { _hudFrame?.Labels?.HideAll(); state.Queue.NameNext = false; }
         // A sprite without a drawn frame stands at height 0 until its first frame shows.
         _hud.PresentStatus(Encounter, static _ => 0);
+        _hud.PresentRigPulse(Encounter, slot => _gearBodies[slot] != null, GearTargetBack);
         ScaleTargetMarkers();
         PresentHudFrame();
     }

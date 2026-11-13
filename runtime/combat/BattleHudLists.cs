@@ -161,6 +161,16 @@ public sealed class BattleHudLists
         Kind = 0;
     }
 
+    /// <summary>8008bc98 (the Items, kind 2, windows 0 and 1), 8008b168 (the techniques, kind 1, windows 0..3), 8008cd28 (the
+    /// Special Options, kind 4, windows 0..2): a target choice cancelled, the list comes back as it was left: the pools
+    /// (work2 + 9ch..9eh) and the windows shown, the list kind set; nothing is built again.</summary>
+    public void Reshow(int windows, int kind)
+    {
+        _dotsShown = _barShown = _cursorShown = true;
+        for (int window = 0; window < windows; window++) _windowShown[window] = true;
+        Kind = kind;
+    }
+
     /// <summary>80077610: the list block cleared and its primitives set up (80077074).</summary>
     public void Allocate()
     {
@@ -536,6 +546,65 @@ public sealed class BattleHudLists
         Block[0x66a] = (byte)b; Block[0x66b] = 1;
     }
 
+    // ---- the ammunition (80093b08, work2 + b7h = 5) ----
+
+    /// <summary>80093b08(slot) for character 4 while no list is linked (work2 + b7h = 0), from the attack page (8008189c, before
+    /// the first input, unless 800d2c34 is 4): its two loaded ammunitions: on foot the character record's +6fh and +72h
+    /// (8006d90f / 8006d912 + a4h * character) with the counts at 8006f8ba + id, mounted the Gear record's +0 and +3
+    /// (8006dfb0 / 8006dfb3 + a4h * Gear) with the counts at 8006f8ea + id. After its 80077610 and 80076ea4 (<see cref="Allocate"/>, <see cref="Labels"/>): per row r of two: a 1bh x 10h
+    /// blank at (380h, 100h + 10h * r), a present ammunition's name (80033848: system bank 23) uploaded 2 rows down; the digit
+    /// row blanked at (3c0h, same row); the count's hundreds and tens at (3c0h + 2 * i, 2 rows down) with the leading zeros
+    /// blank, its ones at (3c4h, ..) for a present ammunition; then +0's CLUT (copy of the buffer) the even one, +0 at (a0h,
+    /// ach; 60h x 20h) and +a0h at (104h, ach; 18h x 20h) from (0, 0), +668h the buffer, +669h set, and window 0 (98h, a8h,
+    /// 8ch, 28h) built (8008f8f4 with no growth; it yields).</summary>
+    public void Ammunition(int first, int firstCount, int third, int thirdCount, int hudMode)
+    {
+        var blank = new ushort[0x3c * Rows]; var none = blank.AsSpan(0, 6 * Rows);
+        var strip = new ushort[0x1e * Rows];
+        Span<int> ids = [first & 0xff, third & 0xff], counts = [firstCount & 0xff, thirdCount & 0xff];
+        for (int r = 0; r < 2; r++)
+        {
+            int row = StripY + 0x10 * r;
+            Array.Clear(strip);
+            _source.Vram.Write(NameStripX, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            if (ids[r] != 0)
+            {
+                Render(System(23, ids[r]), strip, 0x1b, 0);
+                _source.Vram.Write(NameStripX, row + 2, 0x1e, Rows, strip);
+            }
+            _source.Vram.Write(DigitStripX, row, 0x1b, 0x10, blank.AsSpan(0, 0x1b * 0x10));
+            int count = counts[r]; bool started = false;
+            for (int i = 0, divisor = 100; i < 2; i++, divisor /= 10)
+            {
+                int digit = count / divisor & 0xff;
+                if (digit != 0 || started) { _source.Vram.Write(DigitStripX + 2 * i, row + 2, 6, Rows, _digits[digit].AsSpan(0, 6 * Rows)); started = true; count = (ushort)(count - digit * divisor); }
+                else _source.Vram.Write(DigitStripX + 2 * i, row + 2, 6, Rows, none);
+            }
+            _source.Vram.Write(DigitStripX + 4, row + 2, 6, Rows, ids[r] != 0 ? _digits[count % 10].AsSpan(0, 6 * Rows) : none);
+        }
+        int b = _buffer();
+        Half(Slot(0, b) + 0xe, BattleHudLabels.EvenClut);
+        Quad(Slot(0, b), 0xa0, 0xac, 0, 0, 0x60, 0x20);
+        Quad(Slot(0xa0, b), 0x104, 0xac, 0, 0, 0x18, 0x20);
+        Block[0x668] = (byte)b; Block[0x669] = 1;
+        Window(0, 0x98, 0xa8, 0x8c, 0x28, hudMode);
+    }
+
+    /// <summary>80093b08 after its window's yield (800940e8): work2 + b7h = 5 (800745ec links 800743a4: +0, +50h, +a0h, +f0h of
+    /// buffer +668h) and work2 + 8eh set.</summary>
+    public void ShowAmmunition() { Kind = 5; AmmunitionShown = true; }
+
+    /// <summary>work2 + 8eh: the ammunition window was built (8007fb70 closes it).</summary>
+    public bool AmmunitionShown { get; private set; }
+
+    /// <summary>8009413c(slot, close) for character 4: work2 + b7h and window 0's flag cleared; with <paramref name="close"/>
+    /// 8007fb70: while work2 + 8eh, window 0 closed (8008fa60) and the block freed after a frame (8007765c).</summary>
+    public void HideAmmunition(bool close)
+    {
+        Kind = 0; _windowShown[0] = false;
+        if (close && AmmunitionShown) { Close(0); AmmunitionShown = false; }
+    }
+
     // ---- the links ----
 
     /// <summary>80073f08: the dots (work2 + 9ch), the cursor (+ 9eh), the bar (+ 9dh), each pool in order (800728b8).</summary>
@@ -554,6 +623,7 @@ public sealed class BattleHudLists
         if (Kind == 0) return;
         if (Kind == 1) { LinkTechniques(table, entry); return; }
         if (Kind == 4) { LinkOptions(table, entry); return; }
+        if (Kind == 5) { LinkRows(table, entry); return; }
         if (Kind != 2) throw new InvalidOperationException($"List kind {Kind} (work2 + b7h) is not drawn by this port.");
         if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
         if (!Flag(0x66b)) return;
@@ -561,6 +631,12 @@ public sealed class BattleHudLists
         table.Add(entry, Packet(Slot(0x140, b))); table.Add(entry, Packet(Slot(0x190, b)));
         if (!Flag(0x66d)) return;
         foreach (int prim in (ReadOnlySpan<int>)[0x320, 0x370, 0x280, 0x2d0]) table.Add(entry, Packet(Slot(prim, b)));
+    }
+
+    /// <summary>800743a4 (the ammunition, 80074a9c): +0, +50h, +a0h, +f0h of buffer +668h while +669h.</summary>
+    private void LinkRows(MenuOrderTable table, int entry)
+    {
+        if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
     }
 
     /// <summary>800745ec for the technique list (80074630): 800743a4; while +669h the points (+410h, +460h, +4b0h, +500h, +550h,
