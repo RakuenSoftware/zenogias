@@ -162,7 +162,7 @@ public sealed partial class RouteBattlePlayer
             if (_intent == Intent.Attack && actor.Slot == low && share < EscapeShare) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
             if (_intent != Intent.Attack) { _wantTarget = low; _log($"turn {who}: heal slot {low} ({state[low].Hp}/{state[low].MaxHp}) with {(_intent == Intent.HealEther ? "ether" : "item")} #{_wantIndex}"); if (_intent == Intent.HealEther) Ethers++; else Items++; return; }
         }
-        if (actor.Mounted) { _log($"turn {who}: gear page"); return; }
+        if (actor.Mounted) { _log($"turn {who}: gear page abilities={actor.Character.Abilities0:x4}/{actor.Character.Abilities1:x4}/{actor.Character.Abilities2:x4}/{actor.Character.Abilities3:x4} level={actor.AttackLevel}/{actor.MaxAttackLevel} latched={state.GearTurnLevel} step={state.GearStep} tier={state.GearTier}"); return; }
         // The strongest learned Deathblow the AP allows: its inputs, then the 3-AP input with at least 3 AP left.
         int ap = state.RemainingAp, bestCost = -1, bestRow = -1; Span<byte> codes = stackalloc byte[FootDeathblowPatterns.Width];
         if (encounter.FootPatterns is { } patterns)
