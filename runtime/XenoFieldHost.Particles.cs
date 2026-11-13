@@ -77,7 +77,9 @@ public sealed partial class XenoFieldHost
     /// the texel (0x80 leaves it) and the page's rate blending (0 half, 1 add, 2 subtract, 3 a quarter added). Each stands at
     /// its entry's view depth: entry e holds average SZ 16 e, and SZ is 64 x the world scale / 1000h x the scene depth
     /// (the view matrix carries the world scale). The GPU draws the table far entry first and, within an entry, the packet
-    /// linked last first; the list keeps that order.
+    /// linked last first; the list keeps that order. The models' primitives of an entry stand at its front (FieldScene's ordering
+    /// table, XenoFieldHost.ObjectPassOrders) and the particles half an entry behind: the object pass links before the particle
+    /// pass, so within one entry the GPU draws the particles first and the models over them.
     /// </summary>
     private void PresentParticles(IReadOnlyList<FieldParticleDraw> drawn)
     {
@@ -97,7 +99,7 @@ public sealed partial class XenoFieldHost
             Vector2 Texel(int corner) => new(texels[2 * corner] / 256f, texels[2 * corner + 1] / 256f);
             Vector2 Screen(short x, short y) => new(x, y);
             _particlePolygons.Add(new ScreenPolygon(texture, [Screen(p.X0, p.Y0), Screen(p.X1, p.Y1), Screen(p.X2, p.Y2), Screen(p.X3, p.Y3)],
-                [Texel(0), Texel(1), Texel(2), Texel(3)], [colour, colour, colour, colour], draw.Entry * depthPerEntry, blend));
+                [Texel(0), Texel(1), Texel(2), Texel(3)], [colour, colour, colour, colour], (draw.Entry + .5f) * depthPerEntry, blend));
         }
         if (_particlesHidden) return;
         var shown = Scene.ShowScreenPolygons(ParticleKey, _particlePolygons);
