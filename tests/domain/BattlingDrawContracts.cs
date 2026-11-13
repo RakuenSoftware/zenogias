@@ -28,53 +28,43 @@ public static class BattlingDrawContracts
         foreach (var scenario in document.RootElement.GetProperty("scenarios").EnumerateArray())
         {
             string name=scenario.GetProperty("name").GetString()!;
-            var launch=scenario.GetProperty("launch").EnumerateArray().Select(static x => x.GetInt32()).ToArray();
-            if (launch[0]!=1) throw new NotSupportedException($"Draw scenario {name}: only the program's own menu (launch 1) is replayed.");
+            var launch=scenario.GetProperty("launch").EnumerateArray().Select(static x => (byte)x.GetInt32()).ToArray();
+            var request=new BattlingRequest((BattlingLaunch)launch[0],(BattlingRule)launch[1],launch[2],launch[3],launch[4],launch[5]);
             var pictures=new BattlingPictures(program);
-            var overlay=new BattlingOverlay(program,pictures.Vram,disc.Executable());
-            // BattlingMode.Start for launch 1: the menu's tables, Gear list and options; the arena of the menu's Gears as a
-            // round start leaves it (its random draws); the fire (80085624).
-            var menu=new BattlingMenu(program) { Launch=1,Progress=0,OptionWord=0 };
-            menu.Initialise(); menu.BuildGearList(); menu.LoadOptions();
-            menu.Open();
-            var terrain=program.Terrain();
-            var match=new BattlingMatch(content,terrain,menu.PlayerGears[0],menu.PlayerGears[1],scenario.GetProperty("seed").GetUInt32()) { Rounds=1,Level=1 };
-            match.StartRound(); match.Traverse();
-            overlay.FireStart();
             // The sound manager over a recording driver: 8008e620 at the program start, each frame's requests, 8008eadc.
-            var output=new RecordingSound(); var sounds=new BattlingSound(program,output); sounds.Reset();
+            var output=new RecordingSound();
+            BattlingSession.OptionWord=0;
+            var session=new BattlingSession(program,content,program.Terrain(),pictures.Vram,static (rule,gear) => 0,text,output) { Progress=0 };
             var script=scenario.GetProperty("script").EnumerateArray().Select(static x => (ushort)x.GetInt32()).ToArray();
-            ushort previous=0; int counter=0, frame=0;
-            // The generator as retail's first frame found it: 112 draws (the first fire step) before the seed its draw left.
-            // The program start's draws before the menu loop (1176 from the boot's seed 0) are not modelled by the port's
-            // start, so the replay starts from retail's state.
-            uint seed=scenario.GetProperty("frames")[0].GetProperty("seed").GetUInt32();
-            for (int draw=0;draw<112;draw++) seed=unchecked((seed-0x3039)*0xeeb9eb65);
-            match.State.Random.Seed=seed;
+            // The oracle's machine replaces the kernel pad read 80036420: held, pressed and repeat are the frame's word and its
+            // new bits; no pad types are written.
+            ushort previous=0;
+            session.VerticalBlanks=static _ => 0;
+            session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,0,0); };
+            session.Start(request,scenario.GetProperty("seed").GetUInt32());
+            // The program start's loads (text colours, the fire's colours) belong to the first frame.
+            var startLoads=session.Overlay.Uploads.ToList();
+            if (request.Launch==BattlingLaunch.Menu)
+            {
+                // The generator as retail's first frame found it: 112 draws (the first fire step) before the seed its draw left.
+                uint seed=scenario.GetProperty("frames")[0].GetProperty("seed").GetUInt32();
+                for (int draw=0;draw<112;draw++) seed=unchecked((seed-0x3039)*0xeeb9eb65);
+                session.Match.State.Random.Seed=seed;
+            }
+            output.Calls.Clear();
+            int frame=0;
             foreach (var retail in scenario.GetProperty("frames").EnumerateArray())
             {
-                ushort held=frame<script.Length?script[frame]:(ushort)0, pressed=(ushort)(held&~previous); previous=held;
-                // The program start's loads (text colours, the fire's colours) belong to the first frame.
-                if (frame!=0) overlay.BeginFrame();
-                overlay.Buffer=counter&1;
-                menu.Frame(new BattlingMenuPad { Held0=held,Repeat0=pressed,Pressed0=pressed,Type0=0,Type1=0 });
-                output.Calls.Clear();
-                foreach (var e in menu.Events)
-                {
-                    if (e.Kind==BattlingMenuEventKind.Help) overlay.Help(e.A,e.B,text);
-                    if (e.Kind==BattlingMenuEventKind.Sound) sounds.Effect(e.A,0);
-                }
-                sounds.Refresh();
+                ushort held=frame<script.Length?script[frame]:(ushort)0;
+                session.Step(held,0);
+                if (frame==0) session.Overlay.Uploads.InsertRange(0,startLoads);
                 var retailSounds=scenario.GetProperty("sounds").EnumerateArray().Where(c => c[0].GetInt32()==frame && c[1].GetString() is "play" or "pan" or "volume" or "stop_channel" or "playing")
                     .Select(static c => c[1].GetString()+" "+string.Join(' ',Enumerable.Range(2,c[1].GetString()=="playing"?1:4).Select(i => (int)c[i].GetInt64()))).ToList();
                 if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].");
-                soundCalls+=output.Calls.Count;
-                if ((counter&1)==0) overlay.FireStep(ref match.State.Random);
-                overlay.MenuLoop(menu);
-                try { Compare(name,frame,retail,overlay,ref packets,ref words,ref uploads); }
-                catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(menu.Glyphs.Select(static g => g.Code)),error); }
-
-                counter++; frame++; frames++;
+                soundCalls+=output.Calls.Count; output.Calls.Clear();
+                try { Compare(name,frame,retail,session.Overlay,ref packets,ref words,ref uploads); }
+                catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(session.Menu.Glyphs.Select(static g => g.Code)),error); }
+                frame++; frames++;
             }
         }
         Console.WriteLine($"XENO_BATTLING_DRAW_PASS frames={frames} packets={packets} words={words} uploads={uploads} sound_calls={soundCalls}");

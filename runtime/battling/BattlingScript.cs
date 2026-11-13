@@ -299,6 +299,8 @@ public sealed class BattlingScript
     /// </summary>
     public void TutorialFrame(BattlingMatch match, ReadOnlySpan<BattlingPadSample> samples, int pressed, int repeat, IFieldTextSource text, IFieldWindowSink? sink=null, int buffer=0)
     {
+        // 80071ad0..80071b0c: while the window moves (800925f0), the pointer blinks (frame counter 800928e8 bit 2).
+        if (WindowMoving && (match.State.FrameCounter&4)!=0 && sink is BattlingOverlay overlay) overlay.Pointer(WindowX,WindowY);
         if (LessonList)
         {
             if ((repeat&0x1000)!=0) { match.State.Record(BattlingPresentationKind.Sound,BattlingPresentationEvent.NoFighter,BattlingAnchor.None,0x1e,0); LessonCursor--; }

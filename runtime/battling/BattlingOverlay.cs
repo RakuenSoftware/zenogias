@@ -65,6 +65,23 @@ public sealed class BattlingOverlay : IFieldWindowSink
         FieldWindowPackets.UploadTextPalette(palette,executable,BattlingScript.TextPaletteX,BattlingScript.TextPaletteY);
         var colours=palette.Read(BattlingScript.TextPaletteX,BattlingScript.TextPaletteY,32,1);
         Upload(BattlingScript.TextPaletteX,BattlingScript.TextPaletteY,32,1,colours);
+        // 80071794 (the program start, TIM 23 of the common textures): u = (x & 0x3f) * 4, v = y of its pixels, the CLUT, and
+        // the draw mode 800929e4 / 800929ec = SetDrawMode(0, 0, GetTPage(0, 1, x, y)).
+        var pointer=program.CommonTextures()[BattlingPictures.PointerTim];
+        var pointerClut=pointer.Clut??throw new System.IO.InvalidDataException("The Battling pointer has no CLUT.");
+        _pointerTexel=(uint)((pointer.Pixels.X&0x3f)*4|(pointer.Pixels.Y&0xff)<<8|MenuPacket.Clut(pointerClut.X,pointerClut.Y)<<16);
+        _pointerPage=MenuPacket.Page(0,1,pointer.Pixels.X,pointer.Pixels.Y);
+    }
+
+    readonly uint _pointerTexel; readonly int _pointerPage;
+
+    /// <summary>80071724(ot): the tutorial pointer at the message window's point (800925e0, 800925e4): the frame block's
+    /// sprite +0x74 (80088cbc: tag length 3, code 0x7d, a raw 16 x 16 sprite whose colour bytes nothing writes), then its
+    /// draw mode 800929e4 + buffer * 8.</summary>
+    public void Pointer(int x, int y)
+    {
+        Link(new([0x7d000000u,(uint)(x&0xffff)|(uint)y<<16,_pointerTexel]));
+        Link(SetDrawMode(_pointerPage));
     }
 
     /// <summary>The frame buffer index 800928a0 (toggled by each swap, 80088f24); retail keeps two copies of each packet.</summary>
