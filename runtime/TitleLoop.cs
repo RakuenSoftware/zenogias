@@ -178,8 +178,9 @@ public partial class TitleLoop : Node
         {
             try
             {
-                SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscBattle)) { SceneTickAccumulator -= 1; DiscBattle!.Tick(SourceButtons()); }
+                // The battle clock counts vertical blanks; each drawn battle frame lasts its own count of them (BattleFrameClock).
+                SceneTickAccumulator += delta * VblankHz;
+                while (!Paused && !GetTree().Paused && IsInstanceValid(DiscBattle) && SceneTickAccumulator >= DiscBattle!.FrameVblanks - .000001) { SceneTickAccumulator -= DiscBattle.FrameVblanks; DiscBattle.Tick(SourceButtons()); }
             }
             catch (Exception error) { GD.PrintErr(error.ToString()); FieldFailed("Disc battle tick failed: " + error.Message); }
             return;

@@ -18,7 +18,7 @@ public partial class DiscBattleView
     /// <summary>The one battle camera of this battle (held by the action playback, whose effect controllers drive it).</summary>
     public BattleCamera Camera => Playback.Camera;
     private readonly BattleCameraSubject[] _cameraSubjects = new BattleCameraSubject[BattleState.SlotCount];
-    private int _cameraTicks, _framedMask = int.MinValue;
+    private int _framedMask = int.MinValue;
     private bool _endFramed;
 
     /// <summary>The battle start's
@@ -49,8 +49,9 @@ public partial class DiscBattleView
 
     /// <summary>One battle tick of the camera. The player's command phase frames the acting member and the selected targets
     /// (800bc404 from the command routines, <see cref="BattleControls.CameraMask"/>); a won battle frames every combatant
-    /// and an escape none (800b8588 / 800b85f4, before the party's end poses). 800bbab8 runs once per battle frame
-    /// (two ticks) and the drawn eye and target become the engine camera.</summary>
+    /// and an escape none (800b8588 / 800b85f4, before the party's end poses). 800bbab8 runs once per vertical blank: here
+    /// for the frame's last blank (the catch-up passes before it in <see cref="CatchUpCamera"/>), and the drawn eye and
+    /// target become the engine camera.</summary>
     private void AdvanceCamera()
     {
         var state = Encounter.State;
@@ -65,7 +66,6 @@ public partial class DiscBattleView
             }
         }
         else if (Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask) FrameCamera(state.Controls.CameraMask);
-        if ((_cameraTicks++ & 1) != 0) return;
         ReadCameraSubjects(); Playback.UpdateCamera();
         ShowCamera();
     }

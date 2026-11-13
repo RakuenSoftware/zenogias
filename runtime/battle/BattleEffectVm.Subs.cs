@@ -342,7 +342,8 @@ public sealed partial class BattleEffectVm
         {
             task.Set32(0x40, task.U32(0x40) | 0x80000u);
             if (task.FrameSet == null) return;
-            Array.Clear(task.SubgroupRotations); task.Object[0x3c] = 0; task.Object[0x3d] = 0; vm.Host.Drew(task);
+            if (task.SubgroupTable is not { } table) return;
+            Array.Clear(table); task.Object[0x3c] = 0; task.Object[0x3d] = 0; vm.Host.Drew(task);
         }, 0x08);
     }
 

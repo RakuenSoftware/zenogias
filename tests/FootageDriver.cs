@@ -171,7 +171,7 @@ public partial class FootageDriver : Node
     }
 
     /// <summary>--dump-at: every visible drawn node under the tree with its blend, colour and texture (analysis only).</summary>
-    private static void Dump(Node node, int tick)
+    internal static void Dump(Node node, int tick)
     {
         if (node is GeometryInstance3D geometry && geometry.IsVisibleInTree())
         {
