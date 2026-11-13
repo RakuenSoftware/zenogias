@@ -32,7 +32,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -100,6 +100,9 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:X:Z:hAAA:dNN: one jump (field frame 4) with the direction held only NN field frames, through
                         // the air, then let go so the body stays where it lands (route8-work/tools/jumpsearch.py's jumps).
                         foreach (string part in parts) if (part.Length > 1 && part[0] == 'd' && int.TryParse(part[1..], out int hold)) hopHolds[route.Count - 1] = hold;
+                        // FIELD:X:Z:hAAA:dNN:pNN: choose the jump's field frame (default 4), so an already walking
+                        // approach can jump before reaching a steep surface rather than using a standing launch's timing.
+                        foreach (string part in parts) if (part.Length > 1 && part[0] == 'p' && int.TryParse(part[1..], out int pressFrame)) hopPressFrames[route.Count - 1] = pressFrame;
                         // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
                         // record's entry, not where the run that saved stood).
                         if (Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
@@ -455,7 +458,7 @@ public partial class ValidateDiscOpening : Node
                                     if (view != null && hops.TryGetValue(routeIndex, out int hopHeading))
                                     {
                                         if (held != null) { Press(held, false); held = null; }
-                                        string landed = await Hop(loop, view, hopHeading, hopHolds.TryGetValue(routeIndex, out int hopHold) ? hopHold : -1);
+                                        string landed = await Hop(loop, view, hopHeading, hopHolds.TryGetValue(routeIndex, out int hopHold) ? hopHold : -1, hopPressFrames.TryGetValue(routeIndex, out int hopPressFrame) ? hopPressFrame : 4);
                                         GD.Print($"DISC_OPENING route hop field={field} point={routeIndex} heading={hopHeading:x} {landed}");
                                     }
                                     routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
@@ -804,8 +807,9 @@ public partial class ValidateDiscOpening : Node
 
     /// <summary>The hop: the button whose walk heading (a7: pad table less the view heading) is nearest the heading is held for
     /// 90 field frames, the jump (0x80) pressed through field frames 4, 26 and 48; with <paramref name="hold"/> >= 0 the jump is
-    /// pressed once (frame 4) and the button let go after <paramref name="hold"/> frames of 100. Returns where the body stands after.</summary>
-    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading, int hold = -1)
+    /// pressed once and the button let go after <paramref name="hold"/> frames of 100. <paramref name="pressFrame"/> selects
+    /// the first jump frame (default 4); the triple jumps are22frames apart. Returns where the body stands after.</summary>
+    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading, int hold = -1, int pressFrame = 4)
     {
         var ways = new Dictionary<string, (double X, double Z)>(); CameraWays(view, ways);
         string button = "ui_up"; double best = double.MaxValue;
@@ -821,11 +825,11 @@ public partial class ValidateDiscOpening : Node
         for (int frame = 0; frame < (hold >= 0 ? 100 : 90) && IsInstanceValid(view); frame++)
         {
             if (hold >= 0 && frame == hold && holding) { Hold(button, false); holding = false; }
-            bool jump = hold >= 0 ? frame == 4 : frame is 4 or 26 or 48;
+            bool jump = frame == pressFrame || hold < 0 && (frame == pressFrame + 22 || frame == pressFrame + 44);
             if (jump) Hold("field_jump", true);
             int vblanks = Math.Max(2, view.FrameVblanks);
             await Step(loop, vblanks);
-            if (frame is 0 or 4 or 5 or 24 or 70 && IsInstanceValid(view))
+            if ((frame == pressFrame || frame == pressFrame + 1 || frame is 0 or 4 or 5 or 24 or 70) && IsInstanceValid(view))
             {
                 int controlled = view.Host.ControlledActor; var words = view.Host.Actor(controlled);
                 view.Host.TryActorPosition(controlled, out var here);
