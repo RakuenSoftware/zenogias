@@ -151,6 +151,7 @@
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
     <Compile Include="WorldMapCloudsContracts.cs" />
+    <Compile Include="WorldMapSkyContracts.cs" />
     <Compile Include="WorldMapSeaObjectsContracts.cs" />
     <Compile Include="WorldMapShadowsContracts.cs" />
     <Compile Include="WorldMapTreesContracts.cs" />

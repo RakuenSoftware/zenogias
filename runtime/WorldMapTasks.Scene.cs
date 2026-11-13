@@ -234,6 +234,7 @@ public sealed partial class WorldMapTasks
         if (cutscene.Effects != null) PresentParticles(cutscene.Packets, cutscene.CentreY);
         PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(cutscene.TreeQuads), cutscene.CentreY);
         PresentQuads(CloudsKey, cutscene.CloudQuads, cutscene.CentreY);
+        if (cutscene.SkyDrawn) PresentSky(cutscene.View, cutscene.Yaw, cutscene.CentreY); else _scene.HideScreenPolygons(SkyKey);
         float level = cutscene.FadeLevel / 255f;
         var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
@@ -345,6 +346,8 @@ public sealed partial class WorldMapTasks
         PresentQuads("worldmap.shadows", _shadowQuads, centre);
         // 80071b60: the clouds (80086798, its hook the mover 80086700) at the end of the draw task.
         _owner.DrawClouds(centre); PresentQuads(CloudsKey, _owner.CloudQuads, centre);
+        // 80071b50 / 80071b58: the sky's horizon (80073b04) and gradient (800737ec).
+        PresentSky(camera.View, camera.Yaw, centre);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0, index => WorldMapLandmarkCull.Drawn(_map, objects.Instances, index, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre));
         _owner.Surface.Advance();

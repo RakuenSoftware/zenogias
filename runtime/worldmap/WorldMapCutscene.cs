@@ -306,6 +306,8 @@ public sealed class WorldMapCutscene
     /// <summary>The record's trees (8008615c) and the packets the draw task linked this frame, in link order.</summary>
     public WorldMapTrees? Trees { get; private set; }
     public readonly List<WorldMapQuad> TreeQuads = new();
+    /// <summary>Whether this frame's draw task linked the sky (80073b04 and 800737ec, <see cref="WorldMapSky"/>).</summary>
+    public bool SkyDrawn { get; internal set; }
 
     /// <summary>80097070: the camera angles 8009bd38 read back from the view matrix (skipped while its row 2 x and z are
     /// both 0): yaw = ratan2(m20, m22) &amp; 0xfff; the view times the base turned by the yaw (RotMatrixY 8004afec,
@@ -837,7 +839,7 @@ public static partial class WorldMapCutsceneRoutines
         /// <summary>80076a14 / 80076a1c (modes 13, 17): the map's draw with sprites and shadows, no minimap.</summary>
         public static readonly Draw Scripted = new(0x80076a1c, 0x80076a54, 0x80076af0, 0x80076af8, 0x80076b00, sprites: true);
         private readonly uint _update, _form, _load, _add, _store;
-        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new(), _clouds = new(), _trees = new();
+        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new(), _clouds = new(), _trees = new(), _sky = new();
         public bool Sprites { get; }
         private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot) => 1;
@@ -857,6 +859,13 @@ public static partial class WorldMapCutsceneRoutines
             }
             // 8008615c (the trees) after the sprites; 800980d4 keeps the chunk window after the landmarks.
             if (!_trees.TryGetValue(_update, out bool trees)) _trees[_update] = trees = CallsRoutine(map.Program, _update, WorldMapTrees.Address);
+            if (!_sky.TryGetValue(_update, out bool sky))
+            {
+                bool horizon = CallsRoutine(map.Program, _update, WorldMapSky.HorizonAddress), gradient = CallsRoutine(map.Program, _update, WorldMapSky.GradientAddress);
+                if (horizon != gradient) throw new NotSupportedException($"Draw task {_update:x8} links only half of the sky (80073b04 {horizon}, 800737ec {gradient}).");
+                _sky[_update] = sky = horizon;
+            }
+            map.SkyDrawn = sky;
             map.TreeQuads.Clear();
             if (trees)
             {
