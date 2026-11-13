@@ -106,14 +106,14 @@ public partial class ValidateDiscOpening : Node
                         if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
-                        if (Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
+                        if (parts.Length > 3 && Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
                         // FIELD:X:Z:hAAA: at the point the player holds the direction of heading AAA (hex, as the screen's
                         // buttons give it) and jumps three times (field frames 4, 26 and 48 of 90), the retail jump the
                         // planning tool (tests/fieldvm/retail_jump_explore.py) found to join two walk regions.
                         foreach (string part in parts) if (part.Length > 1 && part[0] == 'h' && int.TryParse(part[1..], System.Globalization.NumberStyles.HexNumber, null, out int heading)) hops[route.Count - 1] = heading;
                         // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
                         // record's entry, not where the run that saved stood).
-                        if (Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
+                        if (parts.Length > 3 && Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
                     }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
