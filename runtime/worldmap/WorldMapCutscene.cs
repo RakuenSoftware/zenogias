@@ -489,7 +489,7 @@ public static partial class WorldMapCutsceneRoutines
             else if (call.Target == WorldMapClouds.InitAddress) map.CloudsRequested = true;
             // 80073e30: the minimap's packets built (the playable set-up's 80072464); without it 800740b8 links packets
             // nothing filled, so no minimap shows.
-            else if (call.Target == MinimapBuild) map.MinimapBuilt = true;
+            else if (call.Target == WorldMapCutscene.MinimapBuild) map.MinimapBuilt = true;
             else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
         }
         Through(stores.Count);
