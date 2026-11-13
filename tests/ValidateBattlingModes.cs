@@ -49,14 +49,16 @@ public partial class ValidateBattlingModes : Node
                 "rubber"=>new BattlingRequest(BattlingLaunch.ScriptedBout,BattlingRule.Bout,0,17,0,(byte)level),
                 // One round between two computer-driven Gears (the menu's COM VS COM): the knock-out, its replay, the victory text.
                 "com"=>new BattlingRequest(BattlingLaunch.Bout,BattlingRule.Bout,0,5,1,2),
-                _=>throw new ArgumentException("--mode is tutorial, practice, menu, rubber or com."),
+                // One round against TIN ROBO at level 0, played as a player plays: a win shows the result table (state 6).
+                "result"=>new BattlingRequest(BattlingLaunch.Bout,BattlingRule.Bout,0,28,1,0),
+                _=>throw new ArgumentException("--mode is tutorial, practice, menu, rubber, com or result."),
             };
             // The kernel text as a field leaves it resident: the font (directory 1 file 4) and the system text (file 5).
             var text=new FieldTextSource(XenoFont.Load(disc),XenoDisc.Unpack(disc.DirectoryFile(1,5)),static slot => [],static code => 0,FieldTextSource.ButtonMap(disc.Executable()));
             var mode=new BattlingMode { Name="Battling",Driven=true,Text=text }; AddChild(mode);
             mode.Start(BattlingInstallation.For(disc),request,seed);
             if (which=="com") mode.Match.FirstComputer=1;
-            bool sawReplay=false, sawVictory=false;
+            bool sawReplay=false, sawVictory=false, sawResult=false; int resultFrames=0;
             GD.Print($"BATTLING_MODES start mode={which} launch={request.Launch} rule={request.Rule} gears={request.PlayerGear}:{request.OpponentGear} program={mode.Match.Program} kind={mode.Match.State.GameKind}");
             ushort[] directions=[0x1000,0x2000,0x4000,0x8000,0x3000,0x6000,0xc000,0x9000];
             int direction=0, trial=0, trialStart=0, best=int.MaxValue; bool settled=false;
@@ -127,6 +129,10 @@ public partial class ValidateBattlingModes : Node
                             return (Tap(frame,0x20),0);
                         }
                         return (Tap(frame,0x20),0);
+                    case "result":
+                        if (match.Program==6) { sawResult=true; return (resultFrames++>40?Tap(frame,0x20):(ushort)0,0); }
+                        if (match.Program==1) return (Fight(match,frame),0);
+                        return (0,0);
                     case "com":
                         if (match.Program==4) sawReplay=true;
                         if (match.Program==8) sawVictory=true;
@@ -144,6 +150,11 @@ public partial class ValidateBattlingModes : Node
                 mode.Step(); frames++;
                 if (!before && mode.Script.LessonList) lessons++;
                 if (mode.Match.Program==0 && pauses==0 && which=="practice") pauses++;
+                if (capture!="" && mode.Match.Program==6 && resultFrames==20)
+                {
+                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                    using var result=GetViewport().GetTexture().GetImage(); result.SavePng($"{capture}-{which}-result.png");
+                }
                 // The pause menu's frames (its captured backdrop): the third one saved once.
                 if (capture!="" && mode.Match.Program==0 && ++pauseFrames==3)
                 {
@@ -166,6 +177,7 @@ public partial class ValidateBattlingModes : Node
                 "practice"=>sawMenu,
                 "menu"=>sawMenu && tutorialFromMenu,
                 "com"=>sawReplay && sawVictory,
+                "result"=>sawResult,
                 _=>sawEvent && match.Result==0x7f,
             };
             GD.Print($"XENO_BATTLING_MODES {(pass?"PASS":"FAIL")} mode={which} finished={mode.Finished} frames={frames} result=0x{match.Result:x2} rounds={match.RoundNumber} hp={match.First.Hp}/{match.Second.Hp} lesson_lists={lessons} event_frames={eventFrames} menu={sawMenu} tutorial_from_menu={tutorialFromMenu}");

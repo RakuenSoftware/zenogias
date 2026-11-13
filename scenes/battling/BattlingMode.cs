@@ -89,10 +89,19 @@ public sealed partial class BattlingMode : Node3D
         Sync();
         View.ApplyPose(0,Match.First.Body); View.ApplyPose(1,Match.Second.Body);
         // The result table (state 6) draws no arena (80085c08 has no 800840cc).
-        View.ShowScene(!Session.MenuLoop && !Session.Loading && Match.Program!=6 && !Session.WideScreen);
-        View.Projection=Match.ProjectionDistance;
+        View.ShowScene(!Session.MenuLoop && !Session.Loading && !Session.WideScreen);
+        View.Projection=Match.Program==6?0x400:Match.ProjectionDistance;
+        // 80072858: the winner's model alone before a still camera (800725b0: SetGeomScreen(0x400)).
+        var result=Match.Program==6?Session.ResultWinner:null;
+        if (result!=null)
+        {
+            Scene.Camera.Eye=default; Scene.Camera.Reference=new(0,0,0x1000);
+            var placed=new BattlingVector(0,Session.ResultY,Session.ResultZ);
+            if (result==Match.First) Scene.First=placed; else Scene.Second=placed;
+        }
         View.ShowOverlay(Session.Overlay,Session.WideScreen?0x280:0x140);
         View.Present(cut);
+        if (result!=null) View.ShowResultModel(result==Match.First?0:1,Session.ResultTilt,Session.ResultTurn,Session.ResultY,Session.ResultZ,Session.ResultScale);
     }
 
     static ushort Pad()=>(ushort)TitleLoop.SourceButtons();

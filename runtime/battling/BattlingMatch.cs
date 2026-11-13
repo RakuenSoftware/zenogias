@@ -312,6 +312,8 @@ public sealed partial class BattlingMatch
     public void Update(ReadOnlySpan<BattlingPadSample> samples)
     {
         for (var stage=BattlingStage.ProjectilesFirst;stage<=BattlingStage.EventsSecond;stage++) Run(stage,samples);
+        // 8007a1ac..: the effects step 8007bacc and the rubber band.
+        EffectsStep();
     }
 
     /// <summary>The fight camera 800796b8 over the current positions; its divisor and side are the match globals.</summary>
