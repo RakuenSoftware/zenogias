@@ -5,13 +5,14 @@ namespace Xeno.Tests;
 public sealed partial class RouteBattlePlayer
 {
     /// <summary>Deliberate normal-pad choices for the field's owned menus: keep the displayed name and party,
-    /// and use the shared affordable Gear service player. A merchant needs a separate purchase plan.</summary>
+    /// and use the shared affordable Gear service player. Item merchants follow explicit purchase or surplus-sale plans.</summary>
     public sealed class DiscMenuPlayer
     {
-        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget;
+        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget, _sellItem, _sellKeep;
         private int _frames;
         private GearShopPlayer? _gear;
         private ShopPlayer? _shop;
+        private ShopSalePlayer? _sale;
         private NameEntryState? _name;
         private string _originalName = "";
         private int[]? _party;
@@ -19,9 +20,10 @@ public sealed partial class RouteBattlePlayer
         public string Decision { get; private set; } = "";
         public int GearPilotsChecked => _gear?.PilotsChecked ?? 0;
 
-        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0)
+        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0, int sellItem = 0, int sellKeep = 0)
         {
             _medicineItem = medicineItem; _medicineTarget = medicineTarget; _enginePilot = enginePilot; _engineTarget = engineTarget;
+            _sellItem = sellItem; _sellKeep = sellKeep;
         }
 
         public string? Step(TitleLoop loop)
@@ -63,7 +65,17 @@ public sealed partial class RouteBattlePlayer
             if (loop.Shop.IsOpen)
             {
                 var state = loop.Shop.State!;
-                if (_medicineItem == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate purchase plan is required.";
+                if (_sellItem != 0)
+                {
+                    _sale ??= new ShopSalePlayer(_sellItem, _sellKeep);
+                    if (!_sale.Complete)
+                    {
+                        Description = $"sell surplus item={_sellItem} keep={_sellKeep} merchant={state.Catalog.Merchant}";
+                        string? action = _sale.Step(state, loop.Shop.Opening); Decision = _sale.Decision; return action;
+                    }
+                }
+                if (_medicineItem == 0 && _sale?.Complete == true) return frame % 4 == 0 ? "ui_cancel" : null;
+                if (_medicineItem == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate trade plan is required.";
                 else
                 {
                     _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicineItem, _medicineTarget);
@@ -90,6 +102,8 @@ public sealed partial class RouteBattlePlayer
                 Decision="The Gear menu closed before the explicit engine plan completed.";
             if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
                 Decision = "The medicine menu closed below the explicit stock target.";
+            if (_sale != null && (!_sale.Complete || loop.Campaign == null || loop.Campaign.Inventory.Quantity(_sellItem) > _sellKeep))
+                Decision = "The merchant closed before the explicit surplus sale completed.";
         }
     }
 }
