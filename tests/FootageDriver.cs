@@ -241,7 +241,7 @@ public partial class FootageDriver : Node
         RenderingServer.RenderingInfo.PipelineCompilationsSpecialization,
     }.Select(info => (long)RenderingServer.GetRenderingInfo(info)).ToArray();
 
-    private static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+    private static void Press(string action, bool pressed) { RouteBattlePlayer.PressInput(action,pressed); }
 
     /// <summary>--pages: once per field frame, each window in use whose shown text (not empty) has not changed for eight frames
     /// is captured once.</summary>
