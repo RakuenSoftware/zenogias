@@ -92,23 +92,30 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             // 800245d8: animation n from the primary set (+48), ~n from the alternate set (+4c).
             task.Animations = animation => animation >= 0 ? (task.Primary!.Data, task.Primary.AnimationHeader(animation)) : (task.Alternate!.Data, task.Alternate.AnimationHeader(~animation));
             task.AliasTable = primary.AnimationTable + (primary.AnimationCount + 1) * 2;
-            task.Set32(0x3c, 1);                    // a sprite drawing (+3c mode 1)
-            task.SpeedWord = 0x100u << 7;            // time factor 1
-            task.Set16(0x82, 0x1000);                // speed scale 1
-            // Scale 1 (+2c and the drawing object's x/y/z scale, 80021d9c..80021de0 from the sprite's creation record).
-            task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);
-            // +b0: the stance the sprite returns to (800b9c00 starts it on arrival). The party's sprites are made by 801e6b6c ->
-            // 801e67a4(slot, entry, 1) -> 800ba984 (stance = its tenth argument, 800baaa4), which also starts animation 1
-            // (800baacc 800245d8); an enemy's is its roster default.
-            task.Set8(0xb0, slot < 3 ? 1 : roster!.Entries[participant.EnemyType].DefaultAnimation);
+            // 8002435c (from 800ba984's 800242f4): a sprite drawing (+3c mode 1), scale 1000h with the redraw bit (+3c bit 28,
+            // 80022000); time factor 1.
+            task.Set32(0x3c, 1);
+            task.SpeedWord = 0x100u << 7;
+            Vm.SetScale(task, 0x1000);
+            // 800baa84..800baad0: +3c |= 4 (the sprite's own shadow, 8001e298 -> 8001e9bc), 80022000(2000h): scale 2000h on +2c
+            // and the object's x / y / z scale words with +3c bit 28 (the object matrix +0c is built at its next draw, 80022038),
+            // the motion scale +82 = 2000h, +78 = 0 (below).
+            task.Set32(0x3c, task.U32(0x3c) | 4);
+            Vm.SetScale(task, 0x2000);
+            task.Set16(0x82, 0x2000);
+            // +b0: the stance the sprite returns to (800b9c00 starts it on arrival). Every combatant's sprite is made by 801e67a4
+            // (the party's from 801e6b6c, the enemies' from 801e6770, both with a2 = 1) -> 800ba984, whose tenth argument (801e67a4's
+            // a2) is the stance (800baaa4) and the animation it starts (800baacc 800245d8): 1.
+            task.Set8(0xb0, 1);
             // Position in retail units (16.16): the combatant's home.
             task.Set32(0, (int)Math.Round(participant.Position.X * 64) << 16); task.Set32(4, (int)Math.Round(-participant.Position.Y * 64) << 16); task.Set32(8, (int)Math.Round(participant.Position.Z * 64) << 16);
-            task.Set32(0x78, -1);
+            task.Set32(0x78, 0);
             Sprites[slot] = Bodies[slot] = task; Vm.Add(task);
             // 8002435c: the record +7c exists in a battle too (800239a0) with its travel bit clear; 800244bc attaches the set
             // (+3c bit 30: its palettes go up with the first frame build).
             task.Travel = new byte[BattleEffectTask.TravelSize]; task.Set32(0x3c, task.U32(0x3c) | 0x40000000u);
-            if (slot < 3) { _attackSets[slot] = alternate; Vm.StartAnimation(task, 1); }
+            if (slot < 3) _attackSets[slot] = alternate;
+            Vm.StartAnimation(task, 1);
             // 801e67a4 -> 800ba984(set, CLUT (0, 1c0h + slot), origin): the party's pictures at (100h + the widths of the
             // on-foot members before, 1c0h) (801e6b44..801e6b68, widths per character at 801e962c of the loader file),
             // an enemy's at its roster origin; after the sprite is made (and its first animations started) 801e683c..

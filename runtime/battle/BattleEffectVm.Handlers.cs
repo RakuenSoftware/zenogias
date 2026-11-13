@@ -578,7 +578,7 @@ public sealed partial class BattleEffectVm
         child.Initialize();
         int type = HeaderType(bank, header);
         if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
-        int mode = DrawingMode(type);
+        int mode = DrawingMode(type); child.HasObject = mode != 0;
         uint drawing = (uint)(type & 0xf) << 13 | (parent.U32(0x40) & 0x1f00u) | (parent.U32(0x40) & 0x40000u);
         uint word = (uint)(mode & 3) | (parent.U32(0x3c) & 8u) | (parent.U32(0x3c) & 0x10u) | (parent.U32(0x3c) & 0xff00u);
         child.Set32(0x3c, (word | 0x04000000u) & ~4u);
@@ -591,6 +591,8 @@ public sealed partial class BattleEffectVm
         child.SpeedWord = (child.SpeedWord & ~0x40u) | (parent.SpeedWord & 0x40u);
         child.SpeedWord = (child.SpeedWord & 0xfff8007fu) | (parent.SpeedWord & 0x7ff80u);
         child.SpeedWord = (child.SpeedWord & ~4u) | (parent.SpeedWord & 4u);
+        // 80023e4c..80023e6c: outside a travelling parent (+a8 bit 0 clear) the child shares the parent's +7c record.
+        child.Travel = parent.Travelling ? null : parent.Travel;
         child.VmWord &= ~1u;
         child.Set16(0x82, parent.S16(0x82)); child.Set8(0x8d, parent.U8(0xaf)); child.Set32(0x78, parent.S32(0x78));
         foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
@@ -616,7 +618,7 @@ public sealed partial class BattleEffectVm
         int header = set.AnimationHeader(animation);
         var task = new BattleEffectTask { Name = name, Primary = set, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? new SpriteSetRecord() };
         task.Initialize();
-        int type = HeaderType(set.Data, header), mode = DrawingMode(type);
+        int type = HeaderType(set.Data, header), mode = DrawingMode(type); task.HasObject = mode != 0;
         if (Actor is { } actor)
         {
             task.Target = actor.Target; task.Set32(0x18, actor.S32(0x18)); task.Set16(0x32, actor.S16(0x32));
@@ -626,7 +628,7 @@ public sealed partial class BattleEffectVm
             task.Set32(0x3c, (int)((task.U32(0x3c) | 0x04000000u) & ~4u));
             task.SpeedWord = (task.SpeedWord & ~4u) | (actor.SpeedWord & 4u);
             task.SpeedWord = (task.SpeedWord & 0xfff8007fu) | (actor.SpeedWord & 0x7ff80u);
-            task.Set32(0x7c, actor.S32(0x7c));
+            task.Set32(0x7c, actor.S32(0x7c)); task.Travel = actor.Travel;
             task.VmWord = (task.VmWord & 0x3fffffffu) | (actor.VmWord & 0xc0000000u);
             task.SpeedWord = (task.SpeedWord & ~3u) | (actor.SpeedWord & 3u);
             task.SoundSet = actor.SoundSet; task.Set8(0x8d, actor.U8(0xaf));
@@ -748,6 +750,17 @@ public sealed partial class BattleEffectVm
         if (task.SetRecordOf != null && (animation < 0 ? task.Alternate : task.Primary) is { } next && !ReferenceEquals(next, attached))
             throw new BattleEffectException($"Sprite task {task.Name} attaches another set (animation {animation}) while its +24 is the set record of {task.SetRecordOf!.Name} (fb, 800b9814): 800222bc would rebuild that shared record; not modelled.");
         AttachSet(task, animation < 0 ? task.Alternate : task.Primary);
+        // 80024640..800246c8, in a battle: an alternate animation whose record's set (+24 +0) is packed puts its pictures at
+        // (300h, 100h); a primary one takes back the origin the sprite was made with (+7c bytes 0eh..11h), whatever its set.
+        if (OverlayStep)
+        {
+            if (animation < 0) { if ((task.Attached ?? task.Primary) is { SheetPictures: false }) task.Place.Origin = (0x300, 0x100); }
+            else
+            {
+                var travel = task.Travel ?? throw new BattleEffectException($"Sprite task {task.Name} starts animation {animation} in a battle (800245d8), which takes the picture origin from its +7c record, and the task has none.");
+                task.Place.Origin = (BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0xe)), BinaryPrimitives.ReadInt16LittleEndian(travel.AsSpan(0x10)));
+            }
+        }
         var (bank, header) = task.Animations(animation);
         task.Animation = animation; task.OnAlternate = animation < 0;
         NoteAttach(task.FrameSet);   // 80024638 / 80024690: 800222bc attaches the set (80022224)

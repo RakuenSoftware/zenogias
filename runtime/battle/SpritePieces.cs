@@ -113,6 +113,62 @@ public static class SpritePieces
         }
     }
 
+    /// <summary>8001e8d8..8001e928: with +3c bit 27 each part is linked <see cref="SpritePiecePacket.Subgroup"/> entries nearer
+    /// than the entry the object was handed (a1 - subgroup * 4); otherwise at that entry.</summary>
+    public static int Entry(BattleEffectTask task, int entry, in SpritePiecePacket packet) => (task.U32(0x3c) & 0x08000000u) != 0 ? entry - packet.Subgroup : entry;
+
+    /// <summary>The colour word of the shadow's POLY_FT4 (8001ecb8..8001ecd4): code 2ch (textured, opaque, modulated) with
+    /// colour (0, 0, 0): every texel the part draws is black.</summary>
+    public const uint ShadowColour = 0x2c000000;
+
+    /// <summary>
+    /// 8001e9bc, the sprite's own shadow (8001e298 calls it after the parts when +3c bit 2 is set; linked at the same entry,
+    /// after the parts, so the GPU draws it before them): the view <paramref name="view"/> (8004fbb8) with its rows scaled
+    /// (ScaleMatrixL 8004974c) by (+2c, +2c / 2 toward zero, 0) and translated by the view's translation plus the view rotation
+    /// applied to (place x, ground +84, place z) (ApplyMatrixSV 80049cec). Each shown part (hidden subgroups skipped, no
+    /// subgroup table, no pivot) lies in the x / z plane: x from the part's x and width (shifted by +40 bits 8..12, negated
+    /// with +3c bit 3; swapped by the part's flag bit 4), z from its y and height (negated when +3c bit 4 differs from the
+    /// part's flag bit 5; swapped by flag bit 5); RotTransPers4 (8004a7bc) v0..v3 -> xy0, xy1, xy3, xy2, then xy0 / xy1 take
+    /// the mean of their y (toward zero, as an s16) and xy2 / xy3 theirs; texels u .. u + w - 1, v .. v + h - 1 with no
+    /// mirror step; the part's page and CLUT; colour <see cref="ShadowColour"/>.
+    /// </summary>
+    public static void Shadow(BattleEffectTask task, in GteMatrix view, int h, int offsetX, int offsetY, List<SpritePiecePacket> into)
+    {
+        int scale = task.S16(0x2c);
+        var matrix = PsxGte.ScaleMatrixRows(view, scale, scale / 2, 0);
+        var applied = PsxGte.RotTrans(view with { TX = 0, TY = 0, TZ = 0 }, task.S16(2), task.S16(0x84), task.S16(0xa));
+        matrix = matrix with { TX = unchecked(view.TX + applied.X), TY = unchecked(view.TY + applied.Y), TZ = unchecked(view.TZ + applied.Z) };
+        uint word40 = task.U32(0x40), mode = task.U32(0x3c);
+        int shift = (int)((word40 >> 8) & 0x1f), count = (int)((word40 >> 2) & 0x3f);
+        bool mirror = (mode & 8) != 0, flip = (mode & 0x10) != 0;
+        int current = -1; bool shown = false;
+        for (int index = 0; index < count; index++)
+        {
+            var part = task.Parts.AsSpan(index * Xeno.Disc.SpriteBank.PartSize, Xeno.Disc.SpriteBank.PartSize);
+            uint flags = BinaryPrimitives.ReadUInt32LittleEndian(part[0x14..]);
+            int group = (int)(flags & 7);
+            if (group != current) { current = group; shown = !Hidden(task, group); }
+            if (!shown) continue;
+            int width = (short)(part[6] + (sbyte)part[8]) << shift, depth = (short)(part[7] + (sbyte)part[9]) << shift;
+            int x = BinaryPrimitives.ReadInt16LittleEndian(part) << shift, z = BinaryPrimitives.ReadInt16LittleEndian(part[2..]) << shift;
+            if (mirror) { width = -width; x = -x; }
+            if (flip != ((flags & 0x20) != 0)) { depth = -depth; z = -z; }
+            int left = x, right = x + width, near = z, far = z + depth;
+            if ((flags & 0x10) != 0) (left, right) = (right, left);
+            if ((flags & 0x20) != 0) (near, far) = (far, near);
+            var p0 = FieldProjection.Rtps(matrix, ((short)left, 0, (short)near), h, offsetX, offsetY);
+            var p1 = FieldProjection.Rtps(matrix, ((short)right, 0, (short)near), h, offsetX, offsetY);
+            var p3 = FieldProjection.Rtps(matrix, ((short)right, 0, (short)far), h, offsetX, offsetY);
+            var p2 = FieldProjection.Rtps(matrix, ((short)left, 0, (short)far), h, offsetX, offsetY);
+            static short Mean(int a, int b) { int sum = (short)(a + b); return (short)((sum + (sum < 0 ? 1 : 0)) >> 1); }
+            short top = Mean(p0.Y, p1.Y), bottom = Mean(p2.Y, p3.Y);
+            int u = part[4], v = part[5], du = part[6] - 1, dv = part[7] - 1;
+            into.Add(new SpritePiecePacket((short)p0.X, top, (short)p1.X, top, (short)p2.X, bottom, (short)p3.X, bottom,
+                (byte)u, (byte)v, (byte)(u + du), (byte)v, (byte)u, (byte)(v + dv), (byte)(u + du), (byte)(v + dv),
+                ShadowColour, BinaryPrimitives.ReadUInt16LittleEndian(part[0xa..]), BinaryPrimitives.ReadUInt16LittleEndian(part[0xc..]), group));
+        }
+    }
+
     /// <summary>8001f6b0 (80021b98 after the colour bytes): an object of mode 1 (+3c bits 0..1) gives every built part its colour
     /// word +28 (colour and code: raw and semi-transparent bits) and the page's rate bits 5..6 = (+3c bits 5..7) - 1 (0 stays 0).</summary>
     public static void ApplyLook(BattleEffectTask task)

@@ -16,12 +16,12 @@ namespace Xeno;
 /// </summary>
 public sealed partial class XenoFieldHost
 {
-    private const string SpritePieceKey = "field.sprites";
-    private readonly List<ScreenPolygon> _spritePolygons = new();
     private readonly List<SpritePiecePacket> _spritePackets = new();
-    private bool _spritePiecesShown;
-    /// <summary>The packets the pass linked this frame, in link order, with their actor and ordering-table entry (checks).</summary>
+    /// <summary>The packets the sprite step linked this frame, in link order, with their actor (-1: a kernel child) and
+    /// ordering-table entry (checks).</summary>
     public readonly List<(int Actor, int Entry, SpritePiecePacket Packet)> SpritePacketsDrawn = new();
+    /// <summary>The kernel children's draws of this frame (8001c9f8 -> 80025258): the task, its entry and packets (checks).</summary>
+    public readonly List<(BattleEffectTask Task, int Entry, SpritePiecePacket Packet)> ChildPacketsDrawn = new();
 
     /// <summary>80075318 -> 8001d468: the frames the actors' objects chose are built (parts, subgroup table, pictures).</summary>
     private void BuildActorFrames()
@@ -47,14 +47,13 @@ public sealed partial class XenoFieldHost
     /// </summary>
     private void DrawSpritePieces()
     {
-        _spritePolygons.Clear(); SpritePacketsDrawn.Clear();
-        if (Interpreter is not { } vm || Drawings == null || Vram == null) { HideSpritePieces(); return; }
+        SpritePacketsDrawn.Clear();
+        if (Interpreter is not { } vm || Drawings == null || Vram == null) return;
         PresentLooks();
         var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
         var roll = PsxGte.RotMatrix(Camera.RollX, Camera.RollY, Camera.RollZ);
         int h = Math.Max(1, Camera.Projection), pitch = -2 * ((short)Camera.Pitch / 3);
         int octant = (7 - (((short)Camera.ViewHeading - 0x100) >> 9)) & 7;
-        var linked = new List<(int Entry, int Order, int Actor, SpritePiecePacket Packet)>();
         foreach (var (actor, task) in _spriteTasks)
         {
             if ((uint)actor >= (uint)vm.Entities.Length) continue;
@@ -84,7 +83,14 @@ public sealed partial class XenoFieldHost
                 SpritePieces.ApplyLook(task);
                 _spritePackets.Clear();
                 SpritePieces.Project(task, sprite, h, FieldProjection.OffsetX, FieldProjection.OffsetY, _spritePackets);
-                foreach (var packet in _spritePackets) linked.Add((at, linked.Count, actor, packet));
+                int parts = _spritePackets.Count;
+                // 8001e298 -> 8001e9bc: the sprite's own shadow with +3c bit 2, at the entry the object was handed.
+                if ((task.U32(0x3c) & 4) != 0) SpritePieces.Shadow(task, view, h, FieldProjection.OffsetX, FieldProjection.OffsetY, _spritePackets);
+                for (int index = 0; index < _spritePackets.Count; index++)
+                {
+                    var packet = _spritePackets[index]; int entryOf = index < parts ? SpritePieces.Entry(task, at, packet) : at;
+                    SpritePacketsDrawn.Add((actor, entryOf, packet)); LinkPiece(entryOf, packet, SpriteDepth);
+                }
             }
             if (words.Animation is 0xffde or 0xffdf)
             {
@@ -97,23 +103,6 @@ public sealed partial class XenoFieldHost
             task.Set8(0x3d, 0);
             Link(entry);
         }
-        // The GPU walks the table from its far end; within an entry the packet linked last is drawn first.
-        linked.Sort((a, b) => a.Entry != b.Entry ? b.Entry.CompareTo(a.Entry) : b.Order.CompareTo(a.Order));
-        // Within an entry the object pass's models were linked before (drawn after the sprites) and the particles after (drawn
-        // before): the pieces stand a quarter entry behind the entry's models.
-        float depthPerEntry = 16f * 4096f / (64f * Math.Max(1, Camera.WorldScale));
-        foreach (var (entry, _, actor, packet) in linked)
-        {
-            SpritePacketsDrawn.Add((actor, entry, packet));
-            float depth = (Math.Max(entry, 0) + .25f) * depthPerEntry;
-            var corners = SpritePiecePictures.Corners(packet); var uv = SpritePiecePictures.Texels(packet);
-            (_piecePictures ??= new SpritePiecePictures(Vram)).Layers(packet, _pieceLayers);
-            foreach (var (texture, colour, blend) in _pieceLayers) _spritePolygons.Add(new ScreenPolygon(texture, corners, uv, [colour, colour, colour, colour], depth, blend));
-        }
-        if (_spritePolygons.Count == 0) { HideSpritePieces(); return; }
-        var shown = Scene.ShowScreenPolygons(SpritePieceKey, _spritePolygons);
-        if (shown != Error.Ok) throw new InvalidOperationException($"The field's sprite pieces could not be drawn: {shown}.");
-        _spritePiecesShown = true;
     }
 
     /// <summary>The actor's engine sprite stays hidden while the pass draws its pieces.</summary>
@@ -126,9 +115,105 @@ public sealed partial class XenoFieldHost
     }
     private readonly HashSet<string> _screenDrawnIds = new();
 
-    private void HideSpritePieces()
+    /// <summary>
+    /// 80075320 -> 8001c9f8: the kernel draw list before the actors' pass, newest object first: each child whose drawing type
+    /// draws through 80025258 (types 0, 5, 6, 0eh; table 8004fd40) and has no routine of its own. +2e = RotTransPers' otz of
+    /// the place through the view 8004fbb8 (80024ff4 copied the field's 800afa64 at 80075310) shifted by [80050100] (2) plus
+    /// the bias +30, 0 with FLAG bit 15 (the field's DQA / DQB); a camera-space child (+3c bit 24) links its parts through its
+    /// object matrix translated to its place at fffh (+3c bit 25) or its bias; any other at its parent's +2e (+3c bit 29) or
+    /// its own, through 8001e298: 8001e148 (outside a battle no 80022038: the object matrix its program start built), 8001e3d8,
+    /// and with +3c bit 2 8001e9bc. Only entries 1..fffh are linked (and none past the drawn list's start 800b21d4).
+    /// </summary>
+    private void DrawChildPieces()
     {
-        if (!_spritePiecesShown) return;
-        Scene.HideScreenPolygons(SpritePieceKey); _spritePiecesShown = false;
+        ChildPacketsDrawn.Clear();
+        if (_spriteVm is not { } vm || vm.Tasks.Count == 0 || Vram == null) return;
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        int h = Math.Max(1, Camera.Projection), ox = FieldProjection.OffsetX, oy = FieldProjection.OffsetY;
+        _childOrder.Clear(); _childOrder.AddRange(vm.Tasks); _childOrder.Sort(static (a, b) => b.Serial.CompareTo(a.Serial));
+        foreach (var task in _childOrder)
+        {
+            if (task.Released || task.ModuleDrawing != null || task.DrawRoutine != 0 || !SpriteDrawingType((int)((task.U32(0x40) >> 13) & 0xf))) continue;
+            if ((task.U32(0xb0) & 0x100) != 0) Report($"child-b0-{task.Name}", $"child_hold task={task.Name} reason=\"80025270: +b0 bit 8 makes the draw read 800c3664, a battle variable the field does not keep\"");
+            var at = FieldProjection.Rtps(view, (task.S16(2), task.S16(6), task.S16(0xa)), h, ox, oy, _gteDepthCue);
+            int stored = (at.Flag & 0x8000) != 0 ? 0 : (short)(((at.Z >> 2) >> 2) + task.S16(0x30));
+            task.Set16(0x2e, stored);
+            uint mode = task.U32(0x3c);
+            _spritePackets.Clear();
+            int entry, parts;
+            if ((mode & 0x01000000u) != 0)
+            {
+                entry = (mode & 0x02000000u) != 0 ? 0xfff : task.S16(0x30);
+                if (!ChildEntryDrawn(entry)) continue;
+                var matrix = BattleEffectVm.ObjectMatrix(task) with { TX = task.S16(2), TY = task.S16(6), TZ = task.S16(0xa) };
+                SpritePieces.Project(task, matrix, h, ox, oy, _spritePackets); parts = _spritePackets.Count;
+            }
+            else
+            {
+                entry = (mode & 0x20000000u) != 0 ? (task.Parent ?? throw new InvalidOperationException($"Field sprite child {task.Name} files at its parent's entry (+3c bit 29, 800253d0) and has no parent (+70).")).S16(0x2e) : stored;
+                if (!ChildEntryDrawn(entry)) continue;
+                var sprite = SpritePieces.Place(task, BattleEffectVm.ObjectMatrix(task), view);
+                SpritePieces.Project(task, sprite, h, ox, oy, _spritePackets); parts = _spritePackets.Count;
+                if ((mode & 4) != 0) SpritePieces.Shadow(task, view, h, ox, oy, _spritePackets);
+            }
+            for (int index = 0; index < _spritePackets.Count; index++)
+            {
+                var packet = _spritePackets[index]; int entryOf = index < parts ? SpritePieces.Entry(task, entry, packet) : entry;
+                ChildPacketsDrawn.Add((task, entryOf, packet)); LinkPiece(entryOf, packet, SpriteDepth);
+            }
+        }
+    }
+    private readonly List<BattleEffectTask> _childOrder = new();
+    private bool ChildEntryDrawn(int entry) => unchecked((uint)(entry - 1)) < 0xfffu && entry <= Control.DrawBoundary;
+
+    /// <summary>Drawing types whose kernel draw routine is 80025258 (table 8004fd40: types 0, 5, 6 and 0eh).</summary>
+    public static bool SpriteDrawingType(int type) => type is 0 or 5 or 6 or 0xe;
+
+    /// <summary>The depth (in entries) the sprite and child packets stand at within their entry: behind the entry's models
+    /// (linked before them by the object pass), in front of its particles (linked after them).</summary>
+    private const float SpriteDepth = .25f, ParticleDepth = .5f;
+
+    /// <summary>The sprite step's linked packets in link order: (entry, depth within the entry, packet).</summary>
+    private readonly List<(int Entry, float Depth, SpritePiecePacket Packet)> _linkedPieces = new();
+    private void LinkPiece(int entry, in SpritePiecePacket packet, float depth) => _linkedPieces.Add((entry, depth, packet));
+
+    private const string LinkedKey = "field.sprites";
+    private readonly List<ScreenPolygon> _linkedPolygons = new();
+    private readonly List<int> _linkedOrder = new();
+    private bool _linkedShown;
+
+    /// <summary>
+    /// The sprite step's packets (the kernel children, then the actors' sprites) and the particle pass's (linked after them)
+    /// as one list of screen polygons in the order the GPU draws them: the table from its far end, and within an entry the
+    /// packet linked last first, so an entry's particles, then its actors' sprites, then its children, each run in reverse
+    /// link order. One list keeps that order wherever polygons of different passes overlap.
+    /// </summary>
+    private void ShowLinkedPieces(IReadOnlyList<(int Entry, ScreenPolygon Polygon)> particles)
+    {
+        _linkedPolygons.Clear(); _linkedOrder.Clear();
+        int count = _linkedPieces.Count + particles.Count;
+        for (int index = 0; index < count; index++) _linkedOrder.Add(index);
+        int EntryOf(int index) => index < _linkedPieces.Count ? _linkedPieces[index].Entry : particles[index - _linkedPieces.Count].Entry;
+        _linkedOrder.Sort((a, b) => EntryOf(a) != EntryOf(b) ? EntryOf(b).CompareTo(EntryOf(a)) : b.CompareTo(a));
+        float depthPerEntry = 16f * 4096f / (64f * Math.Max(1, Camera.WorldScale));
+        foreach (int index in _linkedOrder)
+        {
+            if (index >= _linkedPieces.Count) { _linkedPolygons.Add(particles[index - _linkedPieces.Count].Polygon); continue; }
+            var (entry, within, packet) = _linkedPieces[index];
+            float depth = (Math.Max(entry, 0) + within) * depthPerEntry;
+            var corners = SpritePiecePictures.Corners(packet); var uv = SpritePiecePictures.Texels(packet);
+            (_piecePictures ??= new SpritePiecePictures(Vram!)).Layers(packet, _pieceLayers);
+            foreach (var (texture, colour, blend) in _pieceLayers) _linkedPolygons.Add(new ScreenPolygon(texture, corners, uv, [colour, colour, colour, colour], depth, blend));
+        }
+        if (_linkedPolygons.Count == 0) { HideLinkedPieces(); return; }
+        var shown = Scene.ShowScreenPolygons(LinkedKey, _linkedPolygons);
+        if (shown != Error.Ok) throw new InvalidOperationException($"The field's sprites and particles could not be drawn: {shown}.");
+        _linkedShown = true;
+    }
+
+    private void HideLinkedPieces()
+    {
+        if (!_linkedShown) return;
+        Scene.HideScreenPolygons(LinkedKey); _linkedShown = false;
     }
 }
