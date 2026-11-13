@@ -244,6 +244,8 @@ public sealed partial class WorldMapTasks
         float shown = level / 255f;
         var error = _scene.SetScreenColorEffect(new Color(shown, shown, shown, 1), 1, blend, releaseWhenZero: true);
         if (error != Error.Ok) throw new InvalidOperationException("The map fader was refused: " + error);
+        // The GPU draws the tile at the level linked this frame: the picture shown now carries it, with no easing toward it.
+        if (level != 0) _scene.ScreenEffect.Color = new Color(shown, shown, shown, 1);
     }
 
     /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
