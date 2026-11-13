@@ -15,6 +15,8 @@ public sealed partial class BattleGears
 {
     /// <summary>The kernel state and the GTE the model routines share in the battle.</summary>
     public readonly GearPacketKernel PacketKernel = new();
+    /// <summary>Whether 800c3d14 (the slots that take the pulsing back colour) is modelled: not yet.</summary>
+    private const bool BackColourModelled = false;
     /// <summary>800c3666: the party Gears' texture places taken (bits 0..2; 800bb540 takes the first free one).</summary>
     private int _texturePlaces;
 
@@ -102,7 +104,10 @@ public sealed partial class BattleGears
     {
         if (c.U8(0x34) == 0) return;
         var k = PacketKernel; var g = k.Gte;
-        k.LightsKnown = Ribbons[0].Width == 0 && Ribbons[1].Width == 0;
+        // The colours are unknown while a point light is lit (its position 800d3304.. is not modelled) and, until 800c3d14 is
+        // modelled, always: 800bcd98(mask) (target selection 800720f0, 80080674, 8008adf4 ...) gives the masked slots
+        // 800aa514's pulsing back colour instead of the arena's (800a9e84..800a9ec8).
+        k.LightsKnown = Ribbons[0].Width == 0 && Ribbons[1].Width == 0 && BackColourModelled;
         var light = new BattlingMatrix { M00 = (short)ArenaWord(0x464), M01 = (short)ArenaWord(0x466), M02 = (short)ArenaWord(0x468) };
         RecordMatrices(view, light, c.Skeleton, c.U16(0x1c), (r, block, l, m) =>
         {
