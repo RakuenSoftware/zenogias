@@ -101,9 +101,14 @@ public sealed partial class XenoFieldHost
         // Every model record draw skips a primitive whose NCLIP (MAC0 of its first three corners) is not positive (blez,
         // e.g. 8002e1a4..8002e1ac, 8002f070..8002f078): back faces are not drawn.
         var screen = new Rect2(new Vector2((-0x400 - 160) / 160f, (112 - 0x3ff) / 112f), new Vector2((0x3ff + 0x400) / 160f, (0x3ff + 0x400) / 112f));
+        // Every model routine (e.g. 8002e5a4..8002e5dc) then draws a primitive only if some corner's packed SXY is below
+        // 800500fc (y < its high half) and some corner's SX (as an unsigned halfword) is below 800500f8; the field sets them
+        // to 140h and (f0h - 1) << 16 (80072118 -> 8002dff0): x 0..13fh, y 0..eeh. A big primitive whose corners all lie
+        // above or below the screen is not drawn even where it covers it (an outer wall just in front of the eye).
+        var touch = new Rect2(new Vector2(-1, -1), new Vector2(0x140 / 160f, 0xef / 112f));
         // 80075878..800758b4: the drawn list starts at slot 800b21d4 of each table (AddPrims of entries 800b21d4..0): a primitive
         // filed past it is never drawn.
-        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true, LastEntry: Math.Max(0, Control.DrawBoundary));
+        var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true, LastEntry: Math.Max(0, Control.DrawBoundary), Touch: touch);
         if (Scene.OrderingTable != table && Scene.SetOrderingTable(table) != Error.Ok) throw new InvalidOperationException("The field's ordering table was refused.");
         // The field draws into VRAM's 15-bit frame buffer (the oracle's frame is those words, 5 bits a channel shown as v << 3):
         // a written colour keeps its top 5 bits a channel (e.g. a texel modulated to 11 shows 8).

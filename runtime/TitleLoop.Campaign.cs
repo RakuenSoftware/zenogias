@@ -34,18 +34,19 @@ public partial class TitleLoop
     public FieldChangeOverlay? FieldChange=>_fieldChange;
     /// <summary>The disc path's field change (98 / 12 through the transition owner): the same leaving styles. Mode 4's
     /// still picture is the screen-picture owner's (the VRAM words at (704,256)).</summary>
-    public void BeginDiscFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)
+    /// <param name="archiveRead">The old field's loop already read the new field's archive (800784f4): field init does not.</param>
+    public void BeginDiscFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination,bool archiveRead=false)
     {
-        if (_fieldChange==null) BeginFieldChange(field,screenPicture,destination);
+        if (_fieldChange==null) BeginFieldChange(field,screenPicture,destination,archiveRead);
     }
     /// <summary>80078540 -> 800a5c40: the old field stops, leaves in the requested style, and the scene changes.</summary>
-    private void BeginFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)
+    private void BeginFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination,bool archiveRead=false)
     {
         if (!FieldChangeOverlay.Valid(destination.Mode,destination.FadeTicks)) { FieldFailed($"Unsupported field change transition {destination.Mode}/{destination.FadeTicks}."); return; }
         var frame=field.DialogueLayer.GetGlobalTransformWithCanvas()*new Rect2(0,0,320,224);
         Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>XenoVramPictures.CaptureDisplayPicture(field) };
         Paused=true;
-        var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
+        var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame) { ArchiveRead=archiveRead }; _fieldChange=overlay;
         // The new field's disc data is decoded on a worker while the old field leaves (FieldPreload).
         if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1),destination.Field&0x3fff);
         overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
