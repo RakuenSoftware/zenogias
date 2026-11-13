@@ -496,6 +496,12 @@ public partial class ValidateDiscOpening : Node
                 }
                 if (loop.DiscMenuOpen && !loop.MainMenu.IsOpen)
                 {
+                    var menuField = loop.DiscField;
+                    // A talk point's successful menu is the interaction's receipt. Waiting for sixty more
+                    // field confirm ticks would talk to the same merchant again as soon as its menu closes.
+                    int menuTalkPoint = IsInstanceValid(menuField) && routeIndex < route.Count && arrivedTicks > 0 &&
+                        route[routeIndex].Field == loop.FieldId && route[routeIndex].Talk
+                        ? routeIndex : -1;
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
@@ -514,6 +520,11 @@ public partial class ValidateDiscOpening : Node
                     menuPlayer.Finish(loop);
                     if (menuPlayer.Decision != "") throw new InvalidOperationException(menuPlayer.Decision);
                     GD.Print($"DISC_OPENING menu end field={loop.FieldId} {menuPlayer.Description}");
+                    if (menuTalkPoint == routeIndex && ReferenceEquals(menuField, loop.DiscField))
+                    {
+                        GD.Print($"DISC_OPENING route reached field={loop.FieldId} point={routeIndex} menu_interaction=complete tick={tick}");
+                        routeIndex++;
+                    }
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     continue;
                 }
