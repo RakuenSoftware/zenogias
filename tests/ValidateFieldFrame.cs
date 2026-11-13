@@ -165,11 +165,8 @@ public partial class ValidateFieldFrame : Node
                 foreach (string painted in paintActors) if (view.Field.Actors.TryGetValue(painted, out var paintedNode)) foreach (var child in paintedNode.FindChildren("*", "MeshInstance3D", true, false)) if (child is MeshInstance3D paintedMesh) paintedMesh.MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(1, 0, 0), CullMode = BaseMaterial3D.CullModeEnum.Disabled, NoDepthTest = true };
                 foreach (string hidden in hideActors) if (view.Field.Actors.TryGetValue(hidden, out var hiddenNode)) hiddenNode.Visible = false;
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                using var image = GetViewport().GetTexture().GetImage();
                 // An HDR 2D viewport (Forward+ with viewport/hdr_2d) holds linear values: the display shows them encoded to sRGB.
-                if (GetViewport().UseHdr2D)
-                    for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) image.SetPixel(x, y, image.GetPixel(x, y).LinearToSrgb());
-                if (image.GetFormat() != Image.Format.Rgba8) image.Convert(Image.Format.Rgba8);
+                using var image = ViewportCapture.Take(GetViewport());
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = effectShown;
                 if (hideParticles) view.Host.ParticlesHidden = false;
