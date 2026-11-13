@@ -90,6 +90,17 @@ public sealed partial class BattleGears : IGearHost
         return SetUp(slot, rig);
     }
 
+    private System.Collections.Generic.Dictionary<int, (int X, int Y, int ClutX, int ClutY)>? _enemyPlaces;
+    /// <summary>801e6314's texture place for the enemy Gear in <paramref name="slot"/> (the roster's walk over the slots'
+    /// types, 800c3eb0 + 1ch slot + 6; an empty slot's type is none).</summary>
+    private (int, int, int, int) EnemyPlace(int slot)
+    {
+        var state = _encounter.State;
+        _enemyPlaces ??= GearRigSource.EnemyTexturePlaces(_disc.DirectoryFile(GearRigSource.EnemyDirectory, _enemySet * 2 + 1), s => state[s].Filled ? state[s].EnemyType : -1);
+        return _enemyPlaces.TryGetValue(slot, out var place) ? place
+            : throw new GearProgramException($"Slot {slot}: enemy type {state[slot].EnemyType} of set {_enemySet} is set up as a Gear, but the battle loader 801e6314 gives it no texture place (its roster entry is no Gear entry the walk reaches).");
+    }
+
     /// <summary>800a979c(slot, ...) -> 800a8bf0 on the Gear files 800c3b78 holds (<paramref name="rig"/>): the controller.</summary>
     private GearController SetUp(int slot, GearRigData rig)
     {
@@ -98,10 +109,10 @@ public sealed partial class BattleGears : IGearHost
         // 800a8bf0's heap blocks, in its order (GearSetupHeap): what a retail read past the skeleton finds.
         SetUpBlocks[slot]?.Release(Heap);
         // 800a8f00: textures relocate (8009ec4c's fourth argument) unless the configuration's +c bit 2 (controller +4a);
-        // a party Gear's places are 800bb540's, an enemy's (the event module's 801e6534..801e65cc) are not modelled.
+        // a party Gear's places are 800bb540's, an enemy's the battle loader's (801e6314, GearRigSource.EnemyTexturePlaces).
         bool relocate = (BinaryPrimitives.ReadUInt16LittleEndian(rig.Configuration.AsSpan(0xc)) & 4) == 0;
         // The ability Gear's: 800b6324 -> 800a979c(0bh, 300h, 100h, 0, 1dbh).
-        (int, int, int, int)? places = slot < 3 ? PartyPlace(slot) : slot == AbilitySlot ? (0x300, 0x100, 0, 0x1db) : null;
+        (int, int, int, int)? places = slot < 3 ? PartyPlace(slot) : slot == AbilitySlot ? (0x300, 0x100, 0, 0x1db) : EnemyPlace(slot);
         SetUpBlocks[slot] = GearSetupHeap.SetUp(Heap, rig, skeleton, $"slot {slot}", kernel: PacketKernel, relocate: relocate, places: places);
         var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
         controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
@@ -236,6 +247,7 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
     public void Frame()
     {
+        StepPulse();   // 800a9a50's first steps: the back colour pulse
         var view = DrawView();
         // 800a9d88: slots 0..1fh in order (a controller released or cloned during the loop is seen as the table holds it).
         for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } controller) Vm.Frame(controller, 1, 0);

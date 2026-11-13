@@ -52,4 +52,28 @@ public sealed class BattleHud
             _field.SetActorModelRotation(identity, Vector3.Axis.Y, (float)marker.Angle);
         }
     }
+
+    private readonly (float Tint, Vector3? Back)[] _rigLights = new (float, Vector3?)[11];
+
+    /// <summary>The target pulse on combatants drawn as 3D models (rigs), each frame: retail's cursor task (800bcfac) writes the
+    /// pulse (800bcafc) into the target object's colour (+28h..+2ah) and 8001f6b0 copies it into the model's primitive
+    /// colours, so a model target's texels are multiplied by it (the marker's brightness); a Gear (drawn by 800a9e70, not
+    /// by its object's primitives) takes instead, while its bit of 800c3d14 is set, the pulsing back colour of 800a9a50 in
+    /// its light (800a9e84..800a9ec8): <paramref name="gearBack"/> (null: the arena's). Through the engine's per-rig light
+    /// (FieldScene.SetRigLight).</summary>
+    /// <param name="gear">Whether the slot's body is a Gear.</param>
+    public void PresentRigPulse(BattleEncounter encounter, Func<int, bool> gear, Func<int, Vector3?> gearBack)
+    {
+        var controls = encounter.State.Controls;
+        for (int slot = 0; slot < 11; slot++)
+        {
+            var actor = encounter.State[slot];
+            if (!actor.Filled || !_field.Rigs.ContainsKey(actor.ActorId)) continue;
+            ref readonly var marker = ref controls.Markers[slot];
+            (float Tint, Vector3? Back) light = gear(slot) ? (1f, gearBack(slot)) : (marker.Visible ? (float)marker.Brightness : 1f, null);
+            if (light == _rigLights[slot]) continue;
+            if (_field.SetRigLight(actor.ActorId, new Color(light.Tint, light.Tint, light.Tint), light.Back) != Error.Ok) throw new InvalidOperationException($"Slot {slot}'s model cannot take the target pulse.");
+            _rigLights[slot] = light;
+        }
+    }
 }

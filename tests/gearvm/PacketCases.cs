@@ -97,9 +97,16 @@ internal static class PacketCases
                         return new() { M00 = S(0), M01 = S(2), M02 = S(4), M10 = S(6), M11 = S(8), M12 = S(10), M20 = S(12), M21 = S(14), M22 = S(16), Tx = W(20), Ty = W(24), Tz = W(28) }; }
                     var view = M(Hex(e, "view")); var light = M(Hex(e, "light"));
                     var points = Hex(e, "points");
-                    // 8009f8f4: rows 1 / 2 are the point lights' (0 when a width 800d330a + 14h n is 0).
-                    lightsKnown = BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(6)) == 0 && BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(0x1a)) == 0;
-                    light.M10 = light.M11 = light.M12 = light.M20 = light.M21 = light.M22 = 0;
+                    // 8009f8f4: rows 1 / 2 are the point lights' (BattleGears.LightRow; 0 when a width 800d330a + 14h n is 0).
+                    lightsKnown = true;
+                    int scale = BinaryPrimitives.ReadUInt16LittleEndian(ctrl.AsSpan(0x1c)), lift = BinaryPrimitives.ReadInt16LittleEndian(ctrl.AsSpan(0x24));
+                    GearRibbon Point(int n)
+                    {
+                        short P(int o) => BinaryPrimitives.ReadInt16LittleEndian(points.AsSpan(0x14 * n + o));
+                        var r = new GearRibbon { Width = (ushort)P(6) }; for (int i = 0; i < 3; i++) r.Position[i] = P(2 * i); return r;
+                    }
+                    (light.M10, light.M11, light.M12) = BattleGears.LightRow(Point(0), scale, lift, skeleton);
+                    (light.M20, light.M21, light.M22) = BattleGears.LightRow(Point(1), scale, lift, skeleton);
                     expected.Clear();
                     BattleGears.RecordMatrices(view, light, skeleton, BinaryPrimitives.ReadUInt16LittleEndian(ctrl.AsSpan(0x1c)), (r, block, l, m) => expected[r] = (l, m));
                     continue;
