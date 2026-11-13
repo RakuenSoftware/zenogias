@@ -316,6 +316,14 @@ public sealed partial class XenoFieldHost
     /// <summary>Each sprite that drew shows its frame clip (frame +0x34, mirrored with +0x3c bit 3); frame 0 draws nothing.</summary>
     private void PresentSprites()
     {
+        // The draw pass (80075b44) draws a sprite actor's frame +0x34 every frame; frame 0 draws nothing, so a drawing whose
+        // program has shown no frame yet (or shows 0) is not seen, whatever clip the scene bound it at.
+        foreach (var (actor, task) in _spriteTasks)
+        {
+            bool framed = task.Frame != 0;
+            if (_framedSprites.GetValueOrDefault(actor, true) == framed) continue;
+            _framedSprites[actor] = framed; Scene.SetCharacterVisibility(Id(actor), framed);
+        }
         foreach (int actor in _spritesDrew)
         {
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
@@ -328,6 +336,7 @@ public sealed partial class XenoFieldHost
         }
         _spritesDrew.Clear();
     }
+    private readonly Dictionary<int, bool> _framedSprites = new();
 
     /// <summary>What the sprite interpreter asks of the field: the drawings that changed; nothing of a battle.</summary>
     private sealed class SpriteObjects(XenoFieldHost host) : IBattleEffectHost

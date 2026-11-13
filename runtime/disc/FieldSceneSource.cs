@@ -124,6 +124,9 @@ public static class FieldSceneSource
     {
         var archive = FieldArchive.Load(disc, field);
         var vram = shared.SharedVram.Clone();
+        // The load uploads the sprite pages (80070f80) before the texture stream's sectors land (the CD callback 8002bbd8 writes
+        // them after the archive is in): where the stream covers a page's rows, its pictures stay.
+        FieldVram.UploadSpritePages(vram, archive.Raw, archive.SpritePages);
         FieldVram.UploadStream(vram, archive.TextureStream);
         int archiveImages = FieldVram.UploadArchiveImages(vram, archive.Images);
         var textures = new VramPictureSet(vram);
@@ -138,7 +141,7 @@ public static class FieldSceneSource
             if (!row.Sprite && (uint)row.Model < (uint)sourceModels.Length) { if ((row.Flags & 0xc) == 0) unwritten[row.Model] = true; else lit[row.Model] = true; }
         for (int index = 0; index < sourceModels.Length; index++)
         {
-            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting, unwrittenColour: unwritten[index] && !lit[index])); }
+            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting, unwrittenColour: unwritten[index] && !lit[index], litBuild: lit[index])); }
             catch (InvalidDataException error) { throw new InvalidDataException($"Model {index}: {error.Message}", error); }
         }
         var objects = new List<FieldSceneObject>();
@@ -146,7 +149,7 @@ public static class FieldSceneSource
         {
             bool sprite = row.Sprite;
             var position = new[] { row.X / 64.0, -row.Y / 64.0, row.Z / 64.0 };
-            var rotation = new[] { -row.RotationX * Math.Tau / 4096, row.RotationY * Math.Tau / 4096, -row.RotationZ * Math.Tau / 4096 };
+            var rotation = SceneRotation(row.RotationX, row.RotationY, row.RotationZ);
             double offset = 0;
             if (!sprite && (row.Flags & 0x10) != 0 && row.Model < models.Count)
             {
@@ -164,6 +167,21 @@ public static class FieldSceneSource
             Walkmesh = new FieldWalkmesh(archive.Walkmesh), Entrances = Entrances(archive.Script), View = view,
             Compass = shared.Compass, ArchiveImages = archiveImages, ArchiveSha256 = Convert.ToHexStringLower(SHA256.HashData(archive.Raw)),
         };
+    }
+
+    /// <summary>
+    /// An object's rotation in the scene's Euler angles (Y, X, Z composed as Ry Rx Rz, the scene's order): 800718d0 builds the
+    /// object matrix with 8003f738 from its angles (+0x50, 4096 = a turn), which is Rx Ry Rz (its first column is
+    /// (cZ cY, sZ cX + cZ sY sX, sZ sX - cZ sY cX)); in the scene's axes (y negated) that is Rx(-x) Ry(y) Rz(-z).
+    /// </summary>
+    public static double[] SceneRotation(int x, int y, int z)
+    {
+        double a = -x * Math.Tau / 4096, b = y * Math.Tau / 4096, c = -z * Math.Tau / 4096;
+        double ca = Math.Cos(a), sa = Math.Sin(a), cb = Math.Cos(b), sb = Math.Sin(b), cc = Math.Cos(c), sc = Math.Sin(c);
+        // R = Rx(a) Ry(b) Rz(c): the entries the YXZ angles are read from.
+        double r02 = sb, r12 = -sa * cb, r22 = ca * cb, r10 = sa * sb * cc + ca * sc, r11 = ca * cc - sa * sb * sc;
+        double ex = Math.Asin(Math.Clamp(-r12, -1, 1));
+        return [ex, Math.Atan2(r02, r22), Math.Atan2(r10, r11)];
     }
 
     /// <summary>

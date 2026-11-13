@@ -182,8 +182,10 @@ class Gte:
         self.set_mac_ir(macs, shift, lm); self.push_colour(code)
 
     def finish_plain(self, shift, lm):
-        # NCS / NCT: the colour matrix result times RGB, no cue.
-        self.finish(self.times_rgb(), shift, lm)
+        # NCS / NCT: the colour matrix result itself (psx-spx: Color FIFO = [MAC1/16, MAC2/16, MAC3/16, CODE]); unlike
+        # NCCS / NCCT / NCDS / CC they do not multiply by RGBC, whose colour bytes the draw-time records (8002f2e0 and
+        # its column-1 neighbours) never load.
+        self.push_colour()
 
     def push_colour(self, code=None):
         d = self.d

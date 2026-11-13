@@ -44,7 +44,7 @@ public partial class ValidateFieldFrame : Node
                         var parts = pad.Split('@'); var span = parts[1].Split('-'); int first = int.Parse(span[0]), lastFrame = span.Length > 1 ? int.Parse(span[1]) : first;
                         pads.Add((Convert.ToInt32(parts[0], 16), first, lastFrame));
                     }
-                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : int.Parse(arg[14..]);
+                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : arg[14..] == "all" ? -3 : int.Parse(arg[14..]);
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
@@ -71,11 +71,18 @@ public partial class ValidateFieldFrame : Node
                 int buttons = 0; foreach (var pad in pads) if (done + 1 >= pad.First && done + 1 <= pad.Last) buttons |= pad.Word;
                 view.Tick(buttons); done++;
                 if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM frame={done} draws={Draws(seedBefore, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
-                if (traceActor != -1)
+                if (traceActor == -3 && frames.Contains(done))
+                    foreach (var (name, node) in view.Field.Actors) foreach (var child in node.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D shown && shown.IsVisibleInTree())
+                    {
+                        var at = view.Field.Camera.UnprojectPosition(shown.GlobalPosition);
+                        GD.Print($"FIELD_FRAME_SPRITES frame={done} actor={name} anim={shown.Animation} screen={at / 3} opaque={(shown.SpriteFrames?.GetFrameTexture(shown.Animation, shown.Frame)?.GetImage() is { } img ? CountOpaque(img) : "-")}");
+                    }
+                if (traceActor >= 0 || traceActor == -2)
                 {
                     int id = traceActor == -2 ? view.Host.ControlledActor : traceActor; var actor = view.Host.Actor(id); var model = actor.Model;
                     int S32(int at) => BitConverter.ToInt32(model, at); int U16(int at) => BitConverter.ToUInt16(model, at);
-                    GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
+                    if (view.Field.Actors.TryGetValue(id.ToString(), out var traced)) foreach (var child in traced.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D sprite3) { var tex = sprite3.SpriteFrames?.GetFrameTexture(sprite3.Animation, sprite3.Frame); GD.Print($"FIELD_FRAME_SPRITE actor={id} visible={sprite3.IsVisibleInTree()} anim={sprite3.Animation} frame={sprite3.Frame} tex={tex?.GetSize()} pixel={sprite3.PixelSize} scale={sprite3.GlobalTransform.Basis.Scale} at={sprite3.GlobalPosition} offset={sprite3.Offset} centered={sprite3.Centered} mod={sprite3.Modulate} mat={sprite3.MaterialOverride?.GetType().Name} opaque={(tex?.GetImage() is { } img ? CountOpaque(img) : -1)}"); }
+                    GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} visible={(view.Field.Actors.TryGetValue(id.ToString(), out var node) ? node.Visible : false)} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
                 }
                 var eased = view.Host.Camera;
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
@@ -99,5 +106,11 @@ public partial class ValidateFieldFrame : Node
         }
         catch (Exception error) { GD.PrintErr("FIELD_FRAME error " + error); }
         GetTree().Quit(code);
+    }
+    private static string CountOpaque(Image image)
+    {
+        int count = 0; long r = 0, g = 0, b = 0;
+        for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) { var c = image.GetPixel(x, y); if (c.A > 0.5f) { count++; r += c.R8; g += c.G8; b += c.B8; } }
+        return count == 0 ? "0" : $"{count}:{r / count},{g / count},{b / count}";
     }
 }

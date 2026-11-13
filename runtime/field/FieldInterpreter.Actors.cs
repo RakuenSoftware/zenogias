@@ -736,11 +736,12 @@ public sealed partial class FieldInterpreter
             bool gears = Host.PartyGearGraphics;                              // 800b2268
             if (gears)
             {
-                // 800a09a4..800a09fc: 80076ac0(actor, s, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with s the
-                // character's VRAM slot (overlay bytes 800ae294 + character) and mode 800b2268: the field's own sprite member
-                // s + mode, CLUT bank 0.
-                int at = unchecked((int)0x800ae294u) + character, vramSlot = Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff, member = vramSlot + Host.PartyGearMode;
-                var setup = new FieldSpriteSetup(vramSlot, member, 0, 0, member | 0x80, 1);
+                // 800a09a4..800a09fc: 80076ac0(actor, s + mode, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with
+                // s the character's slot (overlay bytes 800ae294 + character) and mode 800b2268 (a1 is s + mode at 800a09d0):
+                // the field's own sprite member s + mode in VRAM slot s + mode (its page origin 800b1f78 + 8 * slot, CLUT row
+                // 0x1e0 + slot), CLUT bank 0.
+                int at = unchecked((int)0x800ae294u) + character, member = (Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff) + Host.PartyGearMode;
+                var setup = new FieldSpriteSetup(member, member, 0, 0, member | 0x80, 1);
                 Host.ActorSprite(Actor, setup); DrawingsMade++;
                 actor.Drawing = setup;
             }

@@ -109,4 +109,37 @@ public static class FieldVram
         }
         return uploaded;
     }
+
+    /// <summary>
+    /// Archive section 4 (the sprite pages, u32 count + u32 offsets) at field load (80070ef8..80070f90): for each slot i below
+    /// the count whose placement row (archive +0 + 8i, the table 800b1f78: x, y, ..., flag s16 at +6) has flag 0, 80022a70
+    /// uploads entry i's pictures (u32 count + u32 offsets; each u16 width, u16 height, then the words) side by side at
+    /// (x + 0x40 k, y). These are the pictures of the slot's sheet sprite banks (frame table bit 0x8000).
+    /// </summary>
+    public static int UploadSpritePages(PsxVram vram, ReadOnlySpan<byte> archive, byte[] pages)
+    {
+        if (pages.Length == 0) return 0;
+        if (pages.Length < 4) throw new InvalidDataException("Field sprite page section has no count.");
+        int count = BinaryPrimitives.ReadInt32LittleEndian(pages), uploaded = 0;
+        if (count < 0 || 4 + count * 4 > pages.Length || count * 8 > archive.Length) throw new InvalidDataException($"Field sprite page section count {count} does not fit.");
+        for (int slot = 0; slot < count; slot++)
+        {
+            int x = BinaryPrimitives.ReadUInt16LittleEndian(archive[(slot * 8)..]), y = BinaryPrimitives.ReadUInt16LittleEndian(archive[(slot * 8 + 2)..]);
+            if (BinaryPrimitives.ReadInt16LittleEndian(archive[(slot * 8 + 6)..]) != 0) continue;
+            int entry = BinaryPrimitives.ReadInt32LittleEndian(pages.AsSpan(4 + slot * 4));
+            if (entry < 0 || entry + 4 > pages.Length) throw new InvalidDataException($"Field sprite page entry {slot} starts outside its section.");
+            int pictures = BinaryPrimitives.ReadInt32LittleEndian(pages.AsSpan(entry));
+            if (pictures < 0 || entry + 4 + pictures * 4 > pages.Length) throw new InvalidDataException($"Field sprite page entry {slot} lists {pictures} pictures past its section.");
+            for (int k = 0; k < pictures; k++)
+            {
+                int at = entry + BinaryPrimitives.ReadInt32LittleEndian(pages.AsSpan(entry + 4 + k * 4));
+                if (at < 0 || at + 4 > pages.Length) throw new InvalidDataException($"Field sprite page {slot}.{k} starts outside its section.");
+                int width = BinaryPrimitives.ReadUInt16LittleEndian(pages.AsSpan(at)), height = BinaryPrimitives.ReadUInt16LittleEndian(pages.AsSpan(at + 2));
+                if (x + 0x40 * k + width > PsxVram.Width || y + height > PsxVram.Height || at + 4 + width * height * 2 > pages.Length) throw new InvalidDataException($"Field sprite page {slot}.{k}: {width}x{height} at ({x + 0x40 * k},{y}) leaves VRAM or its section.");
+                vram.Write(x + 0x40 * k, y, width, height, pages.AsSpan(at + 4, width * height * 2));
+                uploaded++;
+            }
+        }
+        return uploaded;
+    }
 }
