@@ -568,12 +568,16 @@ public partial class ValidateDiscOpening : Node
                         }
                         else
                         {
-                            var (_, gx0, gz0, talk) = route[routeIndex];
+                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56;
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
                                 // player faces a door or a person to talk.
                                 var words = view.Host.Actor(gx0 - int.MinValue);
+                                // Stand inside a round actor's native talk reach, with eight units of approach margin.
+                                // Large scenery (beds, boulders) can be contacted without walking into its collision body.
+                                if ((view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) == 0)
+                                    actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
                             if (gx0 >= QuadTarget && gx0 < QuadTarget + 256 && view != null)
@@ -598,16 +602,16 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            bool facingActor = actorTarget && distance < 56 && facing < 8;
+                            bool facingActor = actorTarget && distance < actorArrival && facing < 8;
                             if (facingActor)
                             {
-                                facing++; distance = 56;
+                                facing++; distance = actorArrival;
                                 // Once in talk range, face the original interaction point. The navigation path may
                                 // point away while skirting a wall around a hotspot inside the actor's geometry.
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
+                            if (distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
@@ -647,7 +651,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                else if (want == null && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
