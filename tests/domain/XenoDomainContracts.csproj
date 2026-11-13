@@ -31,6 +31,8 @@
     <Compile Include="WorldMapMenuContracts.cs" />
     <Compile Include="MenuCatalogSource.cs" />
     <Compile Include="GearShopRetailContracts.cs" />
+    <Compile Include="../RouteBattlePlayer.GearShop.cs" />
+    <Compile Include="GearShopPlayerContracts.cs" />
     <Compile Include="../../runtime/menu/*.cs" />
     <Compile Include="MenuDrawContracts.cs" />
     <Compile Include="../../runtime/FieldLaunchState.cs" />
