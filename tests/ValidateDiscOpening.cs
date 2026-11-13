@@ -42,7 +42,7 @@ public partial class ValidateDiscOpening : Node
             // after its N-th save step.
             // --resume-save=N separates the chronological save mark from the physical Continue slot after an overwrite.
             // --save-slot=N chooses that existing slot on the real File / Save screen; without it, use the first free slot.
-            string saveDir = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
+            string saveDir = "", inputFile = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
             // --frames=N [--frames-from=T] [--frames-to=T]: a capture every N ticks of the run (PATH-NN-tTICK.png), in fields,
@@ -90,6 +90,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
                 else if (arg.StartsWith("--resume-save=", StringComparison.Ordinal)) resumeSave = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--save-slot=", StringComparison.Ordinal)) saveSlot = int.Parse(arg[12..]);
+                else if (arg.StartsWith("--input-file=", StringComparison.Ordinal)) inputFile = arg[13..];
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
                 else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
@@ -226,8 +227,25 @@ public partial class ValidateDiscOpening : Node
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
+            int inputTick = 0; bool inputOwned = false;
+            var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
+                message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
             for (int tick = 0; tick < ticks; tick++)
             {
+                inputTick = tick;
+                // The journal owns only ordinary field/map input. Battle and menu players keep their existing clocks;
+                // queued durations pause during those handoffs. The route planner pauses while manually steering; actual field visits are still observed.
+                bool inputEligible = !inBattle && battlingPlayer == null && !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null && loop.DiscBattle == null &&
+                    !(loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField)) && !loop.MainMenu.IsOpen && !loop.DiscMenuOpen &&
+                    (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView));
+                string? queuedAction = null;
+                bool queued = inputEligible && journal != null && journal.Step(out queuedAction);
+                if (!queued && inputOwned)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    inputOwned = false; learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                    GD.Print($"DISC_OPENING input released tick={tick} field={loop.FieldId} point={routeIndex}");
+                }
                 if (loop.ActiveBattling is { } battlingRequest)
                 {
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
@@ -286,6 +304,16 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING route visited field={entered} point={routeIndex} tick={tick}"); routeIndex++;
                 }
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
+                if (queued)
+                {
+                    if (!inputOwned) GD.Print($"DISC_OPENING input acquired tick={tick} field={loop.FieldId} point={routeIndex}");
+                    inputOwned = true;
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false;
+                    if (queuedAction != held) { if (held != null) Press(held, false); if (queuedAction != null) Press(queuedAction, true); held = queuedAction; }
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue;
+                }
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
                     if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
@@ -540,12 +568,16 @@ public partial class ValidateDiscOpening : Node
                         }
                         else
                         {
-                            var (_, gx0, gz0, talk) = route[routeIndex];
+                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56;
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
                                 // player faces a door or a person to talk.
                                 var words = view.Host.Actor(gx0 - int.MinValue);
+                                // Stand inside a round actor's native talk reach, with eight units of approach margin.
+                                // Large scenery (beds, boulders) can be contacted without walking into its collision body.
+                                if ((view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) == 0)
+                                    actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
                             if (gx0 >= QuadTarget && gx0 < QuadTarget + 256 && view != null)
@@ -570,16 +602,16 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            bool facingActor = actorTarget && distance < 56 && facing < 8;
+                            bool facingActor = actorTarget && distance < actorArrival && facing < 8;
                             if (facingActor)
                             {
-                                facing++; distance = 56;
+                                facing++; distance = actorArrival;
                                 // Once in talk range, face the original interaction point. The navigation path may
                                 // point away while skirting a wall around a hotspot inside the actor's geometry.
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
+                            if (distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
@@ -619,7 +651,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                else if (want == null && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {

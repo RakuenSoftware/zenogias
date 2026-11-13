@@ -17,6 +17,7 @@ public partial class ValidateDiscMenus : Node
 {
     private string _prefix = "user://disc-menus";
     private int _captures;
+    private bool _gearService;
 
     public override async void _Ready()
     {
@@ -34,6 +35,7 @@ public partial class ValidateDiscMenus : Node
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
+                else if (arg == "--gear-service") _gearService = true;
                 else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
@@ -188,6 +190,24 @@ public partial class ValidateDiscMenus : Node
     private async Task GearMerchant(TitleLoop loop, FieldMenus menus)
     {
         var shop = loop.GearShop.State!;
+        if (_gearService)
+        {
+            var player = new RouteBattlePlayer.GearShopPlayer();
+            await Capture("gear-service-start");
+            for (int frame = 0; loop.GearShop.IsOpen; frame++)
+            {
+                if (frame >= 2400) throw new Exception("Normal-pad Gear service exceeded 2400 frames.");
+                string? action = player.Step(shop, loop.GearShop.Opening);
+                if (player.Decision != "") throw new Exception(player.Decision);
+                if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+                await Frame();
+                if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+                Fail(loop);
+            }
+            await Capture("gear-service-closed");
+            GD.Print($"DISC_MENUS gear_service closed pilots={player.PilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
+            return;
+        }
         string GearFrame(string page) => $"DISC_MENUS gear_frame page={page} entry={shop.Selection} options={shop.Options} option={shop.Option} pilot={shop.Pilot!.Id} lines={loop.GearShop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.GearShop.DrawnFrame != null ? "menu_program" : "none")}";
         GD.Print($"DISC_MENUS gear_shop open merchant={shop.Merchant.Merchant} parameter={menus.Parameter} pilot={shop.Pilot!.Id} gear={shop.Pilot.Gear.Id}");
         // The opening (the arc unfolding, the marks): presses are lost until it ends.
