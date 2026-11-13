@@ -49,6 +49,9 @@ public partial class ValidateDiscOpening : Node
             // --read=N: the player reads: while a dialogue window is up, confirm is pressed only once its text has stood still
             // for N frames (every page is shown, logged and captured, as a player reading the footage's pages does).
             int readTicks = 0;
+            // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
+            // down to the requested row; it never writes the window's answer or any campaign state.
+            var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -58,6 +61,12 @@ public partial class ValidateDiscOpening : Node
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
                 else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
+                else if (arg.StartsWith("--choices=", StringComparison.Ordinal))
+                    foreach (string answer in arg[10..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (!int.TryParse(answer, out int row) || row < 0) throw new ArgumentException("Bad --choices answer: " + answer);
+                        answers.Enqueue(row);
+                    }
                 else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frameEvery = int.Parse(arg[9..]);
                 else if (arg.StartsWith("--frames-from=", StringComparison.Ordinal)) framesFrom = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--frames-to=", StringComparison.Ordinal)) framesTo = int.Parse(arg[12..]);
@@ -316,6 +325,24 @@ public partial class ValidateDiscOpening : Node
                     long signature = Signature(view);
                     if (signature != lastSignature) { lastSignature = signature; quiet = 0; }
                     else if (++quiet == 300) { GD.Print($"DISC_OPENING waiting tick={tick} field={view.FieldId} window={window} {Waits(view)}"); await Capture("waiting"); }
+                }
+                // A choice can keep a tutorial in a loop when the first row means "explain again". Select requested answers
+                // with the same pad events as a player, waiting for the newest window's choice cursor to become available.
+                FieldDialogueWindow? choiceWindow = null;
+                if (IsInstanceValid(loop.DiscField))
+                    foreach (var candidate in loop.DiscField!.Host.DialogueWindows.Windows)
+                        if (candidate.Closing == 0 && candidate.Choice == 0 && candidate.Transition == 0 && candidate.Age == 0)
+                        { choiceWindow = candidate; break; }
+                if (choiceWindow == null) answeredWindow = null;
+                else if (choiceWindow != answeredWindow && answers.Count > 0)
+                {
+                    int answer = answers.Dequeue();
+                    if (answer >= choiceWindow.ChoiceCount) throw new ArgumentException($"Choice row {answer} exceeds {choiceWindow.ChoiceCount} answers in field {loop.FieldId}.");
+                    if (held != null) { Press(held, false); held = null; }
+                    for (int attempts = 0; choiceWindow.ChoiceCursor != answer && attempts < choiceWindow.ChoiceCount; attempts++) await Tap(loop, "ui_down");
+                    if (choiceWindow.ChoiceCursor != answer) throw new InvalidOperationException($"Dialogue cursor did not reach row {answer} in field {loop.FieldId}.");
+                    answeredWindow = choiceWindow;
+                    GD.Print($"DISC_OPENING choice field={loop.FieldId} row={answer} tick={tick}");
                 }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
                 string? want = null;
