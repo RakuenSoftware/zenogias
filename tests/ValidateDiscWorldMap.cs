@@ -169,7 +169,7 @@ public partial class ValidateDiscWorldMap : Node
             // stage: 0 field walk, 1 map walk to a battle, 2 map walk to an exit, 3 arrived in a field
             int stage = 0, step = 0, left = walk[0].Item2, battles = 0, fieldWins = 0, mapWins = 0, mapTicks = 0, confirmAge = 0;
             List<(string?, int)> schedule = walk; int lastField = -1; bool inBattle = false; uint goldBefore = 0; long expBefore = 0; int mapX = 0, mapZ = 0, battleField = -1; WorldMapEncounters? mapOwner = null;
-            string summary = "";
+            string summary = "";var gearFeedback=new GearPlayer.Feedback();
             for (int tick = 0; tick < ticks; tick++)
             {
                 if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
@@ -184,13 +184,14 @@ public partial class ValidateDiscWorldMap : Node
                         GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world, slot) ? 1 : 0))} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
+                    if(IsInstanceValid(loop.DiscBattle))gearFeedback.Observe(loop.DiscBattle!.Encounter);
                     // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
                     // remaining AP buys (AttackStrings), in a Gear they play the Gear page (GearPlayer).
                     confirmAge++;
                     string press = "ui_accept";
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { PlayerCanAct: true } fighting)
                     {
-                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
+                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true, feedback:gearFeedback) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
                         press = PadAction(buttons) ?? "ui_accept";
                     }
                     Hold(confirmAge % 12 < 2 ? press : null);
