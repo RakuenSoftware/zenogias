@@ -30,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, traceObjects = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1; var hideActors = new List<string>(); var depthActors = new List<string>(); var paintActors = new List<string>();
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; (int Actor, int X, int Y)? probePixel = null; bool trace = false, traceSprites = false, traceRandom = false, traceParticles = false, traceObjects = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1; var hideActors = new List<string>(); var depthActors = new List<string>(); var paintActors = new List<string>();
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -48,6 +48,8 @@ public partial class ValidateFieldFrame : Node
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--trace-particles") traceParticles = true;
                 else if (arg == "--trace-objects") traceObjects = true;
+                else if (arg == "--trace-sprites") traceSprites = true;
+                else if (arg.StartsWith("--probe-pixel=", StringComparison.Ordinal)) { var v = arg[14..].Split(','); probePixel = (int.Parse(v[0]), int.Parse(v[1]), int.Parse(v[2])); }
                 else if (arg.StartsWith("--depth-actors=", StringComparison.Ordinal)) depthActors.AddRange(arg[15..].Split(','));
                 else if (arg.StartsWith("--paint-actors=", StringComparison.Ordinal)) paintActors.AddRange(arg[15..].Split(','));
                 else if (arg.StartsWith("--hide-actors=", StringComparison.Ordinal)) hideActors.AddRange(arg[14..].Split(','));
@@ -153,6 +155,14 @@ public partial class ValidateFieldFrame : Node
                         GD.Print($"FIELD_FRAME_ORDER frame={done} actor={name} order={order} triangles={prims} refused={refused} depth={lo}..{hi} near={cam.Near} far={cam.Far} unit={table.DepthPerUnit} entry={table.EntryDepth}");
                     }
                 }
+                if (probePixel is { } probe && view.Host.SceneData is { } probed)
+                    for (int probeActor = probe.Actor < 0 ? 0 : probe.Actor; probeActor < (probe.Actor < 0 ? probed.Archive.ObjectsCount : probe.Actor + 1); probeActor++)
+                        if (!probed.Archive.Object(probeActor).Sprite && probed.Archive.Object(probeActor).Model < probed.SourceModels.Length) ProbePixel(view.Host, done, probeActor, probe.X, probe.Y);
+                if (traceSprites) for (int traced = 0; traced < view.Host.Interpreter!.Entities.Length; traced++)
+                    if (view.Host.SpriteTask(traced) is { } tracedTask && view.Host.TryActorPosition(traced, out var tracedAt))
+                        GD.Print($"FIELD_FRAME_SPRITE_TASK frame={done} actor={traced} object={tracedTask.S32(0)},{tracedTask.S32(4)},{tracedTask.S32(8)} actor_at={tracedAt.X},{tracedAt.Y},{tracedAt.Z} frame_shown={tracedTask.Frame} parts={tracedTask.PartCount}");
+                if (traceSprites) foreach (var (actor, linkedEntry, p) in view.Host.SpritePacketsDrawn)
+                    GD.Print($"FIELD_FRAME_SPRITE frame={done} actor={actor} entry={linkedEntry} xy={p.X0},{p.Y0} {p.X1},{p.Y1} {p.X2},{p.Y2} {p.X3},{p.Y3} uv={p.U0},{p.V0} {p.U1},{p.V1} {p.U2},{p.V2} {p.U3},{p.V3} colour={p.Colour:x8} page={p.Page:x} clut={p.Clut:x} group={p.Subgroup}");
                 if (traceParticles) foreach (var d in view.Host.ParticleGroups.Drawn)
                     GD.Print($"FIELD_FRAME_PARTICLE frame={done} group={d.Group} bank={d.Bank} index={d.Index} entry={d.Entry} rgb={d.Packet.R},{d.Packet.G},{d.Packet.B} xy0={d.Packet.X0},{d.Packet.Y0} xy3={d.Packet.X3},{d.Packet.Y3} xy1={d.Packet.X1},{d.Packet.Y1} xy2={d.Packet.X2},{d.Packet.Y2} uv={string.Join(",", d.Particle.Texels)} blend={d.Blend}");
                 // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
@@ -165,11 +175,8 @@ public partial class ValidateFieldFrame : Node
                 foreach (string painted in paintActors) if (view.Field.Actors.TryGetValue(painted, out var paintedNode)) foreach (var child in paintedNode.FindChildren("*", "MeshInstance3D", true, false)) if (child is MeshInstance3D paintedMesh) paintedMesh.MaterialOverride = new StandardMaterial3D { ShadingMode = BaseMaterial3D.ShadingModeEnum.Unshaded, AlbedoColor = new Color(1, 0, 0), CullMode = BaseMaterial3D.CullModeEnum.Disabled, NoDepthTest = true };
                 foreach (string hidden in hideActors) if (view.Field.Actors.TryGetValue(hidden, out var hiddenNode)) hiddenNode.Visible = false;
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                using var image = GetViewport().GetTexture().GetImage();
                 // An HDR 2D viewport (Forward+ with viewport/hdr_2d) holds linear values: the display shows them encoded to sRGB.
-                if (GetViewport().UseHdr2D)
-                    for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) image.SetPixel(x, y, image.GetPixel(x, y).LinearToSrgb());
-                if (image.GetFormat() != Image.Format.Rgba8) image.Convert(Image.Format.Rgba8);
+                using var image = ViewportCapture.Take(GetViewport());
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = effectShown;
                 if (hideParticles) view.Host.ParticlesHidden = false;
@@ -186,5 +193,40 @@ public partial class ValidateFieldFrame : Node
         int count = 0; long r = 0, g = 0, b = 0;
         for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) { var c = image.GetPixel(x, y); if (c.A > 0.5f) { count++; r += c.R8; g += c.G8; b += c.B8; } }
         return count == 0 ? "0" : $"{count}:{r / count},{g / count},{b / count}";
+    }
+
+    /// <summary>--probe-pixel=A,X,Y: every primitive of actor A's model whose projected corners (the GTE's RTPS of the view
+    /// times the actor's whole matrix) cover pixel (X, Y): corners, SZ, FLAG, NCLIP, the average entry, texels and page.</summary>
+    private static void ProbePixel(Xeno.XenoFieldHost host, int frame, int actor, int x, int y)
+    {
+        if (host.SceneData is not { } data || host.Interpreter is not { } vm) return;
+        var row = data.Archive.Object(actor); var camera = host.Camera;
+        var view = camera.ViewTaken ? camera.ViewMatrix(camera.ViewEye, camera.ViewTarget) : camera.ViewMatrix(camera.EyeDrawn, camera.TargetDrawn);
+        var own = actor < vm.Entities.Length ? vm.ActorWholeMatrix(actor)
+            : Xeno.Field.PsxGte.RotMatrix(row.RotationX, row.RotationY, row.RotationZ) with { TX = row.X, TY = row.Y, TZ = row.Z };
+        var whole = Xeno.Field.PsxGte.CompMatrix(view, own);
+        int h = Math.Max(1, camera.Projection), block = 0;
+        GD.Print($"FIELD_FRAME_PROBE frame={frame} actor={actor} model={row.Model} flags={row.Flags:x} whole={whole}");
+        foreach (var b in data.SourceModels[row.Model].Blocks)
+        {
+            for (int index = 0; index < b.Primitives.Length; index++)
+            {
+                var prim = b.Primitives[index]; int n = prim.Corners;
+                var p = new Xeno.Field.GteProjection[n];
+                for (int c = 0; c < n; c++) { int v = prim.Index(c); p[c] = Xeno.Field.FieldProjection.Rtps(whole, (b.Vertices[v * 3], b.Vertices[v * 3 + 1], b.Vertices[v * 3 + 2]), h, 160, 112); }
+                static bool Inside(double px, double py, Xeno.Field.GteProjection a, Xeno.Field.GteProjection b, Xeno.Field.GteProjection c)
+                {
+                    double E(Xeno.Field.GteProjection s, Xeno.Field.GteProjection t) => (t.X - s.X) * (py - s.Y) - (t.Y - s.Y) * (px - s.X);
+                    double w0 = E(b, c), w1 = E(c, a), w2 = E(a, b); return (w0 >= 0 && w1 >= 0 && w2 >= 0) || (w0 <= 0 && w1 <= 0 && w2 <= 0);
+                }
+                bool covers = Inside(x + .5, y + .5, p[0], p[1], p[2]) || (n == 4 && Inside(x + .5, y + .5, p[1], p[3], p[2]));
+                if (!covers) continue;
+                long nclip = (long)(p[1].X - p[0].X) * (p[2].Y - p[0].Y) - (long)(p[2].X - p[0].X) * (p[1].Y - p[0].Y);
+                int sum = 0; uint flag = 0; foreach (var q in p) { sum += q.Z; flag |= q.Flag; }
+                int order = n == 4 ? (sum * 0x100) >> 12 : (sum * 0x155) >> 12;
+                GD.Print($"FIELD_FRAME_PROBE_PRIM frame={frame} block={block} prim={index} type={prim.MeshType} n={n} xy={string.Join(' ', Array.ConvertAll(p, q => $"{q.X},{q.Y}"))} sz={string.Join(',', Array.ConvertAll(p, q => q.Z))} flag={flag:x8} nclip={nclip} entry={order >> 2} uv={prim.U0},{prim.V0} tp={prim.TexturePage:x} clut={prim.Clut:x} cmd={prim.Command:x8} raw={prim.RawTexture} semi={prim.SemiTransparent}");
+            }
+            block++;
+        }
     }
 }

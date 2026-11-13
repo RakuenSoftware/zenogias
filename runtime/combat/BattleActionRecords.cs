@@ -22,6 +22,8 @@ public sealed partial class BattleActionRecords
     private readonly bool[] _known = new bool[Size * Count];
     private readonly int[] _accumulatedType = new int[BattleState.SlotCount], _accumulatedAmount = new int[BattleState.SlotCount];
     private bool _indexKnown;
+    /// <summary>Prints each untraced writer (XENO_RECORDS_TRACE=1, diagnostics).</summary>
+    public static bool Trace = Environment.GetEnvironmentVariable("XENO_RECORDS_TRACE") == "1";
     private int _index;
     /// <summary>Why the bytes became unknown (the untraced builder), for the read's error.</summary>
     private string _forgotten = "";
@@ -45,15 +47,20 @@ public sealed partial class BattleActionRecords
 
     public void SetIndex(int index) { _index = index; _indexKnown = true; }
 
+    /// <summary>A halfword argument of <see cref="Record"/>: the builder writes a value the model does not know.</summary>
+    public const int Unwritten = -1;
+    /// <summary>A halfword argument of <see cref="Record"/>: the builder leaves the halfword as it is.</summary>
+    public const int Untouched = -2;
+
     /// <summary>The kinds of all 32 records (+47) set to <paramref name="kind"/> (80079a18, 80079d0c, 8008ae00, 8008b934),
-    /// with 800879a8 also the actor (+23) of each and their +16 halfwords (80089c08 of the target, not kept).</summary>
-    public void ResetKinds(int kind = 0xff, int actor = -1)
+    /// with 800879a8 also the actor (+23) of each and their +16 halfwords (80089c08 of the target: <paramref name="h16"/>).</summary>
+    public void ResetKinds(int kind = 0xff, int actor = -1, int h16 = Unwritten)
     {
         for (int record = 0; record < Count; record++)
         {
             Set(record, Kind, kind);
             if (actor < 0) continue;
-            Set(record, Actor, actor); Unknown(record, Halfword16, 2);
+            Set(record, Actor, actor); Half(record, Halfword16, h16);
         }
     }
 
@@ -68,15 +75,22 @@ public sealed partial class BattleActionRecords
         }
     }
 
-    /// <summary>A record built at the current index: actor (+23) and kind (+47); +16 / +3a as unknown when the builder
-    /// writes them (<paramref name="halfwords"/>); the index advances when <paramref name="advance"/>.</summary>
-    public void Record(int kind, int actor, bool halfwords = true, bool advance = true)
+    /// <summary>A record built at the current index: actor (+23) and kind (+47); the halfwords +16 / +3a each a value, or
+    /// <see cref="Unwritten"/> (written, value not modelled) or <see cref="Untouched"/>; the index advances when
+    /// <paramref name="advance"/>.</summary>
+    public void Record(int kind, int actor, int h16 = Unwritten, int h3a = Unwritten, bool advance = true)
     {
         if (!_indexKnown) { Forget($"record kind {kind:x2} at an unknown record index"); return; }
         if (_index >= Count) throw new InvalidOperationException($"The record builders write record {_index}, past the 32 action records (800c3fe8 + {_index:x} * 48h).");
-        Set(_index, Actor, actor); Set(_index, Kind, kind);
-        if (halfwords) { Unknown(_index, Halfword16, 2); Unknown(_index, Halfword3a, 2); }
+        Set(_index, Actor, actor); Set(_index, Kind, kind & 0xff);
+        Half(_index, Halfword16, h16); Half(_index, Halfword3a, h3a);
         if (advance) _index++;
+    }
+
+    private void Half(int record, int offset, int value)
+    {
+        if (value == Untouched) return;
+        if (value == Unwritten) Unknown(record, offset, 2); else Set16(record, offset, value);
     }
 
     /// <summary>80085454's accumulators (from the commit 80085c88, every committed result row): per slot a damage (types 0
@@ -131,12 +145,38 @@ public sealed partial class BattleActionRecords
     /// 80078658, takes it while it is below 9 and counts on).</summary>
     public int NameLabels { get; set; } = 1;
 
-    /// <summary>A type byte of a record alone (800c4000 + record*48h + slot), as OP45 (801e852c) and 800aa384 write it.</summary>
+    /// <summary>A type byte of a record alone (800c4000 + record*48h + slot), as OP45 (801e852c) writes it.</summary>
     public void SetType(int record, int slot, int type) { if ((uint)slot < BattleState.SlotCount) Set(record, Types + slot, type & 0xff); }
+
+    /// <summary>A byte store inside the records (800aa414: 800c4000 + the first target, which can lie past the eleven type
+    /// bytes).</summary>
+    public void Write8(uint address, int value)
+    {
+        long offset = (long)address - Base;
+        if (offset < 0 || offset >= _bytes.Length) throw new InvalidOperationException($"A store to {address:x8} lies outside the action records 800c3fe8..800c48e8 (not modelled).");
+        Set((int)(offset / Size), (int)(offset % Size), value);
+    }
+
+    /// <summary>The byte at <paramref name="address"/> inside the records; a byte outside them or unknown throws.</summary>
+    public int Read8(uint address, string reader)
+    {
+        long offset = (long)address - Base;
+        if (offset < 0 || offset >= _bytes.Length) throw new InvalidOperationException($"{reader} reads {address:x8}, outside the action records 800c3fe8..800c48e8 (not modelled).");
+        if (!_known[offset]) throw Unknown(address, offset, reader);
+        return _bytes[offset];
+    }
+
+    /// <summary>800c3fe8 + record*48h + 2*slot: a record's amount (s16, 80085454 stores the packet's halfword).</summary>
+    public int Amount(int record, int slot, string reader) => (short)Read16((uint)(Base + record * Size + Amounts + 2 * slot), reader);
+    /// <summary>800c4000 + record*48h + slot: a record's result type byte.</summary>
+    public int Type(int record, int slot, string reader) => Read8((uint)(Base + record * Size + Types + slot), reader);
+    /// <summary>800c402f + record*48h: a record's kind byte.</summary>
+    public int KindOf(int record, string reader) => Read8((uint)(Base + record * Size + Kind), reader);
 
     /// <summary>A writer that is not traced here changed records, accumulators or the index: all of it is unknown.</summary>
     public void Forget(string writer)
     {
+        if (Trace) Console.Error.WriteLine($"RECORDS_FORGET {writer}");
         Array.Fill(_known, false); _indexKnown = false; _forgotten = writer;
     }
 
@@ -148,10 +188,13 @@ public sealed partial class BattleActionRecords
     {
         long offset = (long)address - Base;
         if (offset < 0 || offset + 2 > _bytes.Length) throw new InvalidOperationException($"{reader} reads {address:x8}, outside the action records 800c3fe8..800c48e8 (not modelled).");
-        if (!_known[offset] || !_known[offset + 1])
-            throw new InvalidOperationException($"{reader} reads {address:x8} (action record {offset / Size} +{offset % Size:x2}), which {(_forgotten.Length > 0 ? $"no traced builder has written since {_forgotten}" : "the record builders leave unwritten")}.");
+        if (!_known[offset]) throw Unknown(address, offset, reader);
+        if (!_known[offset + 1]) throw Unknown(address + 1, offset + 1, reader);
         return _bytes[offset] | _bytes[offset + 1] << 8;
     }
+
+    private InvalidOperationException Unknown(uint address, long offset, string reader) =>
+        new($"{reader} reads {address:x8} (action record {offset / Size} +{offset % Size:x2}), which {(_forgotten.Length > 0 ? $"no traced builder has written since {_forgotten}" : "the record builders leave unwritten")}.");
 
     /// <summary>800c3eb0 + slot*1ch +0e / +12 / +10 for a slot past the eleven combatants: the bytes of the action records
     /// there (u16 each; the readers store them as halfwords).</summary>

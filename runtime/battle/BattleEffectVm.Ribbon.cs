@@ -103,6 +103,7 @@ public sealed partial class BattleEffectVm
         // frame's subgroups here), 8001fba4 resolves operand byte 0, and 800b572c starts the ribbon on the task's object.
         RegisterSub(static (vm, task, at, o) =>
         {
+            task.MakeSubgroupTable();
             var ribbon = new BattleRibbonDrawing(task, task, Local(task, o[0]));
             var child = new BattleEffectTask { Name = $"{task.Name}/ribbon", Parent = task, Ticker = BattleEffectTicker.ModuleDrawing, ModuleDrawing = ribbon };
             task.Children.Add(child); vm.Add(child); vm.Host.Spawned(child);

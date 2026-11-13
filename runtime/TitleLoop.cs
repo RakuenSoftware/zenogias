@@ -67,6 +67,7 @@ public partial class TitleLoop : Node
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
         FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
+        DropDiscBattleEntry();
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
     /// <summary>The copy install's root (disc1/, disc2/; --disc-root=PATH).</summary>

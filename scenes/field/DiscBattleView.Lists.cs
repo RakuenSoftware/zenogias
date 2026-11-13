@@ -23,28 +23,96 @@ public partial class DiscBattleView
     private int _listPosition;
     private Xeno.Disc.BattleBank? _bank;
 
+    /// <summary>The list is hidden for its target choice (8008bc40(1) / 8008b108 / 8008cccc, work2 + c6h set, 80085084).</summary>
+    private bool _listTargeting;
+
     private void PresentLists(BattleHudFrame frame, int mode)
     {
         var lists = frame.Lists; var state = Encounter.State; var selection = state.Selection;
         bool open = selection.Stage == BattleSelectionStage.List;
+        bool targeting = selection.Stage == BattleSelectionStage.Targeting && _listStep >= 0 && selection.Kind == _listKind;
+        int windows = _listKind switch { BattleSelectionKind.Techniques => 4, BattleSelectionKind.SpecialOptions => 3, _ => 2 };
+        if (targeting)
+        {
+            // 8008bd50 / 8008b3c4 / 8008cf08: the list's pools, windows and kind hidden (its block and VRAM kept), the arrows on;
+            // 80085084 shows each direction in which another candidate lies (80085278).
+            if (!_listTargeting) { lists.Hide(windows); frame.Arrows.Enable(true); _listTargeting = true; }
+            Arrows(frame, state.AbilityTargets.Order, selection.Target, state.AbilityTargets.Mask);
+            PresentAttackPage(frame, mode);
+            return;
+        }
+        if (_listTargeting && open && selection.Kind == _listKind)
+        {
+            // The choice cancelled: work2 + c6h cleared and 8008bc98 / 8008b168 / 8008cd28: the list back as it was left.
+            _listTargeting = false; frame.Arrows.Enable(false);
+            lists.Reshow(windows, _listKind switch { BattleSelectionKind.Techniques => 1, BattleSelectionKind.SpecialOptions => 4, _ => 2 });
+        }
         if (_listStep >= 0 && (!open || selection.Kind != _listKind))
         {
-            // 8008bc40 / 8008b108 / 8008cccc, then 8008fa60 for each window the list built.
-            int windows = _listKind switch { BattleSelectionKind.Techniques => 4, BattleSelectionKind.SpecialOptions => 3, _ => 2 };
-            lists.Hide(windows); for (int window = 0; window < windows; window++) lists.Close(window);
-            _listStep = -1;
+            // The list's end (8008c300..: 8008bc40 / 8008b108 / 8008cccc, 80077980 the arrows off, then 8008fa60 for each window
+            // the list built).
+            if (!_listTargeting) lists.Hide(windows);
+            for (int window = 0; window < windows; window++) lists.Close(window);
+            frame.Arrows.Enable(false); _listStep = -1; _listTargeting = false;
         }
-        if (!open) return;
+        if (!open) { PresentAttackPage(frame, mode); return; }
         _listKind = selection.Kind; _listStep++;
         switch (selection.Kind)
         {
-            case BattleSelectionKind.Items: PresentItems(lists, mode); break;
-            case BattleSelectionKind.Techniques: PresentTechniques(lists, mode); break;
-            default: PresentOptions(lists, mode); break;
+            case BattleSelectionKind.Items: PresentItems(lists, mode, frame); break;
+            case BattleSelectionKind.Techniques: PresentTechniques(lists, mode, frame); break;
+            default: PresentOptions(lists, mode, frame); break;
         }
     }
 
-    private void PresentItems(BattleHudLists lists, int mode)
+    /// <summary>The arrows' flags (+e6h + direction): 80084854(target, direction) reaches another candidate of the mask.</summary>
+    private void Arrows(BattleHudFrame frame, int[] order, int target, int mask)
+    {
+        var state = Encounter.State;
+        for (int direction = 0; direction < 4; direction++)
+        {
+            int next = (uint)target < BattleState.SlotCount ? XenogearsCombatRules.Navigate(state, order, target, direction) : target;
+            frame.Arrows.Show(direction, next >= 0 && next != target && (mask & 1 << next) != 0);
+        }
+    }
+
+    /// <summary>The attack page before its first input (80081b58 -> 8008189c while [800c3eac] + 2e9h is clear): each frame the
+    /// arrows toward the other targets (80077698 built them as the page opened, 800811d0 / 80082a6c) and, for character 4
+    /// unless 800d2c34 is 4, the ammunition (80093b08 once while no list is linked; its window yields a frame before kind 5).
+    /// The first input (800819a4) turns the arrows off (80077980) and hides the ammunition (8009413c(slot, 0)); leaving the
+    /// page by cancel (80081c54 / 80083a9c) does both, closing the ammunition's window (8009413c(slot, 1)).</summary>
+    private int _attackStep = -1;
+    private void PresentAttackPage(BattleHudFrame frame, int mode)
+    {
+        var state = Encounter.State; var controls = state.Controls; var lists = frame.Lists;
+        bool page = Encounter.PlayerCanAct && controls.AttackPage && state.Selection.Stage == BattleSelectionStage.Idle && (uint)state.Cycle.Slot < 3;
+        bool input = page && (state.FormationCommitted || state.GearStep != 0 || state.InputCount != 0);
+        if (!page || input)
+        {
+            if (_attackStep >= 0)
+            {
+                frame.Arrows.Enable(false);
+                if (lists.Kind == 5 || lists.AmmunitionShown) lists.HideAmmunition(!page);
+                _attackStep = -1;
+            }
+            return;
+        }
+        var actor = state[state.Cycle.Slot];
+        if (_attackStep < 0) { frame.Arrows.Build(frame.Buffer); _attackStep = 0; }
+        Arrows(frame, state.Navigation.Order, state.SelectedTarget, -1);
+        if (actor.Character.Id != 4 || state.GearTurnLevel == 4) return;
+        if (_attackStep == 1) { lists.ShowAmmunition(); _attackStep = 2; }
+        else if (_attackStep == 0 && lists.Kind == 0)
+        {
+            var c = actor.Character; int bank = actor.Mounted ? 0x22b6 : 0x2286;
+            int first = (actor.Mounted ? c.Gear.PrimaryWeaponId : c.Ammunition[0]) & 0xff, third = (actor.Mounted ? c.Gear.TertiaryWeaponId : c.Ammunition[3]) & 0xff;
+            lists.Allocate(); lists.Labels();
+            lists.Ammunition(first, Encounter.World.AmmunitionByte(bank + first), third, Encounter.World.AmmunitionByte(bank + third), mode);
+            _attackStep = 1; _hudPresenter.Invalidate();
+        }
+    }
+
+    private void PresentItems(BattleHudLists lists, int mode, BattleHudFrame frame)
     {
         var state = Encounter.State; var selection = state.Selection;
         switch (_listStep)
@@ -58,6 +126,8 @@ public partial class DiscBattleView
                     int item = state.Items.Order[place];
                     _listPlaces[place] = item; _listCounts[place] = item != 0 ? Encounter.World.Inventory.Quantity(item) : 0;
                 }
+                // 8008bfac: the arrows (80077698), then 8008fe18.
+                frame.Arrows.Build(frame.Buffer);
                 lists.Allocate(); lists.Labels(); lists.Bar(0x20, 0x5c, 0xcc, 0x60, 14); lists.Strips(_listPlaces, _listCounts);
                 _hudPresenter.Invalidate();
                 return;
@@ -77,7 +147,7 @@ public partial class DiscBattleView
     /// a frame each; 80091064 (the block, labels, scroll bar 8008fc1c(20h, 30h, 98h, 38h, 12), the strips; it yields); then
     /// the list shown and each frame 80091d38 when the selection moved, 80091604 / 80091ec4 while 800d3288 moves, the cursor
     /// at (2ah + 84h * (cursor &amp; 1), 38h + 10h * (cursor / 2)).</summary>
-    private void PresentTechniques(BattleHudLists lists, int mode)
+    private void PresentTechniques(BattleHudLists lists, int mode, BattleHudFrame frame)
     {
         var state = Encounter.State; var selection = state.Selection;
         switch (_listStep)
@@ -90,6 +160,7 @@ public partial class DiscBattleView
             {
                 var actor = state[state.Cycle.Slot]; var character = actor.Character; bool mounted = actor.Mounted;
                 _bank ??= new Xeno.Disc.BattleBank(_disc!);
+                frame.Arrows.Build(frame.Buffer);   // 8008b580
                 lists.Allocate(); lists.Labels(); lists.Bar(0x20, 0x30, 0x98, 0x38, 12);
                 lists.Techniques(new BattleHudTechniques(character.Id, mounted, mounted ? character.Abilities3 : character.Abilities1,
                     mounted ? _bank.GearAttacks(character.Gear.Id) : _bank.CharacterAttacks(character.Id), character.CommandLoadout, character.Gear.Id,
@@ -114,7 +185,7 @@ public partial class DiscBattleView
 
     /// <summary>8008cfb8: windows 0 (74h, a0h, ach, 38h), 1 (84h, 4ch, 9ch, 50h), 2 (1ch, a0h, 50h, 18h) a frame each; then
     /// 800930ac and, each frame, 800939cc when the cursor moved and the cursor at (8ch, 58h + 10h * cursor).</summary>
-    private void PresentOptions(BattleHudLists lists, int mode)
+    private void PresentOptions(BattleHudLists lists, int mode, BattleHudFrame frame)
     {
         var state = Encounter.State; var selection = state.Selection;
         switch (_listStep)
@@ -126,6 +197,7 @@ public partial class DiscBattleView
             {
                 var actor = state[state.Cycle.Slot]; var character = actor.Character;
                 _bank ??= new Xeno.Disc.BattleBank(_disc!);
+                frame.Arrows.Build(frame.Buffer);   // 8008d1c4
                 lists.Allocate(); lists.Labels();
                 lists.Options(new BattleHudOptions(character.GearCommandFlags, character.CommandsEnabled, character.Gear.Id, _bank.GearAttacks(character.Gear.Id), _disc!.DirectoryFile(35, 1)));
                 _listCursor = -1; _hudPresenter.Invalidate();

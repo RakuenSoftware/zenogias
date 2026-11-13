@@ -310,6 +310,42 @@ public static class GearRigSource
         return models;
     }
 
+    /// <summary>
+    /// 801e6314's texture places for the enemy Gears (the arguments 801e6528..801e65cc hand 800a8bf0): x starts at roster
+    /// +1 * 40h + 140h (801e6384..801e6398); a Gear entry (+8 set, model 8 or more) takes x and moves it on 40h
+    /// (801e644c / 801e6528), a sprite entry (+8 clear) with a model moves it on its u32 +0 (80022a00) * 40h, to 0 past
+    /// 2c0h (801e6644..801e6660); a shared entry (model below 8) ends the walk (801e66c8). Each slot 3..10 whose type
+    /// (800c3eb0 + 1ch slot + 6, <paramref name="type"/>) is the entry or a later entry that shares it (801e64a8..801e6510)
+    /// takes (x, 100h) and CLUT (0, slot - k + 1c0h), k its rank among them (801e658c..801e65bc).
+    /// </summary>
+    public static Dictionary<int, (int X, int Y, int ClutX, int ClutY)> EnemyTexturePlaces(byte[] roster, Func<int, int> type)
+    {
+        if (roster.Length < 8 || 8 + roster[0] * 12 > roster.Length) throw new InvalidDataException("Enemy roster header is invalid.");
+        int count = roster[0], x = roster[1] * 0x40 + 0x140;
+        var places = new Dictionary<int, (int, int, int, int)>();
+        var types = new int[11]; for (int slot = 3; slot < 11; slot++) types[slot] = type(slot);
+        for (int index = 0; index < count; index++)
+        {
+            int model = BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(12 + index * 12));
+            if (roster[16 + index * 12] == 0)
+            {
+                if ((uint)model < 8) continue;
+                if (model + 4 > roster.Length) throw new InvalidDataException($"Enemy roster sprite entry {index}'s picture at {model:#x} lies outside the roster (80022a00).");
+                x = unchecked(x + (BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(model)) << 6));
+                if (x > 0x2c0) x = 0;
+                continue;
+            }
+            if ((uint)model < 8) break;
+            for (int later = index + 1; later < count; later++)
+                if (roster[16 + later * 12] != 0 && BinaryPrimitives.ReadInt32LittleEndian(roster.AsSpan(12 + later * 12)) == index)
+                    for (int slot = 3; slot < 11; slot++) if (types[slot] == later) types[slot] = index;
+            int at = (short)x, rank = 0; x += 0x40;
+            for (int slot = 3; slot < 11; slot++)
+                if (types[slot] < 8 && types[slot] == index) places[slot] = (at, 0x100, 0, (short)(slot - rank++ + 0x1c0));
+        }
+        return places;
+    }
+
     /// <summary>An enemy Gear's rig: entry <paramref name="entry"/> of enemy set <paramref name="set"/> (directory 13 file 2s+1).</summary>
     public static GearRigData EnemyGear(XenoDisc disc, int set, int entry)
     {

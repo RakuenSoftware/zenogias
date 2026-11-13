@@ -221,9 +221,9 @@ class Machine:
         def yielded(c): pending.append(True); c.emu_stop()
         self.stubs[0x800716d8] = yielded
         cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
-        pc = 0x80080160; self.pages = []
+        pc = 0x80080160; self.pages = []; carried = []
         for frame in range(frames):
-            pending.clear(); self.events = []; self.recording = True
+            pending.clear(); self.events = carried; carried = []; self.recording = True
             cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC); self.recording = False
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
@@ -236,6 +236,7 @@ class Machine:
             # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
             # work2 + cbh the ring linked).
             self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), dividers=self.r(WORK2 + 0x97, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
+                                   arrows_on=self.r(WORK2 + 0xc6, 'B'), arrows=[self.r(self.r(0x800c3e24) + 0xe6 + d, 'B') for d in range(4)],
                                    panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed, buffer=self.r(BUFFER) ^ 1, lists=self.events))
             # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
             # this frame (0..7), otherwise none (8, 80089ccc's default).
@@ -247,8 +248,11 @@ class Machine:
             if page is not None:
                 self.w(state + 0x2dd, page, 'B')
                 if page in (0x64, 0x65): self.w(state + 0x2e2, 0xff, 'B'); self.w(state + 0x2e0, 1, 'B')
-                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5.
-                if page == 5: self.call(0x80085d34)
+                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5, and the arrows
+                # (800811d0 -> 80077698, recorded with the next frame's routines, which it precedes).
+                if page == 5:
+                    self.call(0x80085d34)
+                    if getattr(self, 'confirm_arrows', False): self.call(0x80077698); carried = [['arrows']]
             cpu.context_restore(context)
         del self.stubs[0x800716d8]
 
@@ -307,6 +311,18 @@ LIST_EVENTS = {
     0x8008cccc: lambda m: ['hide3', m.a(0) & 0xff],
     0x80093108: lambda m: ['options', m.cpu.reg_read(UC_MIPS_REG_S0) & 0xff],
     0x800939cc: lambda m: ['opt-select', m.a(0) & 0xff, m.a(1) & 0xff],
+    # The target arrows: 80077698 builds them (the frame's buffer index), the target choosers write work2 + c6h and the
+    # flags [800c3e24] + e6h.. (recorded per frame in the pages). A cancelled target choice brings the list back: 8008bc98
+    # (Items: windows 0, 1, kind 2), 8008b168 (techniques: 0..3, kind 1), 8008cd28 (Special Options: 0..2, kind 4).
+    0x80077698: lambda m: ['arrows'],
+    0x8008bc98: lambda m: ['reshow', 2, 2],
+    0x8008b168: lambda m: ['reshow', 4, 1],
+    0x8008cd28: lambda m: ['reshow', 3, 4],
+    # Character 4's ammunition (80093b08(slot) from the attack page 8008189c, after its 80077610 and 80076ea4, at
+    # 80093d14, for the turn's slot; its window yields; then 800940e8 links kind 5), hidden by 8009413c(slot, close) (past its test, 80094160).
+    0x80093d14: lambda m: ['ammo'],
+    0x800940e8: lambda m: ['ammo-shown'],
+    0x80094160: lambda m: ['ammo-hide', m.a(1) & 0xff],
 }
 
 
@@ -319,6 +335,7 @@ def lines(data):
     while at < len(w):
         word = w[at]; code = word >> 24
         if 0x2c <= code <= 0x2f: out.append('%02x %06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7), T(at + 2), T(at + 4), T(at + 6), T(at + 8), w[at + 2] >> 16, w[at + 4] >> 16 & 0xffff)); at += 9
+        elif 0x30 <= code <= 0x33: out.append('%02x %06x,%06x,%06x %s%s%s' % (code, word & 0xffffff, w[at + 2] & 0xffffff, w[at + 4] & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5))); at += 6
         elif 0x28 <= code <= 0x2b: out.append('%02x %06x %s%s%s%s' % (code, word & 0xffffff, P_(at + 1), P_(at + 2), P_(at + 3), P_(at + 4))); at += 5
         elif 0x38 <= code <= 0x3b: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s' % (code, word & 0xffffff, w[at + 2] & 0xffffff, w[at + 4] & 0xffffff, w[at + 6] & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7))); at += 8
         elif 0x3c <= code <= 0x3f: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, w[at + 3] & 0xffffff, w[at + 6] & 0xffffff, w[at + 9] & 0xffffff, P_(at + 1), P_(at + 4), P_(at + 7), P_(at + 10), T(at + 2), T(at + 5), T(at + 8), T(at + 11), w[at + 2] >> 16, w[at + 5] >> 16 & 0xffff)); at += 12
@@ -360,6 +377,12 @@ def seed(m, case):
     for slot in case.get('enemies', []):
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+    # Character 4's loaded ammunitions (the character record's +6fh / +72h) and their counts (8006f8ba + id).
+    for slot, member in enumerate(case['party']):
+        if member and 'ammo' in member:
+            first, third, counts = member['ammo']; record = 0x8006d8a0 + 0xa4 * member['character']
+            m.w(record + 0x6f, first, 'B'); m.w(record + 0x72, third, 'B')
+            for item, count in counts.items(): m.w(0x8006f8ba + int(item), count, 'B')
     # The battle's Item list (801e4cd0: 800d2ce0 the Item of each of the 48 places, 800d2cb0 its count).
     for place, (item, count) in enumerate(case.get('items', [])): m.w(0x800d2ce0 + place, item, 'B'); m.w(0x800d2cb0 + place, count, 'B')
 
@@ -462,6 +485,7 @@ def run(m, case):
         # the turn's HUD draws before its tick, so draw once more.
         for _ in range(case.get('idle', 0)):
             m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
+        m.confirm_arrows = case.get('confirm_arrows', False)
         m.turn(case['turn'], case.get('frames', 40), case.get('inputs'), case.get('set_pages')); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
     else:
         for _ in range(case.get('frames', 2)):
@@ -544,6 +568,18 @@ CASES = [
     dict(name='options', turn=0, frames=60, set_pages={'40': 24}, inputs={'44': 4, '52': 1, '55': 1}, party=[dict(OPTION_PILOT, options=0xb000)]),
     dict(name='options-first', turn=0, frames=50, set_pages={'40': 24}, inputs={'44': 4}, party=[dict(OPTION_PILOT, options=0xf000), FEI_CITAN[1]]),
     dict(name='options-disabled', turn=0, frames=56, set_pages={'40': 24}, inputs={'44': 4, '52': 1}, party=[dict(OPTION_PILOT, options=0xf000, disabled=0xffff)]),
+
+    # Character 4 on the attack page (8008189c before the first input: 80093b08 the ammunition window, kind 5); a count with
+    # hundreds, an empty second ammunition. The Item list's target choice (8008bd50: 8008bc40(1), work2 + c6h, 80085084 with
+    # the arrows toward the other targets) and its cancel (8008bc98: the list back as it was).
+    dict(name='ammo', turn=0, frames=50, set_pages={'40': 5}, enemies=[3, 4], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x60, 0x61, {'96': 37, '97': 5})), FEI_CITAN[1]]),
+    dict(name='ammo-hundreds', turn=0, frames=48, set_pages={'40': 5}, enemies=[3], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x62, 0, {'98': 120}))]),
+    # Attack confirmed on the ring (80081194: 800811d0 builds the arrows, page 5): the arrows toward the other targets.
+    dict(name='attack-arrows', turn=0, frames=52, set_pages={'40': 5}, confirm_arrows=True, enemies=[3, 4, 5], party=FEI_CITAN),
+    dict(name='attack-arrows-ammo', turn=0, frames=52, set_pages={'40': 5}, confirm_arrows=True, enemies=[3, 4], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x60, 0x61, {'96': 7, '97': 99})), FEI_CITAN[1]]),
+    dict(name='item-target', turn=0, frames=62, items=ITEMS, inputs={'40': 1, '44': 4, '50': 4}, party=FEI_CITAN),
+    dict(name='item-target-cancel', turn=0, frames=72, items=ITEMS, inputs={'40': 1, '44': 4, '50': 4, '58': 5, '64': 1}, party=FEI_CITAN),
+    dict(name='tech-target-cancel', turn=0, frames=72, set_pages={'40': 4}, inputs={'44': 4, '54': 4, '62': 5}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=37, max_ep=48, ether=20), FEI_CITAN[1]]),
 
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.

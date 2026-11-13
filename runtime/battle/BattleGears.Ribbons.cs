@@ -11,6 +11,8 @@ public sealed class GearRibbon
     public int Owner = -1, Bone;
     /// <summary>+2..+6: the point on the bone (s16).</summary>
     public readonly int[] Offset = new int[3];
+    /// <summary>800d3304 + n*14h (-6..-2): the position 800a44c0 gives a lit one each frame (s16).</summary>
+    public readonly int[] Position = new int[3];
     /// <summary>[800d2fc0] +2/+8/+e (+ n*2): the colour (record bytes * 10h).</summary>
     public readonly int[] Colour = new int[3];
 }
