@@ -117,6 +117,7 @@ public static class FieldDiscDocument
                     };
                     if (group.Unshaded) item["unshaded"] = true;
                     if (group.DepthCued) item["depth_cue"] = true;
+                    if (group.MatrixLit) item["matrix_light"] = new GDictionary { ["base"] = Floats(group.MatrixBase) };
                     if (billboards != null) item["billboard"] = billboards[index];
                     if (group.Morphs.Count != 0)
                     {

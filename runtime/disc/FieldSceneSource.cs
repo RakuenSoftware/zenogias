@@ -138,7 +138,7 @@ public static class FieldSceneSource
             if (!row.Sprite && (uint)row.Model < (uint)sourceModels.Length) { if ((row.Flags & 0xc) == 0) unwritten[row.Model] = true; else lit[row.Model] = true; }
         for (int index = 0; index < sourceModels.Length; index++)
         {
-            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting, unwrittenColour: unwritten[index] && !lit[index])); }
+            try { models.Add(FieldModelMeshes.Build(sourceModels[index], textures, scrollingModels?.Contains(index) ?? false, lighting: lighting, unwrittenColour: unwritten[index] && !lit[index], litBuild: lit[index])); }
             catch (InvalidDataException error) { throw new InvalidDataException($"Model {index}: {error.Message}", error); }
         }
         var objects = new List<FieldSceneObject>();

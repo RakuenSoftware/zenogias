@@ -662,6 +662,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
         Camera.TakeView(Control.StartFrames);
         DepthCueFrame();
+        ModelLightFrame();
         var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
@@ -729,7 +730,47 @@ public sealed partial class XenoFieldHost : IFieldHost
         var error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
         if (fog) DepthCueFrame();
+        ModelLightFrame();
     }
+
+    /// <summary>
+    /// Column 1 (80073e38: object flags &amp; 0xc set, no cue) relights records 0..3, 8 and 9 of each object every frame
+    /// (8002ed20, 8002f2e0, 8002f6b4, 8002f4b4, 8002f8d0, 8002fae8: NCCS / NCS / NCCT / NCT of the model's normals). The
+    /// object draw 800748e8 sets LLM = L x M (80030b14 from 80074ffc): L the view setup's light rows (80059f64, 8006fdec),
+    /// M the object's projection matrix (the view 800afa64 with the world scale, x the object's rotation) halved
+    /// (ScaleMatrix 0x800 at 80074ff0); so the lights turn with the camera and their strength is half the world scale.
+    /// BK = the view setup's ambient &lt;&lt; 4 (80030c40 from 8007501c, 800afb04); LCM is the colour matrix 8006fdec loaded,
+    /// which nothing in a field loads again (the fe 3d / fe 3e matrices 800b221c / 800b223c and the fe 3f back colour reach
+    /// only a Gear field's mecha draw, 8007520c -&gt; 801e7d14, behind 800b2264). The engine's matrix light takes the rows of
+    /// L x (view / 2) as world directions in scene axes (y negated; the object's rotation is the view's own transform) and
+    /// LCM / BK in texture-modulation units (2 / 4096: IR' / 16 is the packet colour, 128 = 1). While the cue is set every
+    /// model draws in column 4 / 5, which relights nothing. Runs every frame after the view is taken.
+    /// </summary>
+    public void ModelLightFrame()
+    {
+        if (SceneData is not { } data) return;
+        ModelMatrixLight? light = null;
+        if (Lighting.Fog == 0)
+        {
+            var gte = _viewLighting ??= new Xeno.Disc.FieldLighting(data.View);
+            var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+            Vector3 Direction(int row)
+            {
+                // 80030b14: LLM column k = L x (M column k) >> 12, M = ScaleMatrix(view, 0x800) (each element x 0x800 >> 12).
+                Span<int> d = stackalloc int[3];
+                for (int k = 0; k < 3; k++) { long sum = 0; for (int i = 0; i < 3; i++) sum += (long)gte.Llm[row, i] * (view[i, k] * 0x800 >> 12); d[k] = (int)Math.Clamp(sum >> 12, -0x8000, 0x7fff); }
+                return new(d[0] / 4096f, -d[1] / 4096f, d[2] / 4096f);
+            }
+            Vector3 Colour(int column) => new(gte.Lcm[0, column] / 2048f, gte.Lcm[1, column] / 2048f, gte.Lcm[2, column] / 2048f);
+            light = new ModelMatrixLight(Direction(0), Direction(1), Direction(2), Colour(0), Colour(1), Colour(2), new Vector3(gte.Bk[0] / 2048f, gte.Bk[1] / 2048f, gte.Bk[2] / 2048f));
+        }
+        if (Scene.MatrixLight == light) return;
+        var error = Scene.SetModelMatrixLight(light);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field model light: the engine refused {light} ({error}).");
+        if (light != null && !_lightShown) { _lightShown = true; GD.Print($"XENO_MATRIX_LIGHT {light} surfaces={Scene.MatrixLitSurfaces}"); }
+    }
+    private bool _lightShown;
+    private Xeno.Disc.FieldLighting? _viewLighting;
 
     /// <summary>The GTE's DQA / DQB as the field leaves them (<see cref="GteDepthCue"/>).</summary>
     private GteDepthCue _gteDepthCue = GteDepthCue.InitGeom;
