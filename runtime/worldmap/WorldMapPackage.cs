@@ -54,6 +54,9 @@ public sealed class WorldMapPackage
     private byte[] _cells = [];
     /// <summary>The raw terrain b+9 (256 chunks of 2048 bytes) as the program reads it through the chunk table 8009c184.</summary>
     private byte[] _terrain = [];
+    /// <summary>One chunk of the raw terrain (2048 bytes: four 9x9 tiles of vertex words at 0x144 steps, then the materials), as
+    /// the chunk table 8009c184 points the draws at it.</summary>
+    public ReadOnlySpan<byte> TerrainChunk(int chunk) => _terrain.AsSpan(chunk * 2048, 2048);
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
     private readonly int[] _slideX = new int[16], _slideZ = new int[16];
     private readonly bool[] _passable = new bool[8 * 8];

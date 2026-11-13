@@ -231,7 +231,7 @@ public sealed partial class WorldMapTasks
         var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
         ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
         ShowCentre(_owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
-        PresentTerrain(camera.Target[0] >> 12, camera.Target[2] >> 12);
+        PresentTerrain(camera.View, camera.Target[0], camera.Target[2], _owner.Surface.Clock, _owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
     }
 
     private int _shownCentre = SceneCentreY;
