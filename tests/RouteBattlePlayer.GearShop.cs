@@ -67,7 +67,7 @@ public sealed partial class RouteBattlePlayer
             var pilot = state.Pilot!; var gear = pilot.Gear;
             if(_enginePilot>=0 && !_engineDone)
             {
-                if(pilot.Id==_enginePilot && gear.EngineId==_targetEngine && state.Question==null)_engineDone=true;
+                if(state.Campaign!.Roster.TryGet(_enginePilot,out var planned) && planned.Gear.EngineId==_targetEngine && state.Question==null)_engineDone=true;
                 else return UpgradeEngine(state);
             }
             if (state.Question is { } question)
