@@ -384,7 +384,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         // 800be790: the Gear controllers (800be89c 800a9a50 -> 800a9d88) run before the update list (800be8cc 8001c964).
-        Gears?.Frame();
+        _gearFrames++; Gears?.Frame();
         Vm.Frame();
         if (!Vm.FrameHeld) FrameAfterTasks(state, playback);
     }
@@ -677,6 +677,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             state[slot].Position = new System.Numerics.Vector3(task.S32(0) / 65536f / 64f, -task.S32(4) / 65536f / 64f, task.S32(8) / 65536f / 64f);
         }
     }
+
+    /// <summary>The battle frames run so far (800be790's 800a9a50 calls), for the Gears' pulse 800c3b7c.</summary>
+    private int _gearFrames;
 
     /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
     public int PreparedVariant, LoadedAbility = -1;

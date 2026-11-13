@@ -34,6 +34,15 @@ public sealed partial class BattleGears
         for (int i = 0; i < 3; i++) _pulseBack[i] = PulseColour(Pulse, 0x20, _arena[0x474 + i]);
     }
 
+    /// <summary>A battle's Gears made after <paramref name="frames"/> battle frames (a first boarding): 800c3b7c is where
+    /// those frames' 800a9a50 left it (80h each from 0), the colour of the last one's.</summary>
+    public void StartPulse(int frames)
+    {
+        if (frames <= 0) return;
+        _pulseAngle = unchecked((short)((frames - 1) * 0x80));
+        StepPulse();
+    }
+
     /// <summary>800a9b68..800a9b9c: (rcos(angle) + 1000h) &gt;&gt; 5 (rounded toward zero), as s16.</summary>
     public static short PulseOf(short angle)
     {

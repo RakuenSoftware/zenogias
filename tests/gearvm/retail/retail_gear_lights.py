@@ -27,6 +27,20 @@ P = rbh.P
 LIGHTS, CONTROLLERS = 0x800d3304, 0x800d3368
 
 
+def write_lights(b):
+    """The oracle's point lights (+6 width, +8..+c point, +10 owner, +12 bone of 800d3304 + 14h n): light 0 owned by the
+    first slot with a controller, its bone cycling; light 1 alternately detached and owned by the last."""
+    u16 = lambda at: struct.unpack('<H', bytes(b.cpu.mem_read(P(at), 2)))[0]
+    owned = [s for s in range(0x1f) if b.w32(CONTROLLERS + 4 * s)]
+    if not owned: return
+    o = owned[0]; skel = b.w32(b.w32(CONTROLLERS + 4 * o) + 4)
+    bone = b.frames % max(1, u16(skel + 0xa) - 1)
+    b.cpu.mem_write(P(LIGHTS + 6), struct.pack('<h3h2xhh', 0x800, 0x40, -0x180, 0x20, o, bone))
+    o1 = -1 if b.frames & 1 else owned[-1]
+    skel1 = b.w32(b.w32(CONTROLLERS + 4 * owned[-1]) + 4); b1 = (b.frames // 3) % max(1, u16(skel1 + 0xa) - 1)
+    b.cpu.mem_write(P(LIGHTS + 0x14 + 6), struct.pack('<h3h2xhh', 0x300, 0x400, -0x300, 0x200, o1, b1))
+
+
 class Lights(rbh.Battle):
     def __init__(self, *a, **k):
         super().__init__(*a, **k)
@@ -46,15 +60,7 @@ class Lights(rbh.Battle):
         if self.mask == 'rotate':
             v = (1 << (self.frames % 11) | 1) if self.frames & 1 else 0
             self.cpu.mem_write(P(0x800c3d14), struct.pack('<H', v))
-        if self.lights_from is not None and self.frames >= self.lights_from:
-            owned = [s for s in range(0x1f) if self.w32(CONTROLLERS + 4 * s)]
-            if owned:
-                o = owned[0]; skel = self.w32(self.w32(CONTROLLERS + 4 * o) + 4); count = self.u16(skel + 0xa)
-                bone = self.frames % max(1, count - 1)
-                self.cpu.mem_write(P(LIGHTS + 6), struct.pack('<h3h2xhh', 0x800, 0x40, -0x180, 0x20, o, bone))
-                o1 = -1 if self.frames & 1 else owned[-1]
-                skel1 = self.w32(self.w32(CONTROLLERS + 4 * owned[-1]) + 4); b1 = (self.frames // 3) % max(1, self.u16(skel1 + 0xa) - 1)
-                self.cpu.mem_write(P(LIGHTS + 0x14 + 6), struct.pack('<h3h2xhh', 0x300, 0x400, -0x300, 0x200, o1, b1))
+        if self.lights_from is not None and self.frames >= self.lights_from: write_lights(self)
         self.pulse = dict(op='pulse', frame=self.frames, angle_before=self.u16(0x800c3b7c))
 
     def on_pulse(self, m):
