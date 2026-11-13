@@ -620,6 +620,18 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ScreenBounds()
     {
         if (Drawings == null || Interpreter == null) return;
+        // 80075040 (the object pass 800748e8, over every object record 800afb10): a model object is drawn only while its
+        // object flags (+0x58) lack 0x20: the archive row's flags (e.g. a row's 0x929) for an object no script actor runs,
+        // the script entity's (23 / 25 set the bit, 22 / 24 / 16 clear it) for the others.
+        if (SceneData is { } data)
+            for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
+            {
+                var row = data.Archive.Object(actor);
+                if (row.Sprite || !Scene.Actors.ContainsKey(actor.ToString())) continue;
+                int flags = actor < Interpreter.Entities.Length ? Interpreter.Entities[actor].ObjectFlags : row.Flags;
+                bool drawn = (flags & 0x20) == 0;
+                if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
+            }
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
@@ -631,6 +643,7 @@ public sealed partial class XenoFieldHost : IFieldHost
                 bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
+
             if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
             var (x, y) = ActorScreenPoint(actor, lift);
             entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
@@ -681,7 +694,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     private void DrawBoundaryFrame()
     {
         if (Interpreter is not { } vm) return;
-        _secondList ??= Pictures.GradientSet != 0 || System.Array.Exists(vm.Entities, entity => (entity.ObjectFlags & 0x40) == 0 && (entity.ObjectFlags & 0x8000) != 0);
+        // 8007469c reads every object record (800afb10, as many as the archive's rows), not only those a script actor runs.
+        _secondList ??= Pictures.GradientSet != 0 || SceneData is { } data && System.Linq.Enumerable.Any(data.Archive.Objects(), row => (row.Flags & 0x40) == 0 && (row.Flags & 0x8000) != 0);
         int boundary = Control.DrawBoundary;
         if (boundary == _drawnBoundary) return;
         _drawnBoundary = boundary;
