@@ -11,6 +11,7 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        if (args.Contains("--field-trigger-navigation")) FieldTriggerNavigationContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..]);
         if (args.Contains("--input-journal-contracts")) InputJournalContracts.Run();
         if (args.Contains("--shop-medicine-player")) ShopPlayerContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--shop-medicine-player needs --disc-image=<disc1.bin>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--resident-pictures=", StringComparison.Ordinal)))
