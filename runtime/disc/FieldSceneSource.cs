@@ -126,6 +126,7 @@ public static class FieldSceneSource
         var vram = shared.SharedVram.Clone();
         FieldVram.UploadStream(vram, archive.TextureStream);
         int archiveImages = FieldVram.UploadArchiveImages(vram, archive.Images);
+        FieldVram.UploadSpritePages(vram, archive.Raw, archive.SpritePages);
         var textures = new VramPictureSet(vram);
         var sourceModels = FieldModelDecoder.DecodeSet(archive.Models);
         var view = FieldViewSetup.Read(archive.View); var lighting = new FieldLighting(view);

@@ -75,6 +75,7 @@ public partial class ValidateFieldFrame : Node
                 {
                     int id = traceActor == -2 ? view.Host.ControlledActor : traceActor; var actor = view.Host.Actor(id); var model = actor.Model;
                     int S32(int at) => BitConverter.ToInt32(model, at); int U16(int at) => BitConverter.ToUInt16(model, at);
+                    if (view.Field.Actors.TryGetValue(id.ToString(), out var traced)) foreach (var child in traced.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D sprite3) { var tex = sprite3.SpriteFrames?.GetFrameTexture(sprite3.Animation, sprite3.Frame); GD.Print($"FIELD_FRAME_SPRITE actor={id} visible={sprite3.IsVisibleInTree()} anim={sprite3.Animation} frame={sprite3.Frame} tex={tex?.GetSize()} pixel={sprite3.PixelSize} scale={sprite3.GlobalTransform.Basis.Scale} at={sprite3.GlobalPosition} offset={sprite3.Offset} centered={sprite3.Centered} mod={sprite3.Modulate} mat={sprite3.MaterialOverride?.GetType().Name} opaque={(tex?.GetImage() is { } img ? CountOpaque(img) : -1)}"); }
                     GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} visible={(view.Field.Actors.TryGetValue(id.ToString(), out var node) ? node.Visible : false)} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
                 }
                 var eased = view.Host.Camera;
@@ -99,5 +100,11 @@ public partial class ValidateFieldFrame : Node
         }
         catch (Exception error) { GD.PrintErr("FIELD_FRAME error " + error); }
         GetTree().Quit(code);
+    }
+    private static string CountOpaque(Image image)
+    {
+        int count = 0; long r = 0, g = 0, b = 0;
+        for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) { var c = image.GetPixel(x, y); if (c.A > 0.5f) { count++; r += c.R8; g += c.G8; b += c.B8; } }
+        return count == 0 ? "0" : $"{count}:{r / count},{g / count},{b / count}";
     }
 }
