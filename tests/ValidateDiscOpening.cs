@@ -413,7 +413,7 @@ public partial class ValidateDiscOpening : Node
                                 if (tick >= navTick || navGoal != (gx0, gz0)) { navAim = NavigateAim(view, me, gx0, gz0); navTick = tick + 6; navGoal = (gx0, gz0); }
                                 if (navAim is { } aim) { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
                             }
-                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); await Capture("stuck"); }
+                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
@@ -633,7 +633,7 @@ public partial class ValidateDiscOpening : Node
                             for (int t2 = 0; t2 < mesh.Layers[l2].Triangles.Length; t2++)
                             {
                                 int other = l2 << 16 | t2;
-                                if (Inside(other, c.X, c.Z) && Math.Abs(HeightAt(other, c.X, c.Z) - c.Y) <= 12) list.Add(other);
+                                if (Inside(other, c.X, c.Z) && HeightAt(other, c.X, c.Z) - c.Y is >= -12 and <= 40) list.Add(other);
                             }
                     if (list.Count > 0) _navCross[node] = list;
                 }
@@ -690,7 +690,15 @@ public partial class ValidateDiscOpening : Node
             }
         }
         NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
-        if (reached < 0) return null;
+        if (reached < 0)
+        {
+            // The goal is not on the walk (an actor standing on a closed surface, a quad over a wall): the player walks to
+            // the reachable triangle nearest it, then straight at it.
+            double nearest = double.MaxValue;
+            foreach (int node in cost.Keys) { var c = Centroid(node); double d = (c.X - gx) * (c.X - gx) + (c.Z - gz) * (c.Z - gz); if (d < nearest) { nearest = d; reached = node; } }
+            NavNote += $" nearest={reached >> 16}:{reached & 0xffff}";
+            if (reached < 0 || reached == start) return null;
+        }
         var path = new List<int> { reached };
         while (path[^1] != start) path.Add(from[path[^1]]);
         path.Reverse();
@@ -728,7 +736,7 @@ public partial class ValidateDiscOpening : Node
             var pa = Vertex(l, a); var pb = Vertex(l, b);
             points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
         }
-        if (!changes && points.Count < 12) { onPath.Add(path[^1]); points.Add((gx, gz)); }
+        if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
         NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
         bool Line(double fx, double fz, (double X, double Z) to)
         {
