@@ -93,9 +93,28 @@ public sealed partial class BattlingView : Node3D
         _overlayCanvas.Size=new(width,BattlingInstallation.ScreenHeight);
         _overlayCanvas.Scale=new(320f/width,224f/BattlingInstallation.ScreenHeight);
         if (_overlayVramChanged) { _overlayPresenter!.Invalidate(); _overlayVramChanged=false; }
+        // The frame block's draw area (800893f4): buffer 0 at (0, 0x100), buffer 1 at (0, 0).
+        _overlayPresenter!.DrawArea=new(0,overlay.Buffer==0?0x100:0);
         // The packets drawn before the scene (the draw mode, the sky and the clear TILE) are the 3-D view's own sky (BuildSky);
         // the scene's 2-D entries and 80092938's links drawn after it lie over the 3-D view.
         if (_overlayCanvas.Show(_overlayPresenter!.Polygons(System.Linq.Enumerable.Concat(overlay.Scene(),overlay.AfterScene())),new Vector2(width,BattlingInstallation.ScreenHeight))!=Error.Ok) throw new InvalidOperationException("The Battling 2-D layer did not draw.");
+    }
+
+    /// <summary>The displayed frame inside the interface fit, scaled to the program's 320 x 218 screen as 15-bit words
+    /// (mask bit clear): what the pause's capture (80080b58) copies.</summary>
+    public ushort[] Grab()
+    {
+        using var image=GetViewport().GetTexture().GetImage();
+        var layer=Field.DialogueLayer; var size=image.GetSize();
+        var words=new ushort[0x140*BattlingInstallation.ScreenHeight];
+        for (int y=0;y<BattlingInstallation.ScreenHeight;y++)
+            for (int x=0;x<0x140;x++)
+            {
+                var at=layer.Position+new Vector2(x+.5f,(y+.5f)*224f/BattlingInstallation.ScreenHeight)*layer.Scale;
+                var c=image.GetPixel(Math.Clamp((int)at.X,0,size.X-1),Math.Clamp((int)at.Y,0,size.Y-1));
+                words[y*0x140+x]=(ushort)(c.R8>>3|c.G8>>3<<5|c.B8>>3<<10);
+            }
+        return words;
     }
 
     /// <summary>Whether the 3-D arena (sky, terrain, Gears) draws: the program's own menu loop (80084a64) draws only the fire

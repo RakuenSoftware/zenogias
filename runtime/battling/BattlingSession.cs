@@ -56,6 +56,9 @@ public sealed class BattlingSession
     /// <summary>The program left.</summary>
     public Action? Left;
 
+    /// <summary>The displayed frame as 320 x 218 15-bit words (the presenter's; null: none) for the pause's capture.</summary>
+    public Func<ushort[]?>? FrameGrabber;
+
     /// <summary>The program start's effect pools (their set-up's generator draws).</summary>
     public readonly BattlingEffectPools Effects=new();
 
@@ -246,6 +249,9 @@ public sealed class BattlingSession
                 case BattlingMenuEventKind.StopSounds: SoundOutput?.StopAllSounds(); break;
                 case BattlingMenuEventKind.ProgramState: if (!MenuLoop) Match.Program=e.A; break;
                 case BattlingMenuEventKind.Marks: Match.First.Marks|=(BattlingFighterMarks)e.A; Match.Second.Marks|=(BattlingFighterMarks)e.A; break;
+                // 80080b58 / 80080ae8: the pause's capture of the displayed frame and its blur.
+                case BattlingMenuEventKind.Capture: if (FrameGrabber?.Invoke() is { } frame) Overlay.Capture(frame); break;
+                case BattlingMenuEventKind.Backdrop: Overlay.BlurBackdrop(); break;
                 case BattlingMenuEventKind.Pictures: Overlay.LoadPortraits(System.Linq.Enumerable.Range(0,BattlingProgram.GearCount)); break;
                 case BattlingMenuEventKind.Exit: OptionWord=Menu.OptionWord; Match.Result=0; Finish(); return;
             }

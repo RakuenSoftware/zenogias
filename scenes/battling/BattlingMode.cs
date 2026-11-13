@@ -52,7 +52,7 @@ public sealed partial class BattlingMode : Node3D
         // 80085448: the program's set registered.
         if (SoundService!=null) _soundSet=SoundService.RegisterSet(installation.Program.SoundSet()).Handle;
         Session=new BattlingSession(installation.Program,installation.Content,installation.Terrain,installation.Pictures.Vram,installation.ArenaPalette,Text,SoundService) { Progress=Progress };
-        Session.GearsChanged=OpenView; Session.Presented=Present; Session.Left=Finish;
+        Session.GearsChanged=OpenView; Session.Presented=Present; Session.Left=Finish; Session.FrameGrabber=()=>View?.Grab();
         Session.Start(request,seed);
     }
 

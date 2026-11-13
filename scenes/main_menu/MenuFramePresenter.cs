@@ -32,6 +32,8 @@ public sealed class MenuFramePresenter : IDisposable
     /// <summary>The VRAM words each decoded picture read (its texel rectangle and CLUT row), for <see cref="Invalidate(int, int, int, int)"/>.</summary>
     private readonly Dictionary<string, (Rect2I Texels, Rect2I Colours)> _reads = new(StringComparer.Ordinal);
     public PsxVram? Vram { get; set; }
+    /// <summary>The top-left of the frame's draw area in VRAM (a VRAM copy's destination is drawn relative to it).</summary>
+    public Vector2I DrawArea { get; set; }
 
     /// <summary>A polygon canvas over a menu's whole frame that samples as the GPU does (one sample per frame pixel).</summary>
     public static ScreenPolygonCanvas Canvas()
@@ -51,7 +53,22 @@ public sealed class MenuFramePresenter : IDisposable
                 int code = (int)(w[at] >> 24);
                 if (code is 0xe1) { mode = (int)(w[at] & 0x7ff); at++; continue; }
                 if (code is 0xe2) { window = w[at] & 0xfffff; at++; continue; }
-                if (code is >= 0xe2 and <= 0xe6 || w[at] == 0) { at++; continue; }
+                if (code is >= 0xe2 and <= 0xe6 || w[at] == 0 || code == 0x01) { at++; continue; }
+                if (code == 0x80)
+                {
+                    // VRAM-to-VRAM copy (DR_MOVE): the source rectangle's 15-bit words drawn opaque at the destination, relative
+                    // to the frame's draw area.
+                    int sx = (int)(w[at + 1] & 0xffff), sy = (int)(w[at + 1] >> 16), dx = (int)(w[at + 2] & 0xffff) - DrawArea.X, dy = (int)(w[at + 2] >> 16) - DrawArea.Y;
+                    int cw = (int)(w[at + 3] & 0xffff), ch = (int)(w[at + 3] >> 16);
+                    if (Vram != null && cw > 0 && ch > 0)
+                    {
+                        var picture = Vram.DecodeDirect(sx, sy, cw, ch);
+                        var texture = ImageTexture.CreateFromImage(Image.CreateFromData(cw, ch, false, Image.Format.Rgba8, picture.Pixels));
+                        var o = new Vector2(dx, dy);
+                        polygons.Add(new(texture, [o, o + new Vector2(cw, 0), o + new Vector2(0, ch), o + new Vector2(cw, ch)], [Vector2.Zero, Vector2.Right, Vector2.Down, Vector2.One], [Colors.White, Colors.White, Colors.White, Colors.White]));
+                    }
+                    at += 4; continue;
+                }
                 Vector2 P(int i) => new((short)(w[i] & 0xffff), (short)(w[i] >> 16));
                 if (code is >= 0x2c and <= 0x2f or >= 0x3c and <= 0x3f)
                 {

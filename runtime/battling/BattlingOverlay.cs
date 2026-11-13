@@ -152,7 +152,44 @@ public sealed partial class BattlingOverlay : IFieldWindowSink
         Glyphs(menu.Glyphs);
         HelpLines(menu.FirstHelp,menu.SecondHelp);
         if ((menu.Current>=0 && menu.Backdrop!=0) || menu.Continued!=0)
+        {
             if (menu.Current>=0) Box(menu.Menus[menu.Current]);
+            // 80080e58..80080edc: DR_MOVE (80043e4c) of the captured picture (0x140, 0x100, 0x140 x 0xda) onto the draw
+            // area of this frame's buffer (the frame block's DRAWENV: buffer 0 at (0, 0x100), buffer 1 at (0, 0); 800893f4).
+            Link(new([0x01000000u,0x80000000u,0x01000140u,Buffer==0?0x01000000u:0u,0x00da0140u]));
+        }
+    }
+
+    // ---- the pause menu's captured picture 80080b58 / 80080ae8 / 8007313c ----------------------------------------
+
+    /// <summary>[80092760]: the captured picture in memory (StoreImage), 320 x 218.</summary>
+    ushort[]? _captured;
+    public const int CaptureX=0x140, CaptureY=0x100, CaptureWidth=0x140, CaptureHeight=0xda;
+
+    /// <summary>80080b58 (80080c48, a pause): the displayed frame copied to (0x140, 0x100) (MoveImage 8004495c) and kept in
+    /// memory (StoreImage 800448f8). The port's displayed frame comes from its presenter (320 x 218 15-bit words).</summary>
+    public void Capture(ushort[] frame)
+    {
+        if (frame.Length!=CaptureWidth*CaptureHeight) throw new ArgumentException("A Battling capture is 320 x 218 words.");
+        _captured=(ushort[])frame.Clone();
+        Vram.Write(CaptureX,CaptureY,CaptureWidth,CaptureHeight,_captured);
+    }
+
+    /// <summary>80080ae8 (the pause menu's first frame and each select press up to 5): 8007313c over the kept picture, each
+    /// pixel the average of itself, its right neighbour and the two below (each 5-bit channel through the GTE's IRGB / ORGB,
+    /// truncated, mask bit clear) in memory order, the last row and the pixel before it kept; then loaded back at (0x140,
+    /// 0x100) (LoadImage).</summary>
+    public void BlurBackdrop()
+    {
+        if (_captured==null) return;
+        var p=_captured; int end=CaptureWidth*(CaptureHeight-1);
+        for (int i=0;i<end-1;i++)
+        {
+            int a=p[i], b=p[i+1], c=p[i+CaptureWidth], d=p[i+CaptureWidth+1];
+            int r=((a&31)+(b&31)+(c&31)+(d&31))>>2, g=((a>>5&31)+(b>>5&31)+(c>>5&31)+(d>>5&31))>>2, bl=((a>>10&31)+(b>>10&31)+(c>>10&31)+(d>>10&31))>>2;
+            p[i]=(ushort)(r|g<<5|bl<<10);
+        }
+        Upload(CaptureX,CaptureY,CaptureWidth,CaptureHeight,p);
     }
 
     /// <summary>80084a64, the program's own menu loop's draw: the fire (8008e3cc(0xc0, 0)) into scene entry 2, the menu
