@@ -10,7 +10,8 @@ field's own code runs (its loader, its scripts, its camera, its draw); only hard
   - the GTE (COP2) through tests/psx_gte.py (the model tests/fieldvm/psx_gte_full.py, with its lighting and depth cue),
     on every COP2 instruction of the
     executable's and the overlay's code, including those in branch delay slots;
-  - the heap 80031bdc / 800320e8 (first fit between 800c4a70 and 801dc000), the pad (no buttons), sound (the SPU transfer queue 8003bca0 returns;
+  - the executable's heap (initialised with 80031a68; allocations, locks and tagged retirement all run its own code),
+    sampled pad input, sound (the SPU transfer queue 8003bca0 returns;
     the sound driver's memory pool is set as the boot sets it, 80038ec0);
   - the field mecha module's COP2 words (directory 4 file 0x6b9 at 801dc000, which Gear fields load);
   - the LZSS decompressor 80032eb4 runs in Python (same bytes, faster);
@@ -85,14 +86,13 @@ class Field:
         for at in range(0, size - 8, 4):
             a, j = struct.unpack_from('<2I', exe, 2048 + at)
             if a in (0x240a00a0, 0x240a00b0, 0x240a00c0) and j == 0x01400008: self.bios_calls[load + at + 4] = (a & 0xff, struct.unpack_from('<I', exe, 2048 + at + 8)[0] & 0xffff)
-        self.vram = bytearray(1024 * 512 * 2); self.blocks = {}; self.base = 0
+        self.vram = bytearray(1024 * 512 * 2); self.base = 0
         self.frames = []; self.drawenv = None; self.screens = []; self.panorama = []; self.count = 0
         self.gte = Gte(lighting=True); self.stubs = {}; self.vram_calls = []
         S = self.stubs
         def ret(v=0):
             def f(m): m.reg_write(UC_MIPS_REG_V0, v & 0xffffffff)
             return f
-        S[0x80031bdc] = self.malloc; S[0x800320e8] = self.free; S[0x80031ff8] = ret()   # the heap walk (first fit here)
         S[0x80035cdc] = self.pad_sample
         def setdir(m): self.base = self.dirs[self.a(0) + self.a(1)] - 2; m.reg_write(UC_MIPS_REG_V0, self.base)
         def fsize(m): m.reg_write(UC_MIPS_REG_V0, (len(self.file(self.base + self.a(0))) + 3) & ~3)
@@ -194,6 +194,9 @@ class Field:
         def distance(uc, access, address, size, value, data):
             self.distance_writes.append((len(self.frames), '%08x' % uc.reg_read(UC_MIPS_REG_PC), value))
         c.hook_add(UC_HOOK_MEM_WRITE, distance, begin=P(0x800af9f8), end=P(0x800af9fb))
+        # Use one native heap for allocation and retirement. Field changes call 8003218c(tag); a Python allocation map
+        # cannot supply the native block chain that routine walks (GP+1b0). Keep its locks, tags and headers native too.
+        self.call(0x80031a68, HEAP0, HEAP1)
 
     def record_start(self):
         # --field / --entry: the save record's field (+0x231a) and variable 2 (+0x2320, the entrance) the mode starts in.
@@ -214,7 +217,7 @@ class Field:
         window colour (800594d4 = 88 76 54, 8001bb74)."""
         c = self.cpu
         for data, routine in ((self.font, 0x80033558), (self.system_text, 0x800335f4)):
-            c.reg_write(UC_MIPS_REG_A0, len(data)); c.reg_write(UC_MIPS_REG_A1, 0); self.malloc(c); at = c.reg_read(UC_MIPS_REG_V0)
+            at = self.call(0x80031bdc, len(data), 0)
             c.mem_write(P(at), data); self.call(routine, at)
         self.call(0x8001b970); self.record_start()
         c.mem_write(P(0x800594d4), bytes([0x88, 0x76, 0x54]))
@@ -254,24 +257,6 @@ class Field:
                           (0x80059490, 0), (0x800594a4, repeated), (0x800594a8, 0)):
             m.mem_write(P(at), struct.pack('<H', value))
         m.reg_write(UC_MIPS_REG_V0, 1)
-    def malloc(self, m):
-        """80031bdc(size, from_top): first fit over the free gaps, from the bottom or (a1 = 1) from the top; 800320e8 frees."""
-        # Each block has an 8-byte header before it (80031b10's layout; the word at -4 carries flags that 800320a4 /
-        # 800320b8 set and clear) and a size rounded to 4, so that a block taken from the top right under another lands
-        # where the field expects it (the mecha module's 801dc000 above).
-        size = self.a(0)
-        if size >= 0x80000000: raise RuntimeError('heap: negative size %x from %08x' % (size, m.reg_read(UC_MIPS_REG_RA)))
-        n = ((size + 3) & ~3) + 8; top = self.a(1) == 1
-        gaps = []; at = HEAP0
-        for p in sorted(self.blocks):
-            if p - 8 - at >= n: gaps.append((at, p - 8))
-            at = max(at, p - 8 + self.blocks[p])
-        if HEAP1 - at >= n: gaps.append((at, HEAP1))
-        if not gaps: raise RuntimeError('heap: %x bytes' % n)
-        p = (gaps[-1][1] - n if top else gaps[0][0]) + 8
-        self.blocks[p] = n; m.mem_write(P(p - 8), bytes(n)); m.reg_write(UC_MIPS_REG_V0, p)
-    def free(self, m):
-        self.blocks.pop(self.a(0), None); m.reg_write(UC_MIPS_REG_V0, 0)
     def unmapped(self, uc, access, address, size, value, data):
         uc.mem_map(address & ~0xfff, 0x1000); return True
 
