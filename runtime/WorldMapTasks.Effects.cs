@@ -105,11 +105,11 @@ public sealed partial class WorldMapTasks
             [Texel(k.Uv0), Texel(k.Uv1), Texel(k.Uv2), Texel(k.Uv3)], [tint, tint, tint, tint], k.Depth / 64f, blend);
     }
 
-    /// <summary>One opaque <see cref="WorldMapGouraudQuad"/>: untextured, its corner colours (0xBBGGRR) interpolated. The
-    /// polygon shader doubles an untextured colour (texel 1 times 255 / 127), so each is given at half.</summary>
+    /// <summary>One opaque <see cref="WorldMapGouraudQuad"/>: untextured, its corner colours (0xBBGGRR) interpolated; an
+    /// untextured polygon shows its colour itself (texel 1).</summary>
     private ScreenPolygon GouraudPolygon(in WorldMapGouraudQuad k, int centreY)
     {
-        static Color C(uint bgr) => new((bgr & 0xff) / 255f * (127f / 255f), (bgr >> 8 & 0xff) / 255f * (127f / 255f), (bgr >> 16 & 0xff) / 255f * (127f / 255f));
+        static Color C(uint bgr) => new((bgr & 0xff) / 255f, (bgr >> 8 & 0xff) / 255f, (bgr >> 16 & 0xff) / 255f);
         return new ScreenPolygon(null, [QuadScreen(k.X0, k.Y0, centreY), QuadScreen(k.X1, k.Y1, centreY), QuadScreen(k.X2, k.Y2, centreY), QuadScreen(k.X3, k.Y3, centreY)],
             [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [C(k.C0), C(k.C1), C(k.C2), C(k.C3)], k.Depth / 64f);
     }
