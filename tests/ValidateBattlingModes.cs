@@ -137,13 +137,19 @@ public partial class ValidateBattlingModes : Node
                         return (Tap(frame,0x20),0);
                 }
             };
-            int frames=0;
+            int frames=0, pauseFrames=0;
             while (frames<maxFrames && !mode.Finished)
             {
                 bool before=mode.Script.LessonList;
                 mode.Step(); frames++;
                 if (!before && mode.Script.LessonList) lessons++;
                 if (mode.Match.Program==0 && pauses==0 && which=="practice") pauses++;
+                // The pause menu's frames (its captured backdrop): the third one saved once.
+                if (capture!="" && mode.Match.Program==0 && ++pauseFrames==3)
+                {
+                    await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);
+                    using var paused=GetViewport().GetTexture().GetImage(); paused.SavePng($"{capture}-{which}-pause.png");
+                }
                 if (capture!="" && every>0 && frames%every==0)
                 {
                     await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);

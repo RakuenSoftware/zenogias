@@ -105,12 +105,14 @@ public sealed partial class BattlingView : Node3D
     public ushort[] Grab()
     {
         using var image=GetViewport().GetTexture().GetImage();
-        var layer=Field.DialogueLayer; var size=image.GetSize();
+        // The viewport's picture may be another size than its visible rectangle (content scaling): map through both.
+        var layer=Field.DialogueLayer; var size=image.GetSize(); var visible=GetViewport().GetVisibleRect().Size;
+        var toImage=new Vector2(size.X/visible.X,size.Y/visible.Y);
         var words=new ushort[0x140*BattlingInstallation.ScreenHeight];
         for (int y=0;y<BattlingInstallation.ScreenHeight;y++)
             for (int x=0;x<0x140;x++)
             {
-                var at=layer.Position+new Vector2(x+.5f,(y+.5f)*224f/BattlingInstallation.ScreenHeight)*layer.Scale;
+                var at=(layer.Position+new Vector2(x+.5f,(y+.5f)*224f/BattlingInstallation.ScreenHeight)*layer.Scale)*toImage;
                 var c=image.GetPixel(Math.Clamp((int)at.X,0,size.X-1),Math.Clamp((int)at.Y,0,size.Y-1));
                 words[y*0x140+x]=(ushort)(c.R8>>3|c.G8>>3<<5|c.B8>>3<<10);
             }
