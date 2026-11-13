@@ -34,10 +34,10 @@ public readonly record struct WorldMapTriangle(int Depth, short X0, short Y0, sh
 /// 16-texel steps, mirrored by bits 13..14), the page (bits 8..10 through the table 8009cd54), the CLUT row (bit 11) and the
 /// diagonal (bit 15). RTPT of (c0, c1 or c3 on the diagonal, c2), then (c1, c3, c2 or c0): a FLAG error skips the rest of the
 /// cell; a triangle whose three x (low 16 bits) are all 0x140 or more or three y all 0xd8 or more (unsigned), whose farthest SZ is
-/// 0xf00 or more or whose NCLIP is not positive is skipped; the CLUT is the fog table 8009cc94 at IR0 (0xfff at most) &gt;&gt; 7, the
+/// 0xf00 or more or whose NCLIP is not positive is skipped; the CLUT is the fog table 8009ccb4 at IR0 (0xfff at most) &gt;&gt; 7, the
 /// second 32 for the word's bit 11; the triangle is linked into slot (farthest SZ) &gt;&gt; 4.</para>
 /// <para>The fog CLUTs (800979c8, at the set-up): the record's CLUT rows (0, 0x1e0) and (0, 0x1e1) blended toward the fog colour
-/// 8009bb48 in 32 steps (800931d8) into rows 0x1b0..0x1cf and 0x1d0..0x1ef; the table 8009cc94 is GetClut(0, 0x1b0 + i).</para>
+/// 8009bb48 in 32 steps (800931d8) into rows 0x1b0..0x1cf and 0x1d0..0x1ef; the table 8009ccb4 is GetClut(0, 0x1b0 + i).</para>
 /// </summary>
 public sealed class WorldMapTerrainDraw
 {
