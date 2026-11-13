@@ -45,7 +45,7 @@ public partial class DiscBattleView
     private void PresentRibbon(BattleRibbonDrawing ribbon, in GteMatrix frame)
     {
         var owner = ribbon.Owner; if (owner.Released) return;
-        _splineWeights ??= new Xeno.Disc.BattleOverlayTables(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1)).SplineWeights();
+        _splineWeights ??= new Xeno.Disc.BattleOverlayTables(GetNode<TitleLoop>("/root/TitleLoop").Disc).SplineWeights();
         var swatch = _frameSwatch ??= Swatch();
         var arctangent = Playback.Vm.Arctangent!;
         // 800b5588: the owner's +2e as its draw left it (800d3334).

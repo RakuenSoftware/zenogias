@@ -27,7 +27,7 @@ public partial class TitleMenu : Control
     {
         if (XenogearsAssets.CopiedDiscsInstalled)
         {
-            var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+            var disc = GetNode<TitleLoop>("/root/TitleLoop").Disc;
             _program = MenuProgram.Load(disc); _vram = new MenuVram(_program, Xeno.Disc.XenoFont.Load(disc), disc); _presenter.Vram = _vram.Vram;
             _canvas = new ScreenPolygonCanvas(); _canvas.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect); AddChild(_canvas, false, InternalMode.Front);
         }

@@ -57,6 +57,7 @@ internal static class XenoDomainContracts
         string? discs = args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault();
         string? worldMapImage = args.Where(static item => item.StartsWith("--worldmap-image=", StringComparison.Ordinal)).Select(static item => item[17..]).LastOrDefault();
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-menus=", StringComparison.Ordinal))) DiscMenuContracts.Run(argument[13..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--disc-boundary-cases=", StringComparison.Ordinal))) DiscBoundaryContracts.Run(argument[22..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--disc-boundary-cases needs --disc-image=<disc.bin>."));
         // --save-record=SAVE.json:OUT (for the menu oracles): a route save earned by play as the save block the retail menu
         // programs read (8006d634, New Game's image with every typed field written over it).
         foreach (string argument in args.Where(static item => item.StartsWith("--save-record=", StringComparison.Ordinal))) MenuDrawContracts.SaveRecord(argument[14..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? "/home/virant/dev/wol/xeno/disc1.bin");

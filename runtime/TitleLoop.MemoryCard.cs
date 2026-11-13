@@ -14,7 +14,7 @@ public partial class TitleLoop
     private void WriteCardFile(int slot)
     {
         var world = Campaign ?? throw new InvalidOperationException("There is no campaign to save.");
-        var disc = DiscFieldView.Discs(DiscRoot).Disc(1); const int discNumber = 1;
+        var disc = Disc; int discNumber = _discMenuOwner?.State.Menus.SaveDisc(DiscNumber) ?? DiscNumber;
         // [800625a0]+0x33c+0x30: the menu's three party slots (0xff empty).
         Span<int> party = [0xff, 0xff, 0xff];
         if (MainMenu.IsOpen) for (int index = 0; index < 3; index++) party[index] = MainMenu.State.Party[index] < 0 ? 0xff : MainMenu.State.Party[index];
@@ -33,7 +33,7 @@ public partial class TitleLoop
     {
         var path = SlotPath(slot);
         if (!File.Exists(path)) throw new IOException("This save slot is empty.");
-        return ReadCard(File.ReadAllBytes(path), DiscFieldView.Discs(DiscRoot).Disc(1));
+        return ReadCard(File.ReadAllBytes(path), Disc);
     }
 
     /// <summary>801cb304's restore of one card block: the sum checked (801cb71c), the record restored over New Game's

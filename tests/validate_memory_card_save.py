@@ -19,7 +19,7 @@ written in 0x100-byte pieces (801cc374 the 0x100-byte header at W+0x4b94, 801cc4
     +0xe4c..+0x1b5c save record +0x1648..+0x2358 (abilities 0x16c0, gold, banks, campaign variables 0..0x3ff at
                     +0x1930, resume words +0x231a.., and +0x2324..+0x2344 = the 16 halfwords at 8005a3a0)
   Before packing 801cba4c also writes the live record: +0x2324.. <- 8005a3a0 (16 u16), +0x19d4 <- disc number - 1
-  (80028530; 1 when 801f96a5 is set), and the name slots are converted in place to font codes (80033c20: a byte below
+  (80028530; 1 when 801e96a5 is set), and the name slots are converted in place to font codes (80033c20: a byte below
   the font's lead code c becomes the index of (0, c) in system text member 27, a lead byte pair the index of the pair;
   a code not in the 0x144-entry table writes 0x8000 and ends the name) and back (801cb184 / 80033b34) after packing.
 Load (801cb304..801cb8b4): the whole file is read, the data's sum is checked (801cb6f0..801cb71c), the menu tables load
@@ -176,10 +176,9 @@ class Card:
         return mapping
 
 
-def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_number):
+def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_number, forced_disc=False):
     cpu = machine(f, 1, party, disc_number)
     cpu.mem_write(P(REC), record); cpu.mem_write(P(PLAY_TIME), struct.pack('<I', play_time)); cpu.mem_write(P(ENEMY_WORDS), enemy_words)
-    cpu.mem_write(P(0x801f96a5), b'\0')
     # Menu start: the location line of variable 0 (801c64e4..801c65c4), then the header's magic and icon (801c665c..801c67a8).
     cpu.delivered[0] = f['locations']
     call(cpu, 0x801c64e4, until=0x801c65d8)
@@ -194,6 +193,7 @@ def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_
     name = bytes(cpu.mem_read(P(sp + 0x10), 0x20)).split(b'\0')[0].decode(); temporary = bytes(cpu.mem_read(P(sp + 0x50), 0x20)).split(b'\0')[0].decode()
     # 801cc3f0..801cc448: the cleared buffer, 801cba4c (with 801e4a28 and 801cb184), the sum byte.
     cpu.mem_write(P(BUFFER), bytes(DATA))
+    cpu.mem_write(P(0x801e96a5), bytes([bool(forced_disc)]))
     call(cpu, 0x801cba4c, BUFFER, 0, slot)
     snippet(cpu, f, 0x801cc424, 0x801cc44c, **{'s4': BUFFER})
     data = bytes(cpu.mem_read(P(BUFFER), DATA)); after = bytes(cpu.mem_read(P(REC), RECSIZE))

@@ -75,7 +75,7 @@ public partial class GearShopMenu : CanvasLayer
     /// <summary>The Gear merchant program, its bundle and the font from the disc (once) and the VRAM its start fills.</summary>
     private void Prepare()
     {
-        var disc=DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+        var disc=GetNode<TitleLoop>("/root/TitleLoop").Disc;
         if(_program==null || _disc!=disc)
         {
             _program=MenuProgram.Load(disc,8);_font=XenoFont.Load(disc);_vram=new MenuVram(_program,_font,disc);_disc=disc;_presenter.Vram=_vram.Vram;

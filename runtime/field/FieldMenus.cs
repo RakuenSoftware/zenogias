@@ -17,6 +17,9 @@ public sealed class FieldMenus
     public int Pending;
     /// <summary>80059171: the menu's parameter byte (fe 58 name slot, fe 59 / fe 5a merchant, fe 55 / the button the fe 99 word).</summary>
     public int Parameter;
+    /// <summary>801c5874 sets the forced-disc flag while fe da's File screen saves; 801cbd50 writes disc word 1.
+    /// The prompt's parameter is the zero-based disc required by 801c8694 after saving or declining.</summary>
+    public int SaveDisc(int currentDisc) => Request == SavePrompt ? Parameter + 1 : currentDisc;
     /// <summary>800b236c: the fe 99 word (operand byte ^ 1), handed to the main menu as its parameter.</summary>
     public int Mode;
     /// <summary>800b234c: fe b7's override of the main menu's body variant (800798bc); 0xff none.</summary>
