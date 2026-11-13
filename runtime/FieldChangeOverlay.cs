@@ -192,7 +192,10 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
         if (Phase == Stage.Done) return;
         // Real time, like the other screen transitions; a stalled frame counts as one source frame.
         const double frame = 1.0 / SourceHz, stall = .25;
-        _elapsed += delta > stall ? frame : delta;
+        // While the archive's read is still being waited for (field init draws nothing new), a long frame (the new field's
+        // first draw) is time the read takes too: it counts in full against the init frames left, never beyond them.
+        if (Phase == Stage.Loading && _read != null && _initLeft > 0) _elapsed += Math.Min(delta, _initLeft * frame);
+        else _elapsed += delta > stall ? frame : delta;
         while (_elapsed >= frame - 1e-9 && Phase != Stage.Done && IsInstanceValid(this)) { _elapsed -= frame; Step(); }
     }
 }
