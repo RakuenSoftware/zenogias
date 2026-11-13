@@ -56,7 +56,7 @@ public partial class ValidateDiscOpening : Node
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
-            int medicineItem = 0, medicineTarget = 0;
+            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -86,6 +86,12 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
                 else if (arg == "--no-navigate") navigate = false;
                 else if (arg == "--run") run = true;
+                else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal))
+                {
+                    var plan=arg[14..].Split(':');
+                    if(plan.Length!=2 || !int.TryParse(plan[0],out enginePilot) || !int.TryParse(plan[1],out engineTarget) || enginePilot is <0 or >10 || engineTarget is <1 or >149)
+                        throw new ArgumentException("--gear-engine=PILOT:ENGINE requires pilot0..10 and engine1..149.");
+                }
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal))
                 {
                     var plan = arg[15..].Split(':');
@@ -493,7 +499,7 @@ public partial class ValidateDiscOpening : Node
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget);
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");

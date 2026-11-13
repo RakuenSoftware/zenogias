@@ -57,13 +57,14 @@ internal static class GearShopPlayerContracts
     private static void RunEnginePlans(XenoDisc disc,DiscMenuCatalogs catalogs)
     {
         int checks=0;
-        foreach(string scenario in new[]{"upgrade","exact_price","net_only","poor","already","missing","other_pilot"})
+        foreach(string scenario in new[]{"upgrade","exact_price","net_only","poor","already","missing","other_pilot","already_unlisted"})
         {
             var world=XenoNewGame.Create(disc);world.Gold=scenario=="exact_price"?1200u:scenario=="net_only"?800u:scenario=="poor"?1199u:2000u;
-            foreach(var member in world.Roster.Active.Concat(world.Roster.Inactive))member.Available=member.Id==0 || scenario=="other_pilot" && member.Id==2;
+            foreach(var member in world.Roster.Active.Concat(world.Roster.Inactive))member.Available=member.Id==0 || (scenario is "other_pilot" or "already_unlisted") && member.Id==2;
             var state=new XenoFieldState(4,0,catalogs).GearShop!;var receipt=new PresentationReceipt(602,0,1);
             int targetPilot=scenario=="other_pilot"?2:0;int target=scenario=="missing"?6:5;
-            if(scenario=="already")world.Roster.Get(0).Gear.EngineId=5;
+            if(scenario is "already" or "already_unlisted")world.Roster.Get(0).Gear.EngineId=5;
+            if(scenario=="already_unlisted")world.Roster.Get(0).Available=false;
             if(scenario=="other_pilot")world.Roster.Get(2).Gear.EngineId=3;
             if(!state.Request(world,receipt,2))throw new Exception("Engine plan could not open native merchant.");
             foreach(var member in state.Listed()){member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
@@ -87,7 +88,7 @@ internal static class GearShopPlayerContracts
             }
             else
             {
-                uint expected=gold-(scenario=="already"?0u:800u);
+                uint expected=gold-(scenario is "already" or "already_unlisted"?0u:800u);
                 if(state.IsOpen || player.Decision!="" || world.Gold!=expected || world.Roster.Get(targetPilot).Gear.EngineId!=5)throw new Exception($"Engine plan {scenario} did not complete its exact native trade-in: gold={world.Gold} expected={expected}, decision={player.Decision}");
                 if(before.Any(p=>p.Key!=targetPilot && world.Roster.Get(p.Key).Gear.EngineId!=p.Value))throw new Exception("Engine plan changed another pilot.");
             }

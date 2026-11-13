@@ -199,13 +199,13 @@ public partial class ValidateDiscMenus : Node
         var shop = loop.GearShop.State!;
         if (_gearService)
         {
-            var player = _enginePilot<0?new RouteBattlePlayer.GearShopPlayer():new RouteBattlePlayer.GearShopPlayer(_enginePilot,_engineTarget);
+            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget);
             uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;bool capturedUpgrade=false;
             await Capture("gear-service-start");
             for (int frame = 0; loop.GearShop.IsOpen; frame++)
             {
                 if (frame >= 2400) throw new Exception("Normal-pad Gear service exceeded 2400 frames.");
-                string? action = player.Step(shop, loop.GearShop.Opening);
+                string? action = player.Step(loop);
                 if (player.Decision != "") throw new Exception(player.Decision);
                 if(!capturedUpgrade && _enginePilot>=0 && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-engine-confirm");capturedUpgrade=true;}
                 if (action != null) RouteBattlePlayer.PressInput(action,true);
@@ -213,9 +213,10 @@ public partial class ValidateDiscMenus : Node
                 if (action != null) RouteBattlePlayer.PressInput(action,false);
                 Fail(loop);
             }
+            player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
             await Capture("gear-service-closed");
             if(_enginePilot>=0)GD.Print($"DISC_MENUS gear_engine pilot={_enginePilot} engine={beforeEngine}->{loop.Campaign!.Roster.Get(_enginePilot).Gear.EngineId} gold={beforeGold}->{loop.Campaign.Gold}");
-            GD.Print($"DISC_MENUS gear_service closed pilots={player.PilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
+            GD.Print($"DISC_MENUS gear_service closed pilots={player.GearPilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
             return;
         }
         string GearFrame(string page) => $"DISC_MENUS gear_frame page={page} entry={shop.Selection} options={shop.Options} option={shop.Option} pilot={shop.Pilot!.Id} lines={loop.GearShop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.GearShop.DrawnFrame != null ? "menu_program" : "none")}";

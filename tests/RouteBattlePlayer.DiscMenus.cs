@@ -8,7 +8,7 @@ public sealed partial class RouteBattlePlayer
     /// and use the shared affordable Gear service player. A merchant needs a separate purchase plan.</summary>
     public sealed class DiscMenuPlayer
     {
-        private readonly int _medicineItem, _medicineTarget;
+        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget;
         private int _frames;
         private GearShopPlayer? _gear;
         private ShopPlayer? _shop;
@@ -17,10 +17,11 @@ public sealed partial class RouteBattlePlayer
         private int[]? _party;
         public string Description { get; private set; } = "";
         public string Decision { get; private set; } = "";
+        public int GearPilotsChecked => _gear?.PilotsChecked ?? 0;
 
-        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0)
+        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0)
         {
-            _medicineItem = medicineItem; _medicineTarget = medicineTarget;
+            _medicineItem = medicineItem; _medicineTarget = medicineTarget; _enginePilot = enginePilot; _engineTarget = engineTarget;
         }
 
         public string? Step(TitleLoop loop)
@@ -54,8 +55,8 @@ public sealed partial class RouteBattlePlayer
             }
             if (loop.GearShop.IsOpen)
             {
-                _gear ??= new GearShopPlayer();
-                Description = $"Gear service merchant={loop.GearShop.State!.Merchant.Merchant}";
+                _gear ??= _enginePilot<0?new GearShopPlayer():new GearShopPlayer(_enginePilot,_engineTarget);
+                Description = $"Gear service merchant={loop.GearShop.State!.Merchant.Merchant}" + (_enginePilot<0?"":$" engine pilot={_enginePilot} target={_engineTarget}");
                 var action = _gear.Step(loop.GearShop.State!, loop.GearShop.Opening);
                 Decision = _gear.Decision; return action;
             }
@@ -85,6 +86,8 @@ public sealed partial class RouteBattlePlayer
                         Decision = "The party input did not preserve the displayed order.";
                 if (loop.Campaign == null || slot != loop.Campaign.Roster.Active.Count) Decision = "The party input did not preserve the displayed membership.";
             }
+            if (_gear != null && _enginePilot>=0 && (loop.Campaign==null || !loop.Campaign.Roster.TryGet(_enginePilot,out var planned) || planned.Gear.EngineId!=_engineTarget))
+                Decision="The Gear menu closed before the explicit engine plan completed.";
             if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
                 Decision = "The medicine menu closed below the explicit stock target.";
         }
