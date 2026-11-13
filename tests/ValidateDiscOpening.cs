@@ -32,7 +32,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -92,6 +92,10 @@ public partial class ValidateDiscOpening : Node
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
                         if (Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
+                        // FIELD:X:Z:hAAA: at the point the player holds the direction of heading AAA (hex, as the screen's
+                        // buttons give it) and jumps three times (field frames 4, 26 and 48 of 90), the retail jump the
+                        // planning tool (tests/fieldvm/retail_jump_explore.py) found to join two walk regions.
+                        foreach (string part in parts) if (part.Length > 1 && part[0] == 'h' && int.TryParse(part[1..], System.Globalization.NumberStyles.HexNumber, null, out int heading)) hops[route.Count - 1] = heading;
                         // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
                         // record's entry, not where the run that saved stood).
                         if (Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
@@ -417,7 +421,16 @@ public partial class ValidateDiscOpening : Node
                             if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 1200)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
-                                else { GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
+                                else
+                                {
+                                    GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                                    if (view != null && hops.TryGetValue(routeIndex, out int hopHeading))
+                                    {
+                                        if (held != null) { Press(held, false); held = null; }
+                                        string landed = await Hop(loop, view, hopHeading);
+                                        GD.Print($"DISC_OPENING route hop field={field} point={routeIndex} heading={hopHeading:x} {landed}");
+                                    }
+                                    routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
                             else
                             {
@@ -751,6 +764,35 @@ public partial class ValidateDiscOpening : Node
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
         NavNote += $" centroid=({into.X:0},{into.Z:0})";
         return (into.X, into.Z);
+    }
+
+    /// <summary>The hop: the button whose walk heading (a7: pad table less the view heading) is nearest the heading is held for
+    /// 90 field frames, the jump (0x80) pressed through field frames 4, 26 and 48; returns where the body stands after.</summary>
+    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading)
+    {
+        var ways = new Dictionary<string, (double X, double Z)>(); CameraWays(view, ways);
+        string button = "ui_up"; double best = double.MaxValue;
+        double hx = Math.Cos(heading * Math.PI / 2048), hz = -Math.Sin(heading * Math.PI / 2048);
+        foreach (var (name, way) in ways)
+        {
+            double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+            double miss = 1 - (way.X * hx + way.Z * hz) / length;
+            if (miss < best) { best = miss; button = name; }
+        }
+        static void Hold(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+        Hold(button, true);
+        for (int frame = 0; frame < 90 && IsInstanceValid(view); frame++)
+        {
+            bool jump = frame is 4 or 26 or 48;
+            if (jump) Hold("field_jump", true);
+            int vblanks = Math.Max(2, view.FrameVblanks);
+            await Step(loop, vblanks);
+            if (jump) Hold("field_jump", false);
+        }
+        Hold(button, false); await Step(loop, 2);
+        if (!IsInstanceValid(view)) return "field left";
+        view.Host.TryActorPosition(view.Host.ControlledActor, out var at);
+        return $"button={button} at=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) layer={view.Host.ActorLayer(view.Host.ControlledActor)}";
     }
 
     private static long Signature(DiscFieldView view)
