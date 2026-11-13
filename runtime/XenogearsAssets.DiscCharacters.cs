@@ -19,9 +19,20 @@ public partial class XenogearsAssets
     /// to the words a frame sampled (<see cref="SpriteFrame.Reads"/>) composes it again from <paramref name="sheet"/>.</param>
     public GDictionary CharacterContent(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null, XenoVramPictures? live = null, string name = "")
     {
+        var (definition, pictures) = CharacterDrawing(bank, host, animations, sheet, variant, presentation, extend, live, name);
+        var images = new GDictionary(); foreach (var (key, texture) in pictures) images[key] = texture;
+        return new GDictionary { ["definition"] = ToVariant(definition), ["images"] = images };
+    }
+
+    /// <summary>The same drawing bank as the plain tree and pictures <c>CharacterAsset.Load</c> reads directly (no Godot
+    /// container is built: the field's and battle's banks hold thousands of held clips).</summary>
+    public (Dictionary<string, object?> Definition, Dictionary<string, Texture2D> Images) CharacterDrawing(SpriteBank bank, SpriteHost host, IEnumerable<int>? animations = null, SpriteSheet? sheet = null, int variant = 0, SpritePresentation? presentation = null, Action<SpriteCharacterDefinition.Result>? extend = null, XenoVramPictures? live = null, string name = "")
+    {
+        var timing = LoadTimings.Measure("sprite_build");
         var built = SpriteCharacterDefinition.Build(bank, host, animations, sheet, variant, presentation);
         extend?.Invoke(built);
-        var images = new GDictionary(); var scaling = SpriteScaling;
+        timing.Dispose(); timing = LoadTimings.Measure("sprite_textures");
+        var images = new Dictionary<string, Texture2D>(); var scaling = SpriteScaling;
         void Bind(string key, ImageTexture texture, SpriteFrame frame, Func<SpriteFrame, RgbaImage> picture)
         {
             if (live == null || frame.Reads.Count == 0) return;
@@ -29,34 +40,40 @@ public partial class XenogearsAssets
             int number = frame.Number;
             live.Bind($"{name}.{key}", texture, reads, () => Pixels(picture(bank.Frame(number, sheet, variant)), scaling), Image.Format.Rgba8, false);
         }
-        foreach (var (number, frame) in built.Frames)
-        {
-            var texture = Texture(frame.Image, scaling); images[number.ToString()] = texture;
-            Bind(number.ToString(), texture, frame, static composed => composed.Image);
-        }
+        // Every picture is enlarged on the worker pool (pure texels); the main thread makes the textures.
+        var pictures = new List<(string Key, RgbaImage Picture, SpriteFrame Frame, Func<SpriteFrame, RgbaImage>? Live)>();
+        foreach (var (number, frame) in built.Frames) pictures.Add((number.ToString(), frame.Image, frame, static composed => composed.Image));
         foreach (var (number, layers) in built.Layers)
             for (int index = 0; index < layers.Length; index++)
             {
-                var texture = Texture(layers[index], scaling); images[$"{number}.layer.{index}"] = texture;
-                if (number != 0 && presentation?.Layering is { } layering) { int mask = layering.Layers[index].SubgroupMask; Bind($"{number}.layer.{index}", texture, built.Frames[number], composed => composed.Layer(mask)); }
+                Func<SpriteFrame, RgbaImage>? redraw = null;
+                if (number != 0 && presentation?.Layering is { } layering) { int mask = layering.Layers[index].SubgroupMask; redraw = composed => composed.Layer(mask); }
+                pictures.Add(($"{number}.layer.{index}", layers[index], redraw == null ? null! : built.Frames[number], redraw));
             }
-        return new GDictionary { ["definition"] = ToVariant(built.Definition), ["images"] = images };
+        // Textures are made on the workers too (Godot's rendering server takes texture creation from any thread, as its
+        // threaded resource loading does); the drawings are bound in order on the main thread.
+        var textures = new ImageTexture[pictures.Count];
+        System.Threading.Tasks.Parallel.For(0, pictures.Count, index =>
+        {
+            var picture = pictures[index].Picture;
+            byte[] rgba = scaling.ApplyRgba(picture.Pixels, picture.Width, picture.Height, out int width, out int height);
+            using var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba);
+            textures[index] = ImageTexture.CreateFromImage(image);
+        });
+        for (int index = 0; index < pictures.Count; index++)
+        {
+            var (key, _, frame, redraw) = pictures[index]; var texture = textures[index];
+            images[key] = texture;
+            if (redraw != null) Bind(key, texture, frame, redraw);
+        }
+        timing.Dispose();
+        return (built.Definition, images);
     }
 
-    private static ImageTexture Texture(RgbaImage picture, TextureScaling scaling)
-    {
-        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
-        return ScaledTexture(image, scaling);
-    }
-
-    /// <summary>The RGBA8 texels of <paramref name="picture"/> as <see cref="Texture"/> scales them.</summary>
+    /// <summary>The RGBA8 texels of <paramref name="picture"/> at the sprite scaling (the same texels a drawing's texture holds).</summary>
     private static byte[] Pixels(RgbaImage picture, TextureScaling scaling)
     {
-        if (!scaling.Enlarges) return picture.Pixels;
-        using var image = Image.CreateFromData(picture.Width, picture.Height, false, Image.Format.Rgba8, picture.Pixels);
-        using var enlarged = scaling.Apply(image);
-        if (enlarged.GetFormat() != Image.Format.Rgba8) enlarged.Convert(Image.Format.Rgba8);
-        return enlarged.GetData();
+        return scaling.ApplyRgba(picture.Pixels, picture.Width, picture.Height, out _, out _);
     }
 
     /// <summary>The decoder's plain tree (dictionaries, lists, numbers, strings, booleans) as Godot containers.</summary>

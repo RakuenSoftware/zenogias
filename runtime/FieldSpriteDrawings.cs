@@ -69,7 +69,8 @@ public sealed class FieldSpriteDrawings : IDisposable
             sheet = sheet with { Pages = table };
         }
         int variant = placement.Variant;
-        using var content = _assets.CharacterContent(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
+        var timing = LoadTimings.Measure("sprite_content");
+        var content = _assets.CharacterDrawing(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
             extend: built =>
             {
                 SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet, variant);
@@ -85,8 +86,8 @@ public sealed class FieldSpriteDrawings : IDisposable
                 for (int direction = 0; direction < SpriteAnimations.Views && bank.FrameCount > 0; direction++)
                 { animations[$"idle.{direction}"] = animations[$"frame.1.{direction}"]; loops[$"idle.{direction}"] = false; completion[$"idle.{direction}"] = "hold"; }
             });
-        using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
-        var loaded = CharacterAsset.Load(definition, images, hz, out asset);
+        timing.Dispose(); timing = LoadTimings.Measure("sprite_asset");
+        var loaded = CharacterAsset.Load(content.Definition, content.Images, hz, out asset); timing.Dispose();
         if (loaded != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Sprite bank member {member} did not load into the engine: {loaded}"); }
         _decoded.Add((placement, alternate, pageKey, party), asset);
         return (asset, bank);

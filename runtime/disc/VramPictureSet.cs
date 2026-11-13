@@ -61,14 +61,23 @@ public sealed class VramPictureSet
         return key;
     }
 
-    /// <summary>Rectangles of one page and CLUT packed into one picture, each with an 8-pixel edge-repeated gutter.</summary>
-    public string Atlas(int status, int clut, AtlasLayout layout)
+    /// <summary>The name <see cref="Page"/> gives the page rectangle through the CLUT, without decoding it (a caller that only
+    /// packs the rectangle into an atlas).</summary>
+    public string PageName(int status, int clut, (int U, int V, int Width, int Height)? rect = null)
+    {
+        if (Relocate) (status, clut) = ModelTextures.RelocatePage(status, clut);
+        return Name(status, clut, rect);
+    }
+
+    /// <summary>Rectangles of one page and CLUT packed into one picture, each with an 8-pixel edge-repeated gutter.
+    /// <paramref name="regionPictures"/> also adds each rectangle as its own picture.</summary>
+    public string Atlas(int status, int clut, AtlasLayout layout, bool regionPictures = true)
     {
         if (Relocate) (status, clut) = ModelTextures.RelocatePage(status, clut);
         string key = $"texture-{status:x4}-{clut:x4}-atlas-" + Convert.ToHexStringLower(SHA256.HashData(Encoding.ASCII.GetBytes(Repr(layout))))[..16];
         if (Pictures.ContainsKey(key)) return key;
         Layouts[key] = layout;
-        foreach (var region in layout.Regions) Page(status, clut, (region.U, region.V, region.Width, region.Height));
+        if (regionPictures) foreach (var region in layout.Regions) Page(status, clut, (region.U, region.V, region.Width, region.Height));
         Add(key, Compose(status, clut, layout));
         return key;
     }

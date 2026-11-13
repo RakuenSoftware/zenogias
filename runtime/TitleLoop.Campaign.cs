@@ -46,6 +46,8 @@ public partial class TitleLoop
         Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>XenoVramPictures.CaptureDisplayPicture(field) };
         Paused=true;
         var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
+        // The new field's disc data is decoded on a worker while the old field leaves (FieldPreload).
+        if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1),destination.Field&0x3fff);
         overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
         overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
         AddChild(overlay);

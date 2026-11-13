@@ -112,6 +112,7 @@ public partial class TitleLoop : Node
         if ((id & 0x3fff) != WorldMapField)
         {
             FieldId = id & 0x3fff;
+            FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1), FieldId); // decoded while the scene changes
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
             return;
         }

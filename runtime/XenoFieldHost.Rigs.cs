@@ -21,7 +21,8 @@ public sealed partial class XenoFieldHost
 
     public void ActorRig(int actor, int slot, int resource)
     {
-        var rig = GearRigSource.Load(resource, ReadFieldFile(0x6bb + resource * 2), ReadFieldFile(0x6ba + resource * 2));
+        var timing = LoadTimings.Measure("rig_source");
+        var rig = GearRigSource.Load(resource, ReadFieldFile(0x6bb + resource * 2), ReadFieldFile(0x6ba + resource * 2)); timing.Dispose();
         string id = actor.ToString();
         // One bank per rig resource: fe 5c gives an actor another rig in its slot.
         string bank = "gear." + resource.ToString(System.Globalization.CultureInfo.InvariantCulture);
