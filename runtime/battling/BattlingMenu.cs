@@ -310,6 +310,24 @@ public sealed class BattlingMenu
     /// <summary>8007e894(x, y), then 8007ebe0 for each line.</summary>
     public void PrintLeft(short x, short y, params string[] lines) { TextX=x; TextY=y; foreach (var line in lines) Left(line); }
 
+    /// <summary>
+    /// 8007661c(fighter): the practice read-out of the player's last combo (80096fb8 + 20 * player): at (0x14, 0x0a)
+    /// (player 2: x 0xb4; outside practice y 0xb2) its name (the combo name table 80091198, ETHER for the shot (8009112c)
+    /// at scale 0xe7, nothing for the rest), at x + 0x34 "STR:" and its damage, a line down "FRAME:" and the start and
+    /// last animation clocks in frames (>> 4).
+    /// </summary>
+    public void Readout(in BattlingComboReadout readout, bool secondPlayer, bool practice)
+    {
+        short x=(short)(secondPlayer?0xb4:0x14), y=(short)(practice?0xa:0xb2);
+        uint name=readout.ComboState switch { BattlingComboReadout.Shot=>_program.Word(0x8009112c), BattlingComboReadout.Rest=>0x8006fc74, var state=>_program.Word(0x80091198+(uint)state*4) };
+        TextScale=readout.ComboState==BattlingComboReadout.Shot?0xe7:0x100;
+        PrintLeft(x,y,String(name));
+        TextScale=0x100;
+        var invariant=System.Globalization.CultureInfo.InvariantCulture;
+        PrintLeft((short)(x+0x34),y,"STR:"+readout.Damage.ToString(invariant));
+        PrintLeft(x,(short)(y+0x14),string.Format(invariant,"FRAME:{0}-{1}",readout.StartClock>>4,readout.LastClock>>4));
+    }
+
     /// <summary>The level names 800912f4 (8007f97c).</summary>
     public string LevelName(int level)=>_levels[level];
 

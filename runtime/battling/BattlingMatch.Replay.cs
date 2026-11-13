@@ -29,6 +29,38 @@ public sealed partial class BattlingMatch
     /// replay, 0x200 victory text).</summary>
     public int ProjectionDistance=0xc0;
 
+    /// <summary>8007bacc's line hand-over (8007bb44..8007bb6c): the lines queued since become the draw's; then, with the tether
+    /// 80092884, the rubber band 8007d65c(P1 +0x94c, P2 +0x94c, 0x13).</summary>
+    void EffectsStep()
+    {
+        State.DrawnLines.Clear(); State.DrawnLines.AddRange(State.Lines); State.Lines.Clear();
+        if (State.Tether!=0) RubberBand(First.BodyCentre,Second.BodyCentre);
+    }
+
+    /// <summary>
+    /// 8007d334(from, to, 2): three strands of seven lines from one body centre to the other, each joint the straight
+    /// division (a seventh of the difference, truncated, 8007d3bc..8007d42c) moved by rand % 64 - 0x20 on each axis
+    /// (8007d274), the last line ending at the other centre; the lines alternate red (0xff, 0, 0) and white. The
+    /// jitter draws are served from the cosmetic stream, as the port keeps presentation draws apart from the rules.
+    /// </summary>
+    void RubberBand(BattlingVector from, BattlingVector to)
+    {
+        var step=new BattlingVector((to.X-from.X)/7,(to.Y-from.Y)/7,(to.Z-from.Z)/7);
+        ref var random=ref State.CosmeticRandom;
+        for (int strand=0;strand<3;strand++)
+        {
+            var point=from; var previous=from;
+            for (int segment=0;segment<7;segment++)
+            {
+                point.X+=step.X; point.Y+=step.Y; point.Z+=step.Z;
+                var jittered=new BattlingVector(point.X+random.Next()%64-0x20,point.Y+random.Next()%64-0x20,point.Z+random.Next()%64-0x20);
+                bool white=(segment&1)!=0;
+                if (State.Lines.Count<100) State.Lines.Add(new(previous,segment==6?to:jittered,0xff,(byte)(white?0xff:0),(byte)(white?0xff:0)));
+                previous=jittered;
+            }
+        }
+    }
+
     /// <summary>80079e28..80079e80: the tick's record is the ring's next one for both fighters (written and read).</summary>
     void AdvanceRing()
     {
@@ -116,6 +148,7 @@ public sealed partial class BattlingMatch
         RestoreFlags(First); RestoreFlags(Second);
         BattlingAttackRules.BodyPoints(First,State); BattlingAttackRules.BodyPoints(Second,State);
         BattlingAttackRules.HitResolution(First,State); BattlingAttackRules.HitResolution(Second,State);
+        EffectsStep();
         if (ReplayTimer==0xff) OrbitStart();
         if (ReplayTimer==0) Request(8);
         ReplayTimer--;

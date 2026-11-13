@@ -14,6 +14,7 @@ import argparse
 import json
 import struct
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -81,6 +82,7 @@ class Battling(Machine):
         c.hook_add(UC_HOOK_MEM_UNMAPPED, self.bad)
         from psx_gte import Gte
         self.cop2 = Gte()
+        self.partial = None
         # Only code goes to the GTE model: a data word that looks like a COP2 instruction (the menu's text "BATTLING" has
         # one) must stay. The executable's code ends at 8004ea84, the program's runs 800707a8..80090f38.
         self.cop2.patch(c, 0x80010000, 0x8004ea84)
@@ -94,10 +96,16 @@ class Battling(Machine):
         # the queue is filled with the coming frame's word when a frame is drawn (and for the first frame here).
         first = self.script[0] if self.script else 0
         self.queue = [(first, first), (first, 0)]
+        self.feed = True
         S[0x80035cdc] = self.pad_queue
         for address, name in SOUND.items():
             S[address] = self.sound(name)
-        for address in (0x80036e4c, 0x800363f0, 0x80035734, 0x8003708c, 0x800379c8, 0x8003700c, 0x80037324, 0x800374e8):
+        # 80035734(port): the pad type of a port as the player's machine has it: a digital pad (id 0x4x: 1) in port 1, none in port 2
+        # (the fight's pause test 80079f8c asks for a pause when port 1 has none).
+        S[0x80035734] = lambda m: m.reg_write(UC_MIPS_REG_V0, 1 if self.a(0) == 0 else 0)
+        # StoreImage 800448f8(rectangle, memory): the VRAM model's words into memory (the pause's capture, 80080b58).
+        S[0x800448f8] = self.store_image
+        for address in (0x80036e4c, 0x800363f0, 0x8003708c, 0x800379c8, 0x8003700c, 0x80037324, 0x800374e8):
             S.setdefault(address, ret())
         S[0x80029afc] = self.read_list
         # 8002954c(lba, destination, bytes): a raw sector read (the field launch's portrait records, 80080644); 800289d0(n):
@@ -120,6 +128,21 @@ class Battling(Machine):
         # BIOS table calls (a0h / b0h / c0h): the pad and card drivers' set-up; nothing the 2-D layer reads.
         for address in (0xa0, 0xb0, 0xc0):
             S[address] = ret()
+        # 8008e8b0 (the positional sound update): the GTE rotation and translation it projects with, for diagnosis.
+        self.sound_gte = None
+        def sound_gte(uc, address, size, user):
+            m = self.cop2.model
+            self.sound_gte = [m.read_control(i) for i in range(8)]
+        c.hook_add(UC_HOOK_CODE, sound_gte, begin=0x8008e8b0, end=0x8008e8b0)
+        # 8008e9cc: each slot's projection: the point less the render origin (sp+0x10), SXY (sp+0x18), SZ (sp+0x20).
+        self.sound_points = []
+        def sound_point(uc, address, size, user):
+            sp = uc.reg_read(UC_MIPS_REG_SP)
+            x, y, z = struct.unpack('<3h', uc.mem_read(P(sp + 0x10), 6))
+            sx, sy = struct.unpack('<2h', uc.mem_read(P(sp + 0x18), 4))
+            sz = struct.unpack('<i', uc.mem_read(P(sp + 0x20), 4))[0]
+            self.sound_points.append([x, y, z, sx, sy, sz])
+        c.hook_add(UC_HOOK_CODE, sound_point, begin=0x8008e9cc, end=0x8008e9cc)
         hooked = set(S) | set(self.cop2.ops) | {address - 4 for address in self.cop2.ops}
         for address in sorted(hooked):
             c.hook_add(UC_HOOK_CODE, self.code, begin=address, end=address)
@@ -155,6 +178,12 @@ class Battling(Machine):
                 break
             m.mem_write(P(destination), self.file(self.base + number))
             at += 8
+        m.reg_write(UC_MIPS_REG_V0, 0)
+
+    def store_image(self, m):
+        x, y, w, h = struct.unpack('<4h', m.mem_read(P(self.a(0)), 8))
+        rows = b''.join(bytes(self.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]) for r in range(h))
+        m.mem_write(P(self.a(1)), rows)
         m.reg_write(UC_MIPS_REG_V0, 0)
 
     def raw_read(self, m):
@@ -223,14 +252,18 @@ class Battling(Machine):
         # (8009867c), each fighter's position (+0) and body top (+0x93c), retail units.
         words = lambda address, n: list(struct.unpack(f'<{n}i', m.mem_read(P(address), 4 * n)))
         probe = dict(eye=words(0x8009871c, 3), reference=words(0x8009867c, 3), first=words(0x8009872c, 3), second=words(0x80097010, 3),
-                     first_top=words(0x8009872c + 0x93c, 3), second_top=words(0x80097010 + 0x93c, 3))
+                     first_top=words(0x8009872c + 0x93c, 3), second_top=words(0x80097010 + 0x93c, 3), sound_gte=self.sound_gte, sound_points=self.sound_points)
+        self.sound_gte = None
+        self.sound_points = []
         self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads, probe=probe))
         self.uploads = []
         self.frames.append(None)
         n = len(self.frames)
+        if self.partial and n % 10 == 0:
+            self.partial(self)
         word = self.script[n] if n < len(self.script) else 0
         previous = self.script[n - 1] if n - 1 < len(self.script) else 0
-        self.queue = [(word, word & ~previous), (word, 0)]
+        self.queue = [(word, word & ~previous), (word, 0)] if self.feed else []
         if len(self.frames) >= len(self.script):
             m.emu_stop()
 
@@ -250,18 +283,34 @@ def main():
     parser.add_argument('disc', type=Path)
     parser.add_argument('--export', type=Path, required=True)
     parser.add_argument('--scenario', default=','.join(SCENARIOS))
+    parser.add_argument('--frames', type=int, default=0, help='only the first N frames of each script')
+    parser.add_argument('--no-queue', action='store_true', help='leave the pad-sample queue empty (the fight sees no input)')
     args = parser.parse_args()
     cases = dict(schema=1, scenarios=[])
     for name in args.scenario.split(','):
         launch, script = SCENARIOS[name]
+        if args.frames:
+            script = script[:args.frames]
         machine = Battling(str(args.disc), launch, script)
+        machine.feed = not args.no_queue
+        if not machine.feed:
+            machine.queue = []
+        started = time.time()
+
+        def partial(m, name=name, launch=launch, script=script):
+            # Every ten frames the export so far is written (a long run that is stopped keeps its frames).
+            print(f'{name}: frame {len(m.frames)} after {time.time() - started:.0f} s', file=sys.stderr, flush=True)
+            doc = dict(schema=1, scenarios=cases['scenarios'] + [dict(name=name, launch=launch, script=script, seed=seed, queue=m.feed, pads=[1, 0], frames=m.overlay_frames, sounds=m.sounds)])
+            args.export.write_text(json.dumps(doc, separators=(',', ':')) + '\n')
+        machine.partial = partial
         # The kernel generator's seed 8005a1fc when the program starts (the boot leaves it; Battling never reseeds it).
         seed = struct.unpack('<I', machine.cpu.mem_read(P(0x8005a1fc), 4))[0]
+        machine.partial = partial
         try:
             machine.run(entry=PROGRAM_ENTRY, count=4_000_000_000)
         except AssertionError as error:
             print(f'{name}: {error}')
-        cases['scenarios'].append(dict(name=name, launch=launch, script=script, seed=seed, queue=True, frames=machine.overlay_frames, sounds=machine.sounds))
+        cases['scenarios'].append(dict(name=name, launch=launch, script=script, seed=seed, queue=machine.feed, pads=[1, 0], frames=machine.overlay_frames, sounds=machine.sounds))
         print(f'{name}: frames={len(machine.overlay_frames)} packets={sum(len(f["packets"]) for f in machine.overlay_frames)} sounds={len(machine.sounds)}')
     args.export.write_text(json.dumps(cases, separators=(',', ':')) + '\n')
 
