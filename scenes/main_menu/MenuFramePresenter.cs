@@ -97,6 +97,21 @@ public sealed class MenuFramePresenter : IDisposable
                     polygons.Add(new(null, [P(at + 1), P(at + 2), P(at + 3), P(at + 4)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour, colour], (code & 2) != 0 ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += 5;
                 }
+                else if (code is >= 0x20 and <= 0x23)
+                {
+                    // POLY_F3: colour, then three xy words.
+                    var colour = Flat(w[at], (code & 2) != 0, mode);
+                    polygons.Add(new(null, [P(at + 1), P(at + 2), P(at + 3)], [Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour], (code & 2) != 0 ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += 4;
+                }
+                else if (code is >= 0x30 and <= 0x33)
+                {
+                    // POLY_G3: each corner's colour word before its xy.
+                    bool semi = (code & 2) != 0;
+                    polygons.Add(new(null, [P(at + 1), P(at + 3), P(at + 5)], [Vector2.Zero, Vector2.Zero, Vector2.Zero],
+                        [Flat(w[at], semi, mode), Flat(w[at + 2], semi, mode), Flat(w[at + 4], semi, mode)], semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += 6;
+                }
                 else if (code is >= 0x38 and <= 0x3b)
                 {
                     bool semi = (code & 2) != 0;
