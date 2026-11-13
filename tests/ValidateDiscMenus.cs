@@ -18,6 +18,7 @@ public partial class ValidateDiscMenus : Node
     private string _prefix = "user://disc-menus";
     private int _captures;
     private bool _gearService;
+    private int _enginePilot=-1,_engineTarget;
     private int _medicineItem=-1,_medicineTarget;
 
     public override async void _Ready()
@@ -37,6 +38,7 @@ public partial class ValidateDiscMenus : Node
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
                 else if (arg == "--gear-service") _gearService = true;
+                else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-engine=PILOT:ENGINE");_enginePilot=int.Parse(parts[0]);_engineTarget=int.Parse(parts[1]);_gearService=true;}
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK");_medicineItem=int.Parse(parts[0]);_medicineTarget=int.Parse(parts[1]); }
                 else if (arg.StartsWith("--world-card=", StringComparison.Ordinal)) worldCard=Value();
                 else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
@@ -197,19 +199,22 @@ public partial class ValidateDiscMenus : Node
         var shop = loop.GearShop.State!;
         if (_gearService)
         {
-            var player = new RouteBattlePlayer.GearShopPlayer();
+            var player = _enginePilot<0?new RouteBattlePlayer.GearShopPlayer():new RouteBattlePlayer.GearShopPlayer(_enginePilot,_engineTarget);
+            uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;bool capturedUpgrade=false;
             await Capture("gear-service-start");
             for (int frame = 0; loop.GearShop.IsOpen; frame++)
             {
                 if (frame >= 2400) throw new Exception("Normal-pad Gear service exceeded 2400 frames.");
                 string? action = player.Step(shop, loop.GearShop.Opening);
                 if (player.Decision != "") throw new Exception(player.Decision);
+                if(!capturedUpgrade && _enginePilot>=0 && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-engine-confirm");capturedUpgrade=true;}
                 if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
                 await Frame();
                 if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
                 Fail(loop);
             }
             await Capture("gear-service-closed");
+            if(_enginePilot>=0)GD.Print($"DISC_MENUS gear_engine pilot={_enginePilot} engine={beforeEngine}->{loop.Campaign!.Roster.Get(_enginePilot).Gear.EngineId} gold={beforeGold}->{loop.Campaign.Gold}");
             GD.Print($"DISC_MENUS gear_service closed pilots={player.PilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
             return;
         }
