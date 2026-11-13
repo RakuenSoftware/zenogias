@@ -636,10 +636,12 @@ public sealed partial class XenoFieldHost : IFieldHost
             var entity = Interpreter.Entities[actor];
             // 80075ee0 / 80075c18: the pass draws a sprite actor only while its object flags (+0x58) lack 0x20 and +4 lacks
             // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them); with +4 bit
-            // 0x2000 (80075c64) the pass takes the actor's Gear slot words instead (80076300..80076464) and draws no sprite.
+            // 0x2000 (80075c64) the pass takes the actor's Gear slot words instead (80076300..80076464) and draws no sprite
+            // (the actor's node stays: a Gear slot's rig bound to it is its child).
             if (Drawings.IsSprite(actor) && Scene.Actors.ContainsKey(actor.ToString()))
             {
-                bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0 && (entity.Flags4 & 0x2000) == 0;
+                if (Scene.SpriteStates.TryGetValue(actor.ToString(), out var sprite)) sprite.Visible = (entity.Flags4 & 0x2000) == 0;
+                bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
 
