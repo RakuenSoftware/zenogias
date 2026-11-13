@@ -58,6 +58,7 @@ class Field:
             exe = d.executable(); self.overlay = unpack(d.file(36)); kernel = d.file(d.dirs[16] + 1)
             self.dirs = d.dirs; self.image = image
         self.frames_wanted = frames; self.pads = pads
+        self.pad_frame = -1; self.pad_held = 0; self.pad_repeat_delay = 0
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
         # 2 MB of RAM, seen four times over the first 8 MB as the hardware mirrors it (a read past 0x200000 wraps).
         import ctypes
@@ -92,6 +93,7 @@ class Field:
             def f(m): m.reg_write(UC_MIPS_REG_V0, v & 0xffffffff)
             return f
         S[0x80031bdc] = self.malloc; S[0x800320e8] = self.free; S[0x80031ff8] = ret()   # the heap walk (first fit here)
+        S[0x80035cdc] = self.pad_sample
         def setdir(m): self.base = self.dirs[self.a(0) + self.a(1)] - 2; m.reg_write(UC_MIPS_REG_V0, self.base)
         def fsize(m): m.reg_write(UC_MIPS_REG_V0, (len(self.file(self.base + self.a(0))) + 3) & ~3)
         def read(m):
@@ -222,6 +224,31 @@ class Field:
                 if w in self.code_words: m.mem_write(P(w), bytes(4))
     def file(self, i):
         with XenogearsDisc(self.image) as d: return d.file(i)
+    def pad_sample(self, m):
+        """One sampled pad record per drawn frame, then an empty queue (80035cdc).
+
+        8007470c clears the field's held word before 80074738 drains this queue. The reader takes held from 80059570,
+        pressed from 8005948c and repeat from 800594a4 (80074748..800747d8). Writing 800afe9c at DrawOTag loses input.
+        Port 2 stays idle. Repeat follows 800359d4..80035a5c: a new press resets the 32-sample delay, then the held word
+        repeats on every fourth modelled vertical blank. This uses the oracle's existing VSync clock, not wall time.
+        """
+        frame = len(self.frames)
+        if frame == self.pad_frame:
+            m.reg_write(UC_MIPS_REG_V0, 0); return
+        held = 0
+        for word, at in self.pads:
+            if at == frame: held = word & 0xffff
+        pressed = held & ~self.pad_held
+        self.pad_frame, self.pad_held = frame, held
+        if pressed: self.pad_repeat_delay = 0
+        repeated = held
+        if self.pad_repeat_delay < 0x20:
+            self.pad_repeat_delay += 1; repeated = pressed
+        elif self.vblank & 3: repeated = pressed
+        for at, value in ((0x80059570, held), (0x80059574, 0), (0x8005948c, pressed),
+                          (0x80059490, 0), (0x800594a4, repeated), (0x800594a8, 0)):
+            m.mem_write(P(at), struct.pack('<H', value))
+        m.reg_write(UC_MIPS_REG_V0, 1)
     def malloc(self, m):
         """80031bdc(size, from_top): first fit over the free gaps, from the bottom or (a1 = 1) from the top; 800320e8 frees."""
         # Each block has an 8-byte header before it (80031b10's layout; the word at -4 carries flags that 800320a4 /
@@ -338,10 +365,6 @@ class Field:
             self.dumped[self.passes] = len(self.frames)
             print('RETAIL_FIELD_DUMP frame=%d drawn=%d prims=%d screen=%s camera=%s clip=%s' % (self.passes, len(self.frames), len(frame['prims']), frame['screen'], frame['camera'], env), flush=True)
             if self.dumps and self.passes >= max(self.dumps): m.emu_stop(); self.frames_wanted = len(self.frames)
-        pad = 0
-        for word, at in self.pads:
-            if at == len(self.frames): pad = word
-        m.mem_write(P(0x800afe9c), struct.pack('<H', pad))
         if len(self.frames) >= self.frames_wanted: m.emu_stop()
 
     def run(self):
