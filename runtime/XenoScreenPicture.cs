@@ -74,9 +74,10 @@ public sealed partial class XenoScreenPicture : Control
     public static XenoScreenPicture ForDisc(FieldScene scene, Xeno.Field.IFieldHost host, XenoVramPictures vram)
     {
         var words = host.Pictures;
-        // 800a5924 saves the particle page under the last column before it serves a request (800a915c) and restores it
-        // when the mode register is cleared (800a5c14 -> 800a91f0).
-        var picture = new XenoScreenPicture(scene, words, vram) { Captures = true, _began = () => words.SaveParticlePage(host), _ended = () => words.RestoreParticlePage(host) };
+        // 800a5924 forgets the portrait cache (800a594c -> 80070c84: the picture overwrites the slots' VRAM rows), saves the
+        // particle page under the last column before it serves a request (800a915c) and restores it when the mode register
+        // is cleared (800a5c14 -> 800a91f0).
+        var picture = new XenoScreenPicture(scene, words, vram) { Captures = true, _began = () => { host.DialogueWindows.Portraits.Reset(); words.SaveParticlePage(host); }, _ended = () => words.RestoreParticlePage(host) };
         var vramWords = vram.Words;
         var texture = FieldDiscDocument.Texture(vramWords.DecodeDirect(PictureX, PictureY, PictureWidth, PictureHeight));
         vram.Bind("screen-picture", texture, [new Rect2I(PictureX, PictureY, PictureWidth, PictureHeight)], () => vramWords.DecodeDirect(PictureX, PictureY, PictureWidth, PictureHeight).Pixels);

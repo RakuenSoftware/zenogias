@@ -26,6 +26,8 @@ public sealed class FieldSpriteDrawings : IDisposable
     /// <summary>The alternate set's frames are numbered from here in a drawing.</summary>
     public const int AlternateFrames = 512;
     private readonly Dictionary<int, SpriteBank> _banks = new();
+    /// <summary>One order-table entry of the field (SZ 16 units) in scene units (64 units each).</summary>
+    public const double OriginDepthBias = 16 / 64.0;
 
     public FieldSpriteDrawings(FieldArchive archive, XenoVramPictures vram, XenogearsAssets assets)
     {
@@ -67,19 +69,25 @@ public sealed class FieldSpriteDrawings : IDisposable
             sheet = sheet with { Pages = table };
         }
         int variant = placement.Variant;
-        using var content = _assets.CharacterContent(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
+        var timing = LoadTimings.Measure("sprite_content");
+        var content = _assets.CharacterDrawing(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
             extend: built =>
             {
                 SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet, variant);
                 if (alternate != null) SpriteCharacterDefinition.AddFrameClips(built, alternate, "alternate", AlternateFrames, alternate.SheetPictures ? sheet : null, variant);
                 // The engine binds a drawing at its "idle" clip; the sprite program replaces it with its own frame in the same
                 // setup (80076ac0 starts animation 0 and ticks it), so the binding holds frame 1 until then.
+                // 8002529c..80025318: a field sprite is filed in the order table as one picture, at the entry of its origin
+                // (RotTransPers of the object's place: otz = SZ / 4, shifted by 80050100 = 2, which the field start sets at
+                // 80070b90 / 80079eb8, plus the object's bias +0x30), so none of its pixels is hidden by the floor it stands on.
+                // The scene draws it at its origin's depth, one entry (16 units, 1/4 scene unit) toward the camera.
+                built.Definition["anchor_depth_bias"] = OriginDepthBias;
                 var animations = (Dictionary<string, object?>)built.Definition["animations"]!; var loops = (Dictionary<string, object?>)built.Definition["loops"]!; var completion = (Dictionary<string, object?>)built.Definition["completion"]!;
                 for (int direction = 0; direction < SpriteAnimations.Views && bank.FrameCount > 0; direction++)
                 { animations[$"idle.{direction}"] = animations[$"frame.1.{direction}"]; loops[$"idle.{direction}"] = false; completion[$"idle.{direction}"] = "hold"; }
             });
-        using var definition = content["definition"].AsGodotDictionary(); using var images = content["images"].AsGodotDictionary();
-        var loaded = CharacterAsset.Load(definition, images, hz, out asset);
+        timing.Dispose(); timing = LoadTimings.Measure("sprite_asset");
+        var loaded = CharacterAsset.Load(content.Definition, content.Images, hz, out asset); timing.Dispose();
         if (loaded != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Sprite bank member {member} did not load into the engine: {loaded}"); }
         _decoded.Add((placement, alternate, pageKey, party), asset);
         return (asset, bank);

@@ -62,16 +62,20 @@ class Machine:
             # 13, file 2 * set: the name table at u16 +30h), for the labels 80034eac renders.
             self.font = unpack(d.file(d.dirs[1] + 4)); self.system = unpack(d.file(d.dirs[1] + 5))
             self.sets = [d.file(d.dirs[13] + 2 * k) for k in range(64)]
+            # The technique descriptions 8007fd38 reads from the disc (directory 35 file -1 on foot, 0 mounted).
+            self.lines = [d.file(d.dirs[35] - 1), d.file(d.dirs[35]), d.file(d.dirs[35] + 1)]
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN); c.mem_map(0, 0x200000); c.mem_map(0x1f800000, 0x10000)
         for bios in (0xa0, 0xb0, 0xc0): c.mem_write(bios, struct.pack('<2I', 0x03e00008, 0))
         load, size = struct.unpack_from('<II', exe, 24); c.mem_write(P(load), exe[2048:2048 + size]); c.reg_write(UC_MIPS_REG_GP, struct.unpack_from('<I', exe, 0x14)[0])
         c.mem_write(P(BASE), overlay); c.mem_write(P(PROGRAM), program); c.mem_write(P(CONTAINER), self.container)
         self.vram = bytearray(1024 * 512 * 2); self.heap = HEAP; self.stubs = {}
+        self.recording = False; self.events = []
         ret = lambda m: m.reg_write(UC_MIPS_REG_V0, 0)
         for address in (0x8004495c, 0x80044764, 0x800445d0, 0x80044534, 0x8004b54c, 0x80045d5c, 0x800320a4): self.stubs[address] = ret
         self.stubs[0x800448f8] = self.store_image
         self.stubs[0x8008abb8] = self.malloc; self.stubs[0x80031bdc] = self.malloc; self.stubs[0x800320e8] = ret
         self.stubs[0x80044894] = self.load_image
+        self.stubs[0x8007fd38] = self.load_lines; self.stubs[0x8007fe3c] = self.load_options
         # Who linked each primitive: AddPrim's (80043b48) call site, or for a chain linked by 800728b8 that routine's caller.
         self.linker = {}; self.chain = None
         c.hook_add(UC_HOOK_CODE, self.code, begin=0x80010000, end=0x801fffff)
@@ -111,6 +115,7 @@ class Machine:
         elif address == 0x80043b48:
             site = m.reg_read(UC_MIPS_REG_RA) - 8
             self.linker[m.reg_read(UC_MIPS_REG_A1) & 0xffffffff] = self.chain if site == 0x80072904 else site
+        if self.recording and address in LIST_EVENTS: self.events.append(LIST_EVENTS[address](self))
         f = self.stubs.get(address)
         if f is None: return
         f(m); m.reg_write(UC_MIPS_REG_PC, m.reg_read(UC_MIPS_REG_RA))
@@ -132,6 +137,29 @@ class Machine:
 
     def part(self, index): return CONTAINER + parts(self.container)[index]
 
+    def call_bytes(self, part, n):
+        """80032e88(part) and the first <n> bytes it unpacked."""
+        return self.cpu.mem_read(P(self.call(0x80032e88, part)), n)
+
+    def character_bank(self, character):
+        """Battle bank part 4 + character, unpacked."""
+        offsets = parts(self.container); end = next((o for o in offsets[5 + character:] if o), len(self.container))
+        return unpack(self.container[offsets[4 + character]:end])
+
+    def load_lines(self, m):
+        """8007fd38 (once per command phase, work2 + aeh): the technique descriptions read from the disc (800288ec / 800295d8,
+        file 1 on foot, 2 mounted by 800d32a1 + 8 * slot) into a buffer at 800d367c."""
+        if self.r(WORK2 + 0xae, 'B'): return
+        slot = self.a(0) & 0xff; data = self.lines[1 if self.r(0x800d32a1 + 8 * slot, 'B') else 0]
+        p = self.heap; self.heap += (len(data) + 15) & ~15
+        m.mem_write(P(p), bytes(data)); self.w(0x800d367c, p); self.w(WORK2 + 0xae, 1, 'B')
+
+    def load_options(self, m):
+        """8007fe3c (once per command phase, work2 + 96h): the Special Option descriptions (file 3) into a buffer at 800c3de8."""
+        if self.r(WORK2 + 0x96, 'B'): return
+        data = self.lines[2]; p = self.heap; self.heap += (len(data) + 15) & ~15
+        m.mem_write(P(p), bytes(data)); self.w(0x800c3de8, p); self.w(WORK2 + 0x96, 1, 'B')
+
     def gear_bank(self, gear):
         """Battle bank (directory 12 file 1) part 16 + Gear, unpacked."""
         offsets = parts(self.container); end = next((o for o in offsets[17 + gear:] if o), len(self.container))
@@ -151,6 +179,10 @@ class Machine:
         data = self.sets[case.get('enemy_set', 1)]; names = data[struct.unpack_from('<H', data, 0x30)[0]:]
         self.cpu.mem_write(P(NAMES), bytes(names)); self.w(0x800c3ddc, NAMES)
         portraits = self.call(0x80032e88, self.part(35)); self.call(0x80078310, portraits, 0x61)
+        # 801e5644..801e56e0: the Item records (part 2, 300h bytes to 800d2200; the descriptor at +4 of each 10h) and the Item
+        # descriptions (part 15, unpacked, its pointer at 800d329c).
+        self.cpu.mem_write(P(0x800d2200), bytes(self.call_bytes(self.part(2), 0x300)))
+        self.w(0x800d329c, self.call(0x80032e88, self.part(15)))
         seed(self, case)
         # The command loadouts (801e5014, the interface program's battle set-up): per party slot the turn's AP 800d32a4
         # (8006ed0b + 20h * character), the ring's glyph mapping [800c3eac] + 40h * slot (template 800c20f0[entity +56h],
@@ -189,9 +221,10 @@ class Machine:
         def yielded(c): pending.append(True); c.emu_stop()
         self.stubs[0x800716d8] = yielded
         cpu.reg_write(UC_MIPS_REG_A0, slot); cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000); cpu.reg_write(UC_MIPS_REG_RA, 0x801ff000)
-        pc = 0x80080160; self.pages = []
+        pc = 0x80080160; self.pages = []; carried = []
         for frame in range(frames):
-            pending.clear(); cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC)
+            pending.clear(); self.events = carried; carried = []; self.recording = True
+            cpu.emu_start(pc, 0x801ff000, count=20000000); pc = cpu.reg_read(UC_MIPS_REG_PC); self.recording = False
             if not pending: raise AssertionError('the turn ended at %08x' % pc)
             context = cpu.context_save()
             # The kernel generator's seed (8005a1fc) the frame's cockpit decoration (80088b80) rolls from.
@@ -202,8 +235,9 @@ class Machine:
             state = self.r(0x800c3eac)
             # The turn state this frame's ring and dividers were built from (+2ddh page, +2d4h AP left, +2d5h turn AP,
             # work2 + cbh the ring linked).
-            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
-                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed))
+            self.pages.append(dict(page=self.r(state + 0x2dd, 'B'), ap=self.r(state + 0x2d4, 'B'), turn_ap=self.r(state + 0x2d5, 'B'), ring=self.r(WORK2 + 0xcb, 'B'), dividers=self.r(WORK2 + 0x97, 'B'), counter=self.r(WORK2 + 0xaf, 'B'),
+                                   arrows_on=self.r(WORK2 + 0xc6, 'B'), arrows=[self.r(self.r(0x800c3e24) + 0xe6 + d, 'B') for d in range(4)],
+                                   panel=self.r(WORK2 + 0xc7, 'B'), decorated=self.r(WORK2 + 0xad, 'B'), seed=seed, buffer=self.r(BUFFER) ^ 1, lists=self.events))
             # The input code the pad decoder (8008a3ec) leaves in 800d3014 for the turn's next step: the case's code for
             # this frame (0..7), otherwise none (8, 80089ccc's default).
             self.w(0x800d3014, (inputs or {}).get(str(frame), 8), 'B')
@@ -214,8 +248,11 @@ class Machine:
             if page is not None:
                 self.w(state + 0x2dd, page, 'B')
                 if page in (0x64, 0x65): self.w(state + 0x2e2, 0xff, 'B'); self.w(state + 0x2e0, 1, 'B')
-                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5.
-                if page == 5: self.call(0x80085d34)
+                # Attack's confirm (80081194 -> 80087a38) builds the AP counter (80085d34) as it opens page 5, and the arrows
+                # (800811d0 -> 80077698, recorded with the next frame's routines, which it precedes).
+                if page == 5:
+                    self.call(0x80085d34)
+                    if getattr(self, 'confirm_arrows', False): self.call(0x80077698); carried = [['arrows']]
             cpu.context_restore(context)
         del self.stubs[0x800716d8]
 
@@ -238,6 +275,57 @@ class Machine:
         return dict(rows=rows, clut=self.vram[(cy * 1024 + cx) * 2:(cy * 1024 + cx + n) * 2].hex() if n else '')
 
 
+def _args(m, n, stack=0):
+    return [m.a(i) for i in range(n)] + [m.r(m.cpu.reg_read(UC_MIPS_REG_SP) + 0x10 + 4 * i) for i in range(stack)]
+
+
+# The list routines a turn frame runs before its HUD draw, recorded in order (the C# check makes the same calls):
+#   window 8008f6e4(window, x, y, w, h), close 8008fa60(window), hide 8008bc40(keep the ring), block 80077610 (the list
+#   block and its prims, 80077074), labels 80076ea4, bar 8008fc1c(x, y, y2, y1, dots), strips 8008fe18 (its rendering from 8008fe68,
+#   before its yield), shown 800901ec (after the yield: +669h and work2 + b7h = 2), select 8009080c(cursor, scroll, other list),
+#   dots 8009023c(2 * scroll), rows 8009093c(13 * scroll), cursor 80090b90(x, y) with the pointer it draws (at 80090bf8).
+LIST_EVENTS = {
+    0x8008f6e4: lambda m: ['window'] + [v & 0xffff if i else v & 0xff for i, v in enumerate(_args(m, 4, 1))],
+    0x8008fa60: lambda m: ['close', m.a(0) & 0xff],
+    0x8008bc40: lambda m: ['hide', m.a(0) & 0xff],
+    0x80077610: lambda m: ['block'],
+    0x80076ea4: lambda m: ['labels'],
+    0x8008fc1c: lambda m: ['bar'] + [v if i < 4 else v & 0xff for i, v in enumerate(_args(m, 4, 1))],
+    0x8008fe68: lambda m: ['strips'],
+    0x800901ec: lambda m: ['shown'],
+    0x8009080c: lambda m: ['select'] + [v & 0xff for v in _args(m, 3)],
+    0x8009023c: lambda m: ['dots', m.a(0)],
+    0x8009093c: lambda m: ['rows', m.a(0)],
+    0x80090bf8: lambda m: ['cursor', m.a(2) & 0xffff, m.a(3) & 0xffff, m.a(0)],
+    # The technique list (8008b478): 8008b108(keep) hides windows 0..3 too; 80091064(slot) from 800910b4 (after its block,
+    # labels and bar; before its yield), shown 8009157c (after it), select 80091d38(slot, cursor, scroll), dots 80091604(y),
+    # rows 80091ec4(v).
+    0x8008b108: lambda m: ['hide4', m.a(0) & 0xff],
+    0x800910b4: lambda m: ['techniques', m.cpu.reg_read(UC_MIPS_REG_S6) & 0xff],
+    0x8009157c: lambda m: ['tech-shown'],
+    0x80091d38: lambda m: ['tech-select'] + [v & 0xff for v in _args(m, 3)],
+    0x80091604: lambda m: ['tech-dots', m.a(0)],
+    0x80091ec4: lambda m: ['tech-rows', m.a(0)],
+    # The Special Options (8008cfb8): 8008cccc(keep) hides windows 0..2; 800930ac(slot, listed, costs) from 80093108 (after its block and labels) builds and shows the list;
+    # select 800939cc(slot, cursor).
+    0x8008cccc: lambda m: ['hide3', m.a(0) & 0xff],
+    0x80093108: lambda m: ['options', m.cpu.reg_read(UC_MIPS_REG_S0) & 0xff],
+    0x800939cc: lambda m: ['opt-select', m.a(0) & 0xff, m.a(1) & 0xff],
+    # The target arrows: 80077698 builds them (the frame's buffer index), the target choosers write work2 + c6h and the
+    # flags [800c3e24] + e6h.. (recorded per frame in the pages). A cancelled target choice brings the list back: 8008bc98
+    # (Items: windows 0, 1, kind 2), 8008b168 (techniques: 0..3, kind 1), 8008cd28 (Special Options: 0..2, kind 4).
+    0x80077698: lambda m: ['arrows'],
+    0x8008bc98: lambda m: ['reshow', 2, 2],
+    0x8008b168: lambda m: ['reshow', 4, 1],
+    0x8008cd28: lambda m: ['reshow', 3, 4],
+    # Character 4's ammunition (80093b08(slot) from the attack page 8008189c, after its 80077610 and 80076ea4, at
+    # 80093d14, for the turn's slot; its window yields; then 800940e8 links kind 5), hidden by 8009413c(slot, close) (past its test, 80094160).
+    0x80093d14: lambda m: ['ammo'],
+    0x800940e8: lambda m: ['ammo-shown'],
+    0x80094160: lambda m: ['ammo-hide', m.a(1) & 0xff],
+}
+
+
 def lines(data):
     """Canonical GPU command lines, as Xeno.Menu.MenuPacket.Lines prints them."""
     w = struct.unpack('<%dI' % (len(data) // 4), data); out = []; at = 0
@@ -247,6 +335,7 @@ def lines(data):
     while at < len(w):
         word = w[at]; code = word >> 24
         if 0x2c <= code <= 0x2f: out.append('%02x %06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7), T(at + 2), T(at + 4), T(at + 6), T(at + 8), w[at + 2] >> 16, w[at + 4] >> 16 & 0xffff)); at += 9
+        elif 0x30 <= code <= 0x33: out.append('%02x %06x,%06x,%06x %s%s%s' % (code, word & 0xffffff, w[at + 2] & 0xffffff, w[at + 4] & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5))); at += 6
         elif 0x28 <= code <= 0x2b: out.append('%02x %06x %s%s%s%s' % (code, word & 0xffffff, P_(at + 1), P_(at + 2), P_(at + 3), P_(at + 4))); at += 5
         elif 0x38 <= code <= 0x3b: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s' % (code, word & 0xffffff, w[at + 2] & 0xffffff, w[at + 4] & 0xffffff, w[at + 6] & 0xffffff, P_(at + 1), P_(at + 3), P_(at + 5), P_(at + 7))); at += 8
         elif 0x3c <= code <= 0x3f: out.append('%02x %06x,%06x,%06x,%06x %s%s%s%s %s%s%s%s clut=%04x page=%04x' % (code, word & 0xffffff, w[at + 3] & 0xffffff, w[at + 6] & 0xffffff, w[at + 9] & 0xffffff, P_(at + 1), P_(at + 4), P_(at + 7), P_(at + 10), T(at + 2), T(at + 5), T(at + 8), T(at + 11), w[at + 2] >> 16, w[at + 5] >> 16 & 0xffff)); at += 12
@@ -276,10 +365,26 @@ def seed(m, case):
         if 'turn_ap' in member: m.w(0x800d32a4 + slot * 8, member['turn_ap'], 'B')
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(entity + 0x56, member.get('loadout', member['character']), 'B'); m.w(entity + 0x7a, member.get('disabled', 0), 'H')
         if member.get('mounted'): seed_gear(m, slot, member)
+        # The character record's fields the technique list reads (the battle set-up copies the record to the entity, 801e54f0):
+        # EP +50h / +52h, ether +5bh, Gear +a0h; the learned words 8006ecf6 (on foot) / 8006ecfa (Gear) + 20h * character, and
+        # the slot's on-foot technique records (801e55a8: part 4 + character, 5f0h bytes at 800cdd40 + 5f0h * slot).
+        m.w(entity + 0x50, member.get('ep', 0), 'H'); m.w(entity + 0x52, member.get('max_ep', 0), 'H'); m.w(entity + 0x5b, member.get('ether', 0), 'B')
+        m.w(0x8006ecf6 + 0x20 * member['character'], member.get('chi', 0), 'H'); m.w(0x8006ecfa + 0x20 * member['character'], member.get('gear_chi', 0), 'H')
+        m.w(0x8006ed0e + 0x20 * member['character'], member.get('options', 0), 'H')
+        m.w(0x8006d8a0 + 0xa4 * member['character'] + 0xa0, member.get('gear', {}).get('gear', 0), 'B')
+        m.cpu.mem_write(P(0x800cdd40 + slot * 0x5f0), m.character_bank(member['character'])[:0x5f0])
     # Enemies (slots 3..): present (800d2dcc + slot) with the HP the case gives them, targetable by the party (80083ff4).
     for slot in case.get('enemies', []):
         m.w(0x800d2dcc + slot, 1, 'B'); m.w(TYPES + slot * 0x1c, 1, 'B'); m.w(ENTITY + slot * 0x170 + 0x4c, 100, 'H'); m.w(ENTITY + slot * 0x170 + 0x4e, 100, 'H')
     m.w(LAYOUT, filled - 1, 'B'); m.w(MODE, case.get('mode', 1), 'B'); m.w(HIDDEN, case.get('hidden', 0), 'B')
+    # Character 4's loaded ammunitions (the character record's +6fh / +72h) and their counts (8006f8ba + id).
+    for slot, member in enumerate(case['party']):
+        if member and 'ammo' in member:
+            first, third, counts = member['ammo']; record = 0x8006d8a0 + 0xa4 * member['character']
+            m.w(record + 0x6f, first, 'B'); m.w(record + 0x72, third, 'B')
+            for item, count in counts.items(): m.w(0x8006f8ba + int(item), count, 'B')
+    # The battle's Item list (801e4cd0: 800d2ce0 the Item of each of the 48 places, 800d2cb0 its count).
+    for place, (item, count) in enumerate(case.get('items', [])): m.w(0x800d2ce0 + place, item, 'B'); m.w(0x800d2cb0 + place, count, 'B')
 
 
 # A mounted member's Gear: the fields the Gear turn set-up (8007ff14 -> 8009a2d4 latch, 80089af8 panel, 800898f0 fuel line)
@@ -332,11 +437,39 @@ def interface_events(m, case):
                                          disabled=[m.r(state + 0x40 * slot + 0x1c + 2 * k, 'H') for k in range(3)], chain=m.r(state + 0x2dc, 'B'),
                                          loadout=m.r(ENTITY + 0x170 * slot + 0x56, 'B'), learned=spec.get('abilities', 0)))
         del m.stubs[0x800716d8]
+    if 'gear_deathblow' in case:
+        # The Gear attack page's strength inputs as 80083e44..80083f7c run them around 80086f98(code, slot): +2e4h raised
+        # after an earlier input (+2d6h), the display, +2e4h = (its result == 0), +2e7h counted. The Gear (entity +a0h), the
+        # pilot's Gear Deathblow word (8006ecf8 + 20h * character), the level 800d2c34, the slot's target (+3ch) with entity
+        # +15ah bit 80h, the fuel of each record (800d2c0c) and the slot's command flags (+1ch..+20h) as the case gives them.
+        spec = case['gear_deathblow']; slot = spec['slot']; character = m.r(PARTY + slot, 'B'); target = spec.get('target', 3)
+        m.w(ENTITY + 0x170 * slot + 0xa0, spec.get('gear', 0), 'B'); m.w(0x8006ecf8 + 0x20 * character, spec.get('abilities', 0), 'H')
+        m.w(0x800d2c34, spec['level'], 'B'); m.w(state + 0x40 * slot + 0x3c, target, 'B')
+        m.w(ENTITY + 0x170 * target + 0x15a, 0x80 if spec.get('marked', True) else 0, 'B')
+        for row, fuel in enumerate(spec.get('fuel', [10 * (r + 1) for r in range(15)])): m.w(0x800d2c0c + 2 * row, fuel, 'H')
+        for k, flag in enumerate(spec.get('disabled', [0, 0, 0])): m.w(state + 0x40 * slot + 0x1c + 2 * k, flag, 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80085e78); m.w(state + 0x2e4, 0, 'B'); m.w(state + 0x2e7, 0, 'B'); m.w(state + 0x2dc, 0, 'B')
+        case['gear_steps'] = []
+        for code in spec['inputs']:
+            if m.r(state + 0x2d6, 'B'): m.w(state + 0x2e4, m.r(state + 0x2e4, 'B') + 1, 'B')
+            result = m.call(0x80086f98, code, slot) & 0xff
+            m.w(state + 0x2e4, 1 if result == 0 else 0, 'B'); m.w(state + 0x2e7, m.r(state + 0x2e7, 'B') + 1, 'B')
+            case['gear_steps'].append(dict(result=result, chain=m.r(state + 0x2dc, 'B')))
+        del m.stubs[0x800716d8]
     if 'enemy_name' in case:
         spec = case['enemy_name']
         m.w(state + 0x2d3, spec['slot'], 'B'); m.w(0x800c3e3d + spec['slot'], spec['name'], 'B')
         m.cpu.reg_write(UC_MIPS_REG_S1, 1); m.cpu.reg_write(UC_MIPS_REG_SP, 0x801fe000)
         m.cpu.emu_start(0x80071d18, 0x80071d8c, count=20000000)
+    if 'message' in case:
+        # The condition message (80071964 then 80071ae0's show): the message byte 800d2caf, no hit slot defeated (800d2c94 /
+        # 800c48e8 clear), the message table [800d39f0] as 801e572c unpacks it (part 37); 80071964's three frame yields
+        # (800716d8) return at once; then 80079e18(7).
+        m.w(0x800d39f0, m.call(0x80032e88, m.part(37), 0)); m.w(0x800d2caf, case['message'], 'B'); m.w(0x800d2c94, 0, 'H'); m.w(0x800c48e8, 0, 'H')
+        m.stubs[0x800716d8] = lambda c: c.reg_write(UC_MIPS_REG_V0, 0)
+        m.call(0x80071964); m.call(0x80079e18, 7)
+        del m.stubs[0x800716d8]
     if 'attack_names' in case:
         spec = case['attack_names']; m.w(0x800c3e8c, 1, 'B'); m.w(state + 0x2da, 0, 'B')
         for row, name in enumerate(spec['rows']):
@@ -352,6 +485,7 @@ def run(m, case):
         # the turn's HUD draws before its tick, so draw once more.
         for _ in range(case.get('idle', 0)):
             m.clear_ot(); m.call(0x80076548); m.w(BUFFER, m.r(BUFFER) ^ 1)
+        m.confirm_arrows = case.get('confirm_arrows', False)
         m.turn(case['turn'], case.get('frames', 40), case.get('inputs'), case.get('set_pages')); m.clear_ot(); m.linker.clear(); m.call(0x80076548)
     else:
         for _ in range(case.get('frames', 2)):
@@ -362,6 +496,12 @@ def run(m, case):
         words = struct.unpack('<%dI' % (len(data) // 4), data)
         out.append(dict(lines=lines(data), texels=m.texels(words), linker='%08x' % linker))
     return out
+
+
+FEI_CITAN = [dict(character=0, hp=50, max_hp=50, turn_ap=3), dict(character=3, hp=200, max_hp=200, readiness=40, saved=100)]
+ITEMS = [(1, 5), (2, 12), (5, 1), (9, 99), (13, 3), (20, 40), (33, 7)] + [(i, i) for i in range(21, 33)] + [(40, 2), (47, 1)]
+OPTION_PILOT = dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3, gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))
+ITEMS_FULL = [(i, (i * 7) % 99 + 1) for i in range(1, 48)]
 
 
 CASES = [
@@ -401,6 +541,46 @@ CASES = [
     dict(name='ring-character7', turn=0, frames=44, party=[dict(character=7, hp=900, max_hp=1000, mounted=True, fuel=500, max_fuel=900, turn_ap=3, gear=dict(gear=7, level=1))]),
 
 
+    # The Item list (80081354 -> 8008bed8): the ring moves to Item (code 1 at frame 40) and confirms it (code 4 at 44): windows 0
+    # and 1 (a frame each), the strips (8008fe18), then the list shown with the first place selected; the cursor's pointer
+    # steps; codes 0 right, 1 down, 2 left, 3 up move the selection (down past the eighth row scrolls: 800d3288, the dots
+    # and the row primitives; past row 8 the rows read plane 1).
+    dict(name='item-windows', turn=0, frames=47, items=ITEMS, inputs={'40': 1, '44': 4}, party=FEI_CITAN),
+    dict(name='item-list', turn=0, frames=56, items=ITEMS, inputs={'40': 1, '44': 4}, party=FEI_CITAN),
+    dict(name='item-move', turn=0, frames=60, items=ITEMS, inputs={'40': 1, '44': 4, '50': 0, '53': 1, '56': 1}, party=FEI_CITAN),
+    dict(name='item-scroll', turn=0, frames=72, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 68)}, '69': 0}, party=FEI_CITAN),
+    dict(name='item-scroll-back', turn=0, frames=78, items=ITEMS_FULL, inputs={'40': 1, '44': 4, **{str(f): 1 for f in range(50, 62)}, **{str(f): 3 for f in range(62, 70)}, '71': 2}, party=FEI_CITAN),
+    dict(name='item-cancel', turn=0, frames=60, items=ITEMS, inputs={'40': 1, '44': 4, '52': 1, '55': 5}, party=FEI_CITAN),
+
+    # The technique list (page 4 -> 800816f8 -> 8008b478): windows 0..3 (a frame each), 80091064 (the strips, 80090e7c's EP),
+    # then the list shown; 80091d38 for the selected technique (unlearned: nothing), the scroll moving 2 pixels a frame
+    # (8008a274 twice) with 80091604 / 80091ec4 each frame it moves; Elly's (character 1) power digits; a Gear's list.
+    dict(name='tech-list', turn=0, frames=60, set_pages={'40': 4}, inputs={'44': 4, '54': 0, '57': 1}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=37, max_ep=48, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-unlearned', turn=0, frames=62, set_pages={'40': 4}, inputs={'44': 4, '58': 1}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=7, max_ep=9, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-scroll', turn=0, frames=100, set_pages={'40': 4}, inputs={'44': 4, **{str(f): 1 for f in range(52, 90, 3)}, '95': 0}, party=[dict(FEI_CITAN[0], chi=0xffff, ep=120, max_ep=150, ether=20), FEI_CITAN[1]]),
+    dict(name='tech-elly', turn=0, frames=60, set_pages={'40': 4}, inputs={'44': 4, '54': 1, '57': 0}, party=[dict(character=1, hp=50, max_hp=50, turn_ap=3, chi=0xf8f0, ep=30, max_ep=40, ether=35), FEI_CITAN[1]]),
+    dict(name='tech-gear', turn=0, frames=80, set_pages={'60': 19}, inputs={'64': 4, '74': 1}, party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1150, max_fuel=1200, turn_ap=3, gear_chi=0xe000,
+                                                         gear=dict(gear=0, level=1, pilot_level=5, engine=32, scale=10, trait0=6, agility=14, loss=25))]),
+
+    # The Special Options (page 24 -> 80083748 -> 8008cfb8): windows 0..2 a frame each, then 800930ac (names, fuel costs; an
+    # option listed when its bit of the pilot's word 8006ed0e is set and the slot's command flags allow it) with the first
+    # selected; 800939cc as the cursor moves (an unlisted option: nothing shown).
+    dict(name='options', turn=0, frames=60, set_pages={'40': 24}, inputs={'44': 4, '52': 1, '55': 1}, party=[dict(OPTION_PILOT, options=0xb000)]),
+    dict(name='options-first', turn=0, frames=50, set_pages={'40': 24}, inputs={'44': 4}, party=[dict(OPTION_PILOT, options=0xf000), FEI_CITAN[1]]),
+    dict(name='options-disabled', turn=0, frames=56, set_pages={'40': 24}, inputs={'44': 4, '52': 1}, party=[dict(OPTION_PILOT, options=0xf000, disabled=0xffff)]),
+
+    # Character 4 on the attack page (8008189c before the first input: 80093b08 the ammunition window, kind 5); a count with
+    # hundreds, an empty second ammunition. The Item list's target choice (8008bd50: 8008bc40(1), work2 + c6h, 80085084 with
+    # the arrows toward the other targets) and its cancel (8008bc98: the list back as it was).
+    dict(name='ammo', turn=0, frames=50, set_pages={'40': 5}, enemies=[3, 4], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x60, 0x61, {'96': 37, '97': 5})), FEI_CITAN[1]]),
+    dict(name='ammo-hundreds', turn=0, frames=48, set_pages={'40': 5}, enemies=[3], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x62, 0, {'98': 120}))]),
+    # Attack confirmed on the ring (80081194: 800811d0 builds the arrows, page 5): the arrows toward the other targets.
+    dict(name='attack-arrows', turn=0, frames=52, set_pages={'40': 5}, confirm_arrows=True, enemies=[3, 4, 5], party=FEI_CITAN),
+    dict(name='attack-arrows-ammo', turn=0, frames=52, set_pages={'40': 5}, confirm_arrows=True, enemies=[3, 4], party=[dict(character=4, hp=60, max_hp=60, turn_ap=3, ammo=(0x60, 0x61, {'96': 7, '97': 99})), FEI_CITAN[1]]),
+    dict(name='item-target', turn=0, frames=62, items=ITEMS, inputs={'40': 1, '44': 4, '50': 4}, party=FEI_CITAN),
+    dict(name='item-target-cancel', turn=0, frames=72, items=ITEMS, inputs={'40': 1, '44': 4, '50': 4, '58': 5, '64': 1}, party=FEI_CITAN),
+    dict(name='tech-target-cancel', turn=0, frames=72, set_pages={'40': 4}, inputs={'44': 4, '54': 4, '62': 5}, party=[dict(FEI_CITAN[0], chi=0xd000, ep=37, max_ep=48, ether=20), FEI_CITAN[1]]),
+
     # The on-foot Deathblow input display (800861d0 after each input, linked by 80074eec): inputs only (nothing learned),
     # the rows the inputs lead to (names two and three inputs on), a trigger (X after a pattern), inputs after a trigger.
     dict(name='db-unlearned', enemies=[3], party=[dict(character=0, hp=50, max_hp=50, turn_ap=3)], deathblow=dict(slot=0, inputs=[6, 7], abilities=0)),
@@ -414,6 +594,20 @@ CASES = [
     dict(name='enemy-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1)),
     dict(name='enemy-name-event', mode=2, enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=2)),
     dict(name='attack-name', enemies=[3], party=[dict(character=0, hp=50, max_hp=50), dict(character=3, hp=200, max_hp=200)], attack_names=dict(rows=[3, 4, 5], show=[2])),
+    # The Gear Deathblow input display (80086f98 after each strength input, the third pool linked by 80074eec): the tier's
+    # options after a first input, the chosen Deathblow after a second, a code at or above the level (nothing), commands
+    # disabled, unlearned rows, an unmarked target.
+    *[dict(name='gear-db-%s' % n, enemies=[3], party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=900, max_fuel=1200)], gear_deathblow=dict(slot=0, **g))
+      for n, g in (('first', dict(inputs=[0], level=1, abilities=0xffff)), ('first-l3', dict(inputs=[2], level=3, abilities=0xffff)),
+                   ('chosen', dict(inputs=[0, 1], level=2, abilities=0xffff)), ('chosen-2', dict(inputs=[1, 2], level=3, abilities=0x7fff)),
+                   ('above', dict(inputs=[1], level=1, abilities=0xffff)), ('disabled', dict(inputs=[0], level=1, abilities=0xffff, disabled=[0, 1, 0])),
+                   ('partial', dict(inputs=[1], level=2, abilities=0x0900, fuel=[5, 20, 300, 4000, 12345, 7, 60, 0, 999, 10000, 1, 22, 333, 4444, 9])),
+                   ('unlearned', dict(inputs=[0, 0], level=1, abilities=0)), ('unmarked', dict(inputs=[0], level=1, abilities=0xffff, marked=False)),
+                   ('gear3', dict(inputs=[0], level=1, abilities=0xffff, gear=3)))],
+    # The condition message after a turn (label 7, window 4): 31h (the party lost control), 3dh (the guard at Gear level 4).
+    dict(name='message-31', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], message=0x31),
+    dict(name='message-3d', enemies=[3], party=[dict(character=0, hp=1800, max_hp=1900, mounted=True, fuel=1200, max_fuel=1200)], message=0x3d),
+    dict(name='message-names', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), message=0x39),
     dict(name='attack-names-pair', enemies=[3], party=[dict(character=0, hp=50, max_hp=50)], enemy_name=dict(slot=3, name=1), attack_names=dict(rows=[3, 4], show=[1, 2])),
 ]
 

@@ -20,11 +20,15 @@ internal static class Program
             case "unit": return Math.Max(ArchitectureRules.Run(Root()), UnitTests.Run());
             case "architecture": return ArchitectureRules.Run(Option("--root", Root()));
             case "archives": return ArchiveChecks.Run(new[] { disc1, disc2 });
+            case "walkmesh": return WalkmeshDump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Option("--out", "walkmesh.json"));
             case "dump": return Dump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Convert.ToInt32(Option("--pc", "0"), 16), int.Parse(Option("--count", "40")));
             case "cases":
                 using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) RetailCases.Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
                 return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"), disc1);
+            case "particles": return ParticleCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldframe5-work/particles.json"), disc1);
             case "camera-frame": return CameraRegisters.RunFrames(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldcamera-work/camera_frame.json"));
+            case "screen": return ScreenTestCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battling4-work/cases/screen.json"));
+            case "entry": return EntryCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battling4-work/entry.json"));
             case "facing": return FacingCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/spritevm-work/facing.json"));
             case "projection": return ProjectionCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/projection.json"), disc1);
             case "windows": return WindowCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/dialogue2-work/windows.json"));
@@ -39,7 +43,7 @@ internal static class Program
             case "vram": return VramRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "378")), int.Parse(Option("--frames", "120")));
             case "lighting": return LightingCheck.Run(disc1);
             case "sprite-parity": return SpriteParity.Run(Option("--disc", "1") == "2" ? disc2 : disc1, Option("--field", "70"));
-            case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")), Convert.ToInt32(Option("--pad", "0"), 16));
+            case "run": return DryRun.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "4")), int.Parse(Option("--frames", "300")), Convert.ToInt32(Option("--pad", "0"), 16), int.Parse(Option("--entry", "0")));
             case "menu-sites": return MenuSites.Run(disc1, Convert.ToInt32(Option("--opcode", "159"), 16));
             case "variable-sites": return VariableSites.Run(new[] { disc1, disc2 }, Convert.ToInt32(Option("--variable", "16"), 16));
             case "worldmap-entries": return WorldMapEntries.Run(Option("--disc", "1") == "2" ? disc2 : disc1, Option("--out", "/home/virant/dev/wol/xeno-agents/worldmap4-work/entries.json"));

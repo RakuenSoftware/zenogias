@@ -10,6 +10,7 @@
     <RootNamespace>Xeno.Tests.FieldVm</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
@@ -24,6 +25,7 @@
     <Compile Include="../../runtime/battle/IGearHost*.cs" />
     <Compile Include="../../runtime/battle/BattleCamera*.cs" />
     <Compile Include="../../runtime/battle/BattleEffectTask.cs" />
+    <Compile Include="../../runtime/battle/SpritePieces.cs" />
     <Compile Include="../../runtime/battle/BattleTerrain.cs" />
     <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
     <Compile Include="../../runtime/battle/BattleArenaTint.cs" />

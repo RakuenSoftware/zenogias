@@ -7,6 +7,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoWorld*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/ScriptVariables.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/disc/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/install/ContentPack.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/BattlingMath.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/field/*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterState.Disc.cs" />
@@ -42,6 +43,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuPanel.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuFile.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleControls.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleItems.cs" />

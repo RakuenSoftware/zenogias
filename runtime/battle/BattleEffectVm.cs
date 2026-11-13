@@ -149,7 +149,8 @@ public sealed partial class BattleEffectVm
     public bool Paused;
     private readonly List<Watch> _watches = new();
 
-    /// <summary>One battle frame of every task: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
+    /// <summary>One battle frame of every task, newest first as the kernel's update list runs (8001c964, <see cref="NextSerial"/>),
+    /// with the list's other objects (<see cref="Objects"/>) in their places: the battle sprite tick 800bac50 (the VM countdown 80023210, then the motion
     /// 80022cdc; again when +ac bit 6 is set), then the per-task watchers (distance task 800bf73c, approach callback
     /// 800b5854) in the order they were armed. A c3 54 met in a task's step runs the screen warp's own VSync loop inside the
     /// opcode (801fc898): the frame stops right after it (<see cref="FrameHeld"/>) while <see cref="HoldFrame"/> plays the
@@ -208,33 +209,35 @@ public sealed partial class BattleEffectVm
 
     private IEnumerable<bool> FrameRun()
     {
-        if (!Paused)
-            foreach (var task in Tasks.ToArray())
+        // 8001c964: the update list newest first (NextSerial); the hit display's objects run in their places.
+        foreach (var (task, serial) in PassOrder())
+        {
+            if (task == null) { Objects!.Update(serial); continue; }
+            if (Paused || task.Released) continue;
+            task.Follow?.Invoke(task);
+            if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
+            // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
+            if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
+            _inTaskLoop = true;
+            if (task.Ticker == BattleEffectTicker.Orbit) { foreach (bool held in Orbit(task)) yield return held; _inTaskLoop = false; if (task.Cursor < 0) EndTask(task); continue; }
+            if (task.Ticker == BattleEffectTicker.Sprite)
             {
-                if (task.Released) continue;
-                task.Follow?.Invoke(task);
-                if (task.Ticker == BattleEffectTicker.ModuleDrawing) { if (task.ModuleDrawing!.Tick()) EndTask(task); continue; }
-                // 800bac50 / 800bab0c do nothing while 800c3664 is set (sub 11).
-                if (task.Ticker == BattleEffectTicker.Sprite && CombatantsFrozen) continue;
-                _inTaskLoop = true;
-                if (task.Ticker == BattleEffectTicker.Orbit) { foreach (bool held in Orbit(task)) yield return held; _inTaskLoop = false; if (task.Cursor < 0) EndTask(task); continue; }
-                if (task.Ticker == BattleEffectTicker.Sprite)
-                {
-                    for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
-                    _inTaskLoop = false; continue;
-                }
-                // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
-                // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
-                for (int pass = 0; pass < 2; pass++)
-                {
-                    foreach (bool held in Countdowns(task, FrameSkip + 1)) yield return held;
-                    Motion(task);
-                    if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
-                    if (task.Cursor < 0) { EndTask(task); break; }
-                    if ((task.SpeedWord & 0x40) == 0) break;
-                }
-                _inTaskLoop = false;
+                for (int pass = 0; pass < ((task.SpeedWord & 0x40) != 0 ? 2 : 1); pass++) { foreach (bool held in Countdowns(task, 1)) yield return held; Motion(task); }
+                _inTaskLoop = false; continue;
             }
+            // 80022df4 / 800bc018: countdown and motion (a controller publishes its position); at the program's end the
+            // task's end callback runs (the default release, or the controller's 800bbee0); with +ac bit 6 a second pass.
+            for (int pass = 0; pass < 2; pass++)
+            {
+                foreach (bool held in Countdowns(task, FrameSkip + 1)) yield return held;
+                Motion(task);
+                if (task.Ticker == BattleEffectTicker.CameraController) Camera!.PublishController(task);
+                if (task.Cursor < 0) { EndTask(task); break; }
+                if ((task.SpeedWord & 0x40) == 0) break;
+            }
+            _inTaskLoop = false;
+        }
+        Objects?.EndPass();
         TickWatches();
         TickPins();
         TickArenaTint();
@@ -629,6 +632,21 @@ public sealed partial class BattleEffectVm
         foreach (var task in Tasks.Where(t => (t.U32(0x40) & 0x20000u) != 0).OrderBy(t => t.BuildOrder).ToArray()) Compose(task);
     }
 
+    /// <summary>8001d468 for one queued sprite (+40 bit 17), as the field's sprite step runs it for its actors' objects
+    /// (800752c8 -> 80075318 before the draw pass); the pictures it queues for VRAM are written at once.</summary>
+    public void BuildFrame(BattleEffectTask task)
+    {
+        if ((task.U32(0x40) & 0x20000u) == 0) return;
+        Compose(task);
+        foreach (var write in _queuedVram)
+        {
+            FrameVramWrites++;
+            if (write.Words is { } words) UploadVram?.Invoke(write.X, write.Y, write.Width, write.Height, words);
+            else ClearVram?.Invoke(write.X, write.Y, write.Width, write.Height);
+        }
+        _queuedVram.Clear();
+    }
+
     /// <summary>8001d468 for a queued sprite (+40 bit 17): frame 0 clears the part count (+40 bits 2..7); otherwise 8001dae8
     /// clears bits 17 and 19 and, for a frame of its set, builds the parts (object +30) through the set record +24 (picture
     /// origin, CLUT), +36 = the frame's header byte 3 and +38 = byte 1 scaled by +2c, the part count, and with +3c bit 30
@@ -640,7 +658,14 @@ public sealed partial class BattleEffectVm
         if (frame == 0 || (task.U32(0x3c) & 3) != 1) { task.Set32(0x40, word40 & ~0xfcu); return; }
         task.Set32(0x40, word40 & ~0x80000u);
         if (task.FrameSet is not { } set) return;
-        if (task.Travelling) throw new BattleEffectException($"Sprite task {task.Name} builds frame {frame} with a travel record (+a8 bit 0), whose actor page table (+7c +18) the battle build does not keep.");
+        // 8001d8b8: a travelling object (+a8 bit 0) takes a sheet piece's page from its travel record's page table (+7c +18:
+        // entry 0 the picture origin, then the table's pages), when it has one.
+        Dictionary<int, (int X, int Y)>? pages = null;
+        if (task.Travelling && task.Pages is { } table)
+        {
+            pages = new() { [0] = task.Place.Origin };
+            for (int entry = 0; entry < table.Length; entry++) pages[entry + 1] = table[entry];
+        }
         uint mode = task.U32(0x3c); bool palettes = frame <= set.FrameCount && (mode & 0x40000000u) != 0;
         if (frame > (set.U16(set.FrameTable) & 0x1ff)) return;
         if ((mode & 0x40000000u) != 0) task.Set32(0x3c, mode & ~0x40000000u);
@@ -649,7 +674,7 @@ public sealed partial class BattleEffectVm
         if (((word40 >> 13) & 0xf) == 0xe && !set.SheetPictures && frame <= (set.U16(set.FrameTable) & 0x1ff))
             origin = PictureSlots.Take(set.U8(set.FrameTable + set.U16(set.FrameTable + frame * 2) + 4));
         int count = set.BuildParts(frame, task.Parts, new Xeno.Disc.SpritePlace(origin, place.Clut), task.U8(0x3c) >> 5, task.U32(0x28), task.S16(0x2c),
-            palettes, (int)((mode >> 20) & 0xf), null, _queuedVram, out int height, out int extent);
+            palettes, (int)((mode >> 20) & 0xf), pages, _queuedVram, out int height, out int extent, task.MakeSubgroupTable);
         task.Set16(0x36, height); task.Set16(0x38, extent);
         task.PartsBuilt = true;
         task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);

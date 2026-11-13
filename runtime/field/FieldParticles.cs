@@ -42,6 +42,22 @@ public sealed class FieldParticleBank
     /// <summary>The depth order fe 93 writes at bit 1.</summary>
     public int Order => Flags >> 1 & 7;
 
+    /// <summary>The bank as 800a99a8 copies it into a started group.</summary>
+    public FieldParticleBank Copy()
+    {
+        var copy = new FieldParticleBank
+        {
+            Word00 = Word00, Delay = Delay, EmissionTicks = EmissionTicks, Count = Count, Speed = Speed,
+            StartX = StartX, StartY = StartY, StartZ = StartZ, EndX = EndX, EndY = EndY, EndZ = EndZ, GravityX = GravityX, GravityY = GravityY, GravityZ = GravityZ,
+            SpeedScale = SpeedScale, StartRange = StartRange, EndRange = EndRange, Flags = Flags,
+            Word50 = Word50, Actor = Actor, Shape = Shape, StartDelay = StartDelay, EndDelay = EndDelay,
+            Width = Width, Height = Height, Depth = Depth, WidthDelta = WidthDelta, HeightDelta = HeightDelta, DepthDelta = DepthDelta,
+            Red = Red, Green = Green, Blue = Blue, RedDelta = RedDelta, GreenDelta = GreenDelta, BlueDelta = BlueDelta, Rig = Rig, Bone = Bone, Angle = Angle,
+        };
+        Views.CopyTo(copy.Views, 0);
+        return copy;
+    }
+
     /// <summary>800a94a4's values for one bank.</summary>
     public void Reset(int actor)
     {

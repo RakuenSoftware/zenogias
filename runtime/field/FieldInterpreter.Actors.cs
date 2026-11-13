@@ -275,6 +275,7 @@ public sealed partial class FieldInterpreter
             // 8001b044, 8001b3a8): drawings are decoded on demand here, so the mode words are the whole effect.
             vm.Host.Control.Field |= 0xc000;
             vm.Host.PartyGearGraphics = vm.U8(2) != 0;                                         // 800b2268 = byte +2
+            vm.Host.PartyGearMode = vm.U8(2);
             vm.Advance(3);
         });
         Register(0x2d, static vm =>                                                          // 8009a024: an actor's drawn position into variables
@@ -733,8 +734,23 @@ public sealed partial class FieldInterpreter
             }
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
             bool gears = Host.PartyGearGraphics;                              // 800b2268
-            DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
-            actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
+            if (gears)
+            {
+                // 800a09a4..800a09fc: 80076ac0(actor, s + mode, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with
+                // s the character's slot (overlay bytes 800ae294 + character) and mode 800b2268 (a1 is s + mode at 800a09d0):
+                // the field's own sprite member s + mode in VRAM slot s + mode (its page origin 800b1f78 + 8 * slot, CLUT row
+                // 0x1e0 + slot), CLUT bank 0.
+                int at = unchecked((int)0x800ae294u) + character, member = (Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff) + Host.PartyGearMode;
+                var setup = new FieldSpriteSetup(member, member, 0, 0, member | 0x80, 1);
+                Host.ActorSprite(Actor, setup); DrawingsMade++;
+                actor.Drawing = setup;
+            }
+            else
+            {
+                DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a0afc)
+                actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1);
+            }
+            actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x300u;   // 800a0a04: -0x301 is ~0x300 (bit 0 kept)
             if (gears && Host.PartySlotInGear(slot))                          // +0x22b1 + slot
             {
@@ -763,12 +779,10 @@ public sealed partial class FieldInterpreter
     private void EnterAtEntry(int entry)
     {
         if (Host.PlaceAtEntry(Actor, entry) is not { } row) return;
-        int sector = row.Camera == 0xff ? Get(8) : row.Camera;
-        int heading = ((sector + 4) & 7) << 9;
+        int heading = FieldEntranceView.Heading((byte)row.Camera, Get);
         var camera = Host.Camera;
         camera.Heading = (short)heading; camera.HeadingGoal = (short)heading; camera.HeadingFixed = heading << 16;
-        int facing = row.Facing == 0xff ? Get(6) : row.Facing;
-        ushort direction = (ushort)((((facing - 2) & 7) << 9) | 0x8000);
+        ushort direction = FieldEntranceView.Facing((byte)row.Facing, Get);
         var actor = Host.Actor(Actor); actor.Direction = direction; actor.Direction106 = direction; actor.Direction108 = direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
     }

@@ -86,6 +86,7 @@ public sealed partial class XenoFieldHost
             }
             Scene.SetCharacterVisibility(actor, true);
             string clip = $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            ProgramMirror(Scene, actor);
             if (clip != shown.Clip && Scene.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Field sprite child {task.Name} has no frame {clip}.");
             _shownChildren[actor] = (asset, clip);
             Scene.SetActorPosition(actor, ChildPlace(task));
@@ -119,7 +120,8 @@ public sealed partial class XenoFieldHost
             : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
             : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
-        task.SetOrigin = placement.Origin;
+        task.SetOrigin = placement.Origin; task.SetRecord.Clut = placement.Clut;
+        task.Set32(0x3c, (task.U32(0x3c) & ~0xf00000u) | (uint)(placement.Variant & 0xf) << 20);   // 80024294: gp+0x48, the palette variant
         task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);   // 80022000
         task.Set32(0x3c, (task.U32(0x3c) & ~3u) | 1u);
         task.Set32(0x40, task.U32(0x40) & 0xfffe1fffu);
@@ -185,7 +187,9 @@ public sealed partial class XenoFieldHost
     public void SpriteBlend(int actor, int mode)
     {
         var task = SpriteTask(actor) ?? new BattleEffectTask(Actor(actor).Model) { Name = $"field actor {actor} (model object)" };
-        if (!BattleEffectVm.Blend(task, mode) || !_spriteActors.ContainsKey(task)) return;
+        if (!BattleEffectVm.Blend(task, mode)) return;
+        SpritePieces.ApplyLook(task);   // 80023290 -> 8001f6b0
+        if (!_spriteActors.ContainsKey(task)) return;
         _spritesDrew.Add(actor);   // the look goes to the drawing in the frame's draw pass (PresentLooks)
     }
 
@@ -270,8 +274,10 @@ public sealed partial class XenoFieldHost
         if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
         // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
+        BuildActorFrames();   // 80075318 -> 8001d468
         if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
         if (_spriteVm != null && (_spriteVm.Tasks.Count > 0 || _childActors.Count > 0)) PresentChildren();
+        DrawSpritePieces();   // 80075340 -> 80075b44: the actors' sprites as their programs left them last frame
         foreach (var (actor, task) in _spriteTasks)
         {
             if ((uint)actor >= (uint)vm.Entities.Length) continue;
@@ -291,8 +297,13 @@ public sealed partial class XenoFieldHost
     /// </summary>
     public void DrawnViewHeading()
     {
-        if (Arctangent != null)
-            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        if (Arctangent == null) return;
+        Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        // 80073a9c..80073ad0: 800b00b4 = ratan2(80099a4c(target.x - eye.x, target.z - eye.z), target.y - eye.y) of the same
+        // drawn points (integer parts), the pitch the particles of space 3 stand upright to (800aa3f8).
+        int dx = (Camera.TargetDrawn.X - Camera.EyeDrawn.X) >> 16, dz = (Camera.TargetDrawn.Z - Camera.EyeDrawn.Z) >> 16;
+        int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)dx * (short)dx + (short)dz * (short)dz));
+        Camera.DrawnPitch = Arctangent.Atan2(distance, (Camera.TargetDrawn.Y - Camera.EyeDrawn.Y) >> 16);
     }
 
     /// <summary>The facing pass's object step (<see cref="IFieldHost.ObjectFacing"/>): a sprite takes its drawing direction
@@ -304,20 +315,38 @@ public sealed partial class XenoFieldHost
         else SpriteVm.Direction(task, (short)(Camera.DrawnViewHeading + facing));
     }
 
+    /// <summary>A sprite program chooses both the frame and its mirror (+0x3c bit 3, set by the view choice 800223b0 from the
+    /// drawn view heading and the facing), and the drawing shows exactly that: the frame clip ("frame.N" or "frame.N.m") is a
+    /// screen-space picture. The scene's own direction choice (a view bucket from its heading of the actor against the camera,
+    /// swapped under the mirrored view) must not flip it again, so the actor's sprite mirror is held clear. Without this,
+    /// whenever the camera looked across the actor's scene heading the scene added its own flip, and every sprite walking
+    /// sideways was drawn facing away from its walk.</summary>
+    public static void ProgramMirror(Wol.Engine.World.FieldScene scene, string actor) => scene.ActorSpriteMirrors[actor] = false;
+
     /// <summary>Each sprite that drew shows its frame clip (frame +0x34, mirrored with +0x3c bit 3); frame 0 draws nothing.</summary>
     private void PresentSprites()
     {
+        // The draw pass (80075b44) draws a sprite actor's frame +0x34 every frame; frame 0 draws nothing, so a drawing whose
+        // program has shown no frame yet (or shows 0) is not seen, whatever clip the scene bound it at.
+        foreach (var (actor, task) in _spriteTasks)
+        {
+            bool framed = task.Frame != 0;
+            if (_framedSprites.GetValueOrDefault(actor, true) == framed) continue;
+            _framedSprites[actor] = framed; Scene.SetCharacterVisibility(Id(actor), framed);
+        }
         foreach (int actor in _spritesDrew)
         {
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
             string clip = $"{(task.OnAlternate && task.Alternate != null ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
             if (_shownFrames.GetValueOrDefault(actor) == clip) continue;
+            ProgramMirror(Scene, Id(actor));
             var shown = Scene.SetActorAnimation(Id(actor), clip);
             if (shown != Error.Ok) throw new InvalidOperationException($"Field actor {actor}: its drawing has no frame clip {clip} ({shown}).");
             _shownFrames[actor] = clip;
         }
         _spritesDrew.Clear();
     }
+    private readonly Dictionary<int, bool> _framedSprites = new();
 
     /// <summary>What the sprite interpreter asks of the field: the drawings that changed; nothing of a battle.</summary>
     private sealed class SpriteObjects(XenoFieldHost host) : IBattleEffectHost

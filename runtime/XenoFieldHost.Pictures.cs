@@ -54,7 +54,7 @@ public sealed partial class XenoFieldHost
             var row = data.Objects.Find(o => o.Id == actor) ?? throw new InvalidOperationException($"fe 1b: actor {actor} has no object row.");
             if (row.Sprite || row.Model < 0 || row.Model >= data.SourceModels.Length) throw new InvalidOperationException($"fe 1b: actor {actor} draws no model (8008b5d4 shifts model primitives).");
             int before = data.Textures.Order.Count;
-            var mesh = FieldModelMeshes.Build(data.SourceModels[row.Model], data.Textures, fullPages: true, lighting: new Xeno.Disc.FieldLighting(data.View));
+            var mesh = FieldModelMeshes.Build(data.SourceModels[row.Model], data.Textures, fullPages: true, lighting: new Xeno.Disc.FieldLighting(data.View), unwrittenColour: (row.Flags & 0xc) == 0, litBuild: (row.Flags & 0xc) != 0);
             foreach (var block in mesh.Blocks) foreach (var group in block.Groups) group.Cull ??= "front";
             foreach (string key in data.Textures.Order.GetRange(before, data.Textures.Order.Count - before))
             {

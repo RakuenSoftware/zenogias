@@ -4,6 +4,8 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Text.Json;
 using Wol.Engine.Display;
+using Wol.Engine.Install;
+using Xeno.Disc;
 using GArray = Godot.Collections.Array;
 
 namespace Xeno;
@@ -44,12 +46,6 @@ public partial class XenogearsAssets : Node
     private void OnAssetScalingChanged() => Revision = unchecked(Revision + 1);
     /// <summary>Whether the copy install (disc1/, disc2/ with disc.json) is at <see cref="TitleLoop.DiscRoot"/>.</summary>
     public static bool CopiedDiscsInstalled => Xeno.Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(TitleLoop.DiscRoot));
-    /// <summary>Texture at the requested enlargement; draw sizes stay in original pixels.</summary>
-    private static ImageTexture ScaledTexture(Image image, TextureScaling scaling)
-    {
-        if (!scaling.Enlarges) return ImageTexture.CreateFromImage(image);
-        using var enlarged = scaling.Apply(image); return ImageTexture.CreateFromImage(enlarged);
-    }
     public long Revision { get; private set; }
     /// <summary>Checks the copy install and binds the enabled packs. The discs are read on demand (each read checks its file's
     /// size; install verified every hash), so the start reads only the two disc.json indexes.</summary>
@@ -71,6 +67,39 @@ public partial class XenogearsAssets : Node
         foreach (string id in EnabledPacks) foreach (var pack in Packs) if (pack.Id == id && pack.Assets.TryGetValue(key, out var entry)) found = entry;
         return found;
     }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^text/(field\.d[12]\.[0-9]{4}|table\.d[12]\.[a-z]+\.[0-9]+)$")]
+    private static partial System.Text.RegularExpressions.Regex TextKey();
+
+    /// <summary>
+    /// The game's rule for content packs: the format of a logical asset a pack may replace, null for anything else (event
+    /// and script data are never replaceable). Movies (boot_movie, opening_movie, stars_movie, fmv/D.N), music/N and
+    /// sound/N, pictures (title, menu_*, graphics/*), and message text: <c>text/field.dD.NNNN</c> replaces messages of
+    /// field NNNN's dialogue block on disc D, <c>text/table.dD.ARCHIVE.N</c> entries of a text table.
+    /// </summary>
+    public static ContentFormat? PackFormat(string key)
+    {
+        if (key is "boot_movie" or "opening_movie" or "stars_movie" || key.StartsWith("fmv/", StringComparison.Ordinal)) return ContentFormat.Video;
+        if (key.StartsWith("music/", StringComparison.Ordinal) || key.StartsWith("sound/", StringComparison.Ordinal)) return ContentFormat.Audio;
+        if (key == "title" || key.StartsWith("menu_", StringComparison.Ordinal) || key.StartsWith("graphics/", StringComparison.Ordinal)) return ContentFormat.Picture;
+        return TextKey().IsMatch(key) ? ContentFormat.Replacements : null;
+    }
+
+    private readonly Dictionary<string, ContentReplacements> _replacementDocuments = new(StringComparer.Ordinal);
+
+    /// <summary>The replacement document the enabled packs give for <paramref name="key"/> (a later enabled pack wins), or
+    /// null. A document is read once; <see cref="ScanPacks"/> has already checked it against its recorded SHA-256.</summary>
+    public ContentReplacements? Replacements(string key)
+    {
+        if (Replacement(key) is not { } found) return null;
+        if (!_replacementDocuments.TryGetValue(found.Path, out var document)) _replacementDocuments[found.Path] = document = new ContentReplacements(FileAccess.GetFileAsBytes(found.Path));
+        return document;
+    }
+
+    /// <summary>Field <paramref name="field"/>'s dialogue block on disc <paramref name="disc"/> as the enabled packs leave it:
+    /// the disc's own block, or that block with the pack's messages in place (<see cref="XenoText.Replace"/>).</summary>
+    public byte[] FieldDialogue(XenoDisc disc, int field, byte[] block) =>
+        Replacements($"text/field.d{disc.DiscNumber}.{field:0000}") is { } document ? XenoText.Replace(block, document, XenoFont.Load(disc)) : block;
 
     /// <summary>The logical name of the movie in directory 0x19 file <paramref name="file"/> of disc <paramref name="disc"/>: the
     /// title's three (<see cref="MovieView.TitleMovies"/>: boot_movie, opening_movie, stars_movie), every other one
@@ -95,7 +124,7 @@ public partial class XenogearsAssets : Node
 
     public void ScanPacks()
     {
-        Packs.Clear(); PackErrors.Clear(); if (!DirAccess.DirExistsAbsolute(PackRoot)) return;
+        Packs.Clear(); PackErrors.Clear(); _replacementDocuments.Clear(); if (!DirAccess.DirExistsAbsolute(PackRoot)) return;
         foreach (string folder in DirAccess.GetDirectoriesAt(PackRoot).Order(StringComparer.Ordinal))
         {
             string root = PackRoot.PathJoin(folder) + "/"; if (!FileAccess.FileExists(root + "pack.json")) continue;
@@ -107,15 +136,20 @@ public partial class XenogearsAssets : Node
                 var overrides = new Dictionary<string, ContentOverride>(StringComparer.Ordinal);
                 foreach (var entry in manifest.GetProperty("assets").EnumerateObject())
                 {
-                    string key = entry.Name, extension = ContentPackInstaller.Extension(key) ?? throw new FormatException("executable or unsupported override");
+                    string key = entry.Name; var format = PackFormat(key) ?? throw new FormatException("executable or unsupported override"); string extension = ContentPackInstaller.Extension(format);
                     string file = entry.Value.GetProperty("file").GetString() ?? throw new FormatException("Invalid asset path.");
                     if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || file.GetExtension().ToLowerInvariant() != extension || !FileAccess.FileExists(root + file) || FileAccess.GetSha256(root + file) != entry.Value.GetProperty("sha256").GetString()) throw new FormatException("invalid asset or checksum");
                     var audio = AssetAudioSettings.Load(entry.Value);
-                    if (extension == "png") { using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(root + file)) != Error.Ok) throw new FormatException("invalid image"); }
+                    if (format == ContentFormat.Picture) { using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(root + file)) != Error.Ok) throw new FormatException("invalid image"); }
+                    else if (format == ContentFormat.Replacements)
+                    {
+                        try { _ = new ContentReplacements(FileAccess.GetFileAsBytes(root + file)); }
+                        catch (System.IO.InvalidDataException error) { throw new FormatException(error.Message); }
+                    }
                     else
                     {
                         using var stream = FileAccess.Open(root + file, FileAccess.ModeFlags.Read); byte[] header = stream?.GetBuffer(8192) ?? Array.Empty<byte>();
-                        if (!ContentPackInstaller.OggStream(header, extension)) throw new FormatException("invalid media");
+                        if (!ContentPackInstaller.OggStream(header, format)) throw new FormatException("invalid media");
                     }
                     overrides.Add(key, new(root + file, audio));
                 }

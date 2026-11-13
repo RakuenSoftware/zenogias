@@ -170,6 +170,8 @@ public sealed record SavePromptPlan(SavePromptQuestion Question,SavePromptQuesti
 public sealed class XenoFieldState
 {
     public bool GearGraphics;
+    /// <summary>800b2268 as fe 1e writes it (byte +2; field init 80070730 clears it).</summary>
+    public int GearGraphicsMode;
     /// <summary>8006fabc + 4*slot: the drawing file each party slot's bank holds (fe 18's read, fe 19 moves them; 0xff none).</summary>
     public readonly int[] PartyDrawings = [0xff, 0xff, 0xff];
     /// <summary>fe b7 override of the main-menu body mode (800b234c, read by 800798bc); 0xff derives it from the controlled body.</summary>

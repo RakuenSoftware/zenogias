@@ -70,7 +70,7 @@ internal static class ActorCases
             Atan2 = (a, b) => Arctangent.Atan2(a, b),
             Overlay = address => BinaryPrimitives.ReadUInt16LittleEndian(overlay.AsSpan((int)((uint)address - FieldVram.OverlayBase))),
             ControlledActor = item.GetProperty("controlled").GetInt32(),
-            PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
+            PartyGearGraphics = item.GetProperty("gears").GetInt32() != 0, PartyGearMode = item.GetProperty("gears").GetInt32(), IdleMarksSuppressed = item.GetProperty("idle_marks").GetInt32() != 0,
             PlayerControlHeld = item.GetProperty("held").GetInt32() != 0,
             CurrentField = item.GetProperty("field").GetInt32(), Buttons = item.GetProperty("pad").GetInt32(),
             AlternatePadDirections = item.GetProperty("alternate").GetInt32() != 0,
@@ -290,7 +290,14 @@ internal static class ActorCases
                 case "entry": retailCalls.Add($"entry({drawer},{a[0]})"); break;
                 case "sprite" when ra is Absent or DrawnAbsent or 0x8008c280: retailCalls.Add($"absent({a[0]})"); break;
                 case "sprite" when ra == DrawnMember: retailCalls.Add($"member(0,{Ints("characters")[a[1]]},{a[1]},{a[3]})"); break;
-                case "sprite" when ra is PresentA or PresentB: { int character = after.GetProperty("actors")[(int)a[0]].GetProperty("character").GetInt32(); retailCalls.Add($"member({a[0]},{character},{Array.IndexOf(charactersAfter, character)})"); break; }
+                case "sprite" when ra == PresentA:   // 16 in Gear graphics: the field's own member (800ae294 slot + 800b2268), CLUT bank 0
+                {
+                    var drawn = host.Sprites.LastOrDefault(entry => entry.Actor == a[0]);
+                    if (drawn.Setup.Scale == 0 || drawn.Setup.VramSlot != a[1] || drawn.Setup.ClutBank != a[3] || drawn.Setup.ClutX != a[4] || drawn.Setup.Scale != a[5] || drawn.Setup.Mode != a[6] || (drawn.Setup.BankMember | 0x80) != a[5])
+                        return $"16 Gear drawing retail ({string.Join(',', a)}), runtime {drawn}";
+                    break;
+                }
+                case "sprite" when ra is PresentB: { int character = after.GetProperty("actors")[(int)a[0]].GetProperty("character").GetInt32(); retailCalls.Add($"member({a[0]},{character},{Array.IndexOf(charactersAfter, character)})"); break; }
                 case "sprite" when ra == 0x8008c140 && (a[5] & 0x80) == 0: retailCalls.Add($"member({a[0]},{charactersAfter[a[1]]},{a[1]})"); break;
                 // Party staging (retail_party_cases.py): the disc reads, decode and free, DrawSync and the moves 80077268 commits.
                 case "free" when ra == 0x8008aa8c: retailCalls.Add("free_file(0)"); break;   // fe 4e

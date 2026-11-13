@@ -134,7 +134,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
     {
-        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} past the walk surface's {Walkmesh?.Materials.Length ?? 0}-word table: 800924d4 would write past the section's allocation (not modelled).");
         uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
         Walkmesh.Materials[material] = word;
         for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)
@@ -238,6 +238,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>800b2268 (fe 1e writes it): party members are drawn as their Gears where they sit in them.</summary>
     public bool PartyGearGraphics { get => Field.GearGraphics; set => Field.GearGraphics = value; }
+    public int PartyGearMode { get => Field.GearGraphicsMode; set => Field.GearGraphicsMode = value; }
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
@@ -263,7 +264,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
-    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor; its camera and facing
+    /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
     public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
         if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
@@ -611,25 +613,49 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>
     /// The actor draw pass's screen test (80075b44, 80075e84..80075ecc): every sprite actor (+0x58 bit 0x40) whose script
     /// entity lacks +4 bit 0x2000 projects its local (0, -2 * (h / 3), 0), h = (s16)800af9fc, and +4 bit 0x200 says the
-    /// point is off screen (x + 9 or y + 0x27 outside 0x143 / 0x18f, unsigned). 9c and the initialiser (8007ff70) read it.
+    /// point is off screen (<see cref="Xeno.Field.FieldProjection.OffScreen"/>: y + 9 outside 0x143 or x + 0x27 outside 0x18f). 9c and the initialiser (8007ff70) read it.
     /// </summary>
     public void ScreenBounds()
     {
         if (Drawings == null || Interpreter == null) return;
+        // 80075040 (the object pass 800748e8, over every object record 800afb10): a model object is drawn only while its
+        // object flags (+0x58) lack 0x20: the archive row's flags (e.g. a row's 0x929) for an object no script actor runs,
+        // the script entity's (23 / 25 set the bit, 22 / 24 / 16 clear it) for the others.
+        if (SceneData is { } data)
+            for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
+            {
+                var row = data.Archive.Object(actor);
+                if (row.Sprite || !Scene.Actors.ContainsKey(actor.ToString())) continue;
+                int flags = actor < Interpreter.Entities.Length ? Interpreter.Entities[actor].ObjectFlags : row.Flags;
+                bool drawn = (flags & 0x20) == 0;
+                if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
+            }
+        ObjectPassLinks();
+        ObjectPassTurns();
+        ObjectPassOrders();
+        ObjectPassBounds();
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
             var entity = Interpreter.Entities[actor];
             // 80075ee0 / 80075c18: the pass draws a sprite actor only while its object flags (+0x58) lack 0x20 and +4 lacks
-            // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them).
+            // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them); with +4 bit
+            // 0x2000 (80075c64) the pass takes the actor's Gear slot words instead (80076300..80076464) and draws no sprite
+            // (the actor's node stays: a Gear slot's rig bound to it is its child).
             if (Drawings.IsSprite(actor) && Scene.Actors.ContainsKey(actor.ToString()))
             {
+                if (Scene.SpriteStates.TryGetValue(actor.ToString(), out var sprite))
+                {
+                    if ((entity.Flags4 & 0x2000) != 0) { if (_gearSlotSprites.Add(actor)) sprite.Visible = false; }
+                    else if (_gearSlotSprites.Remove(actor)) sprite.Visible = true;
+                }
                 bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
+
             if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
             var (x, y) = ActorScreenPoint(actor, lift);
-            entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
+            entity.Flags4 = Xeno.Field.FieldProjection.OffScreen(x, y) ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
         }
     }
 
@@ -657,11 +683,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
         Camera.TakeView(Control.StartFrames);
+        DepthCueFrame();
+        ModelLightFrame();
         var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();
+    /// <summary>Sprite actors the draw pass leaves to their Gear slot (+4 bit 0x2000): their sprite is hidden while it is set.</summary>
+    private readonly HashSet<int> _gearSlotSprites = new();
     private int _projectionApplied;
     private float? _unlimitedFar;
     private int _drawnBoundary = -1;
@@ -675,7 +705,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     private void DrawBoundaryFrame()
     {
         if (Interpreter is not { } vm) return;
-        _secondList ??= Pictures.GradientSet != 0 || System.Array.Exists(vm.Entities, entity => (entity.ObjectFlags & 0x40) == 0 && (entity.ObjectFlags & 0x8000) != 0);
+        // 8007469c reads every object record (800afb10, as many as the archive's rows), not only those a script actor runs.
+        _secondList ??= Pictures.GradientSet != 0 || SceneData is { } data && System.Linq.Enumerable.Any(data.Archive.Objects(), row => (row.Flags & 0x40) == 0 && (row.Flags & 0x8000) != 0);
         int boundary = Control.DrawBoundary;
         if (boundary == _drawnBoundary) return;
         _drawnBoundary = boundary;
@@ -714,19 +745,99 @@ public sealed partial class XenoFieldHost : IFieldHost
             throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
     }
     public FieldLighting Lighting => Field.Lighting;
-    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
-    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
-    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space).
+    /// e5 sets the depth cue (800b218e): from then on every model draws in column 4 / 5 (80073e38), where only the textured
+    /// flat records are cued and the others draw as in column 0, so the back colour stays the ambient light; the cue
+    /// itself is applied each frame by <see cref="DepthCueFrame"/>.</summary>
     public void LightingChanged(bool fog)
     {
-        var lighting = Lighting; var error = Error.Ok;
-        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
-        else
-        {
-            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
-            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
-        }
+        var lighting = Lighting;
+        var error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+        if (fog) DepthCueFrame();
+        ModelLightFrame();
+    }
+
+    /// <summary>
+    /// Column 1 (80073e38: object flags &amp; 0xc set, no cue) relights records 0..3, 8 and 9 of each object every frame
+    /// (8002ed20, 8002f2e0, 8002f6b4, 8002f4b4, 8002f8d0, 8002fae8: NCCS / NCS / NCCT / NCT of the model's normals). The
+    /// object draw 800748e8 sets LLM = L x M (80030b14 from 80074ffc): L the view setup's light rows (80059f64, 8006fdec),
+    /// M the object's projection matrix (the view 800afa64 with the world scale, x the object's rotation) halved
+    /// (ScaleMatrix 0x800 at 80074ff0); so the lights turn with the camera and their strength is half the world scale.
+    /// BK = the view setup's ambient &lt;&lt; 4 (80030c40 from 8007501c, 800afb04); LCM is the colour matrix 8006fdec loaded,
+    /// which nothing in a field loads again (the fe 3d / fe 3e matrices 800b221c / 800b223c and the fe 3f back colour reach
+    /// only a Gear field's mecha draw, 8007520c -&gt; 801e7d14, behind 800b2264). The engine's vertex light (GteColourSteps: NCS's 4096 and 128 steps) takes the rows of
+    /// L x (view / 2) as world directions in scene axes (y negated; the object's rotation is the view's own transform) and
+    /// LCM / BK in texture-modulation units (2 / 4096: IR' / 16 is the packet colour, 128 = 1). While the cue is set every
+    /// model draws in column 4 / 5, which relights nothing. Runs every frame after the view is taken.
+    /// </summary>
+    public void ModelLightFrame()
+    {
+        if (SceneData is not { } data) return;
+        (Vector3, Vector3, Vector3, Vector3, Vector3, Vector3, Vector3)? key = null;
+        if (Lighting.Fog == 0)
+        {
+            var gte = _viewLighting ??= new Xeno.Disc.FieldLighting(data.View);
+            var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+            Vector3 Direction(int row)
+            {
+                // 80030b14: LLM column k = L x (M column k) >> 12, M = ScaleMatrix(view, 0x800) (each element x 0x800 >> 12).
+                Span<int> d = stackalloc int[3];
+                for (int k = 0; k < 3; k++) { long sum = 0; for (int i = 0; i < 3; i++) sum += (long)gte.Llm[row, i] * (view[i, k] * 0x800 >> 12); d[k] = (int)Math.Clamp(sum >> 12, -0x8000, 0x7fff); }
+                return new(d[0] / 4096f, -d[1] / 4096f, d[2] / 4096f);
+            }
+            Vector3 Colour(int column) => new(gte.Lcm[0, column] / 2048f, gte.Lcm[1, column] / 2048f, gte.Lcm[2, column] / 2048f);
+            key = (Direction(0), Direction(1), Direction(2), Colour(0), Colour(1), Colour(2), new Vector3(gte.Bk[0] / 2048f, gte.Bk[1] / 2048f, gte.Bk[2] / 2048f));
+        }
+        if (_shownModelLight == key && _modelLightSet) return;
+        _shownModelLight = key; _modelLightSet = true;
+        VertexLight? light = key is { } k2 ? new VertexLight(k2.Item7, [k2.Item1, k2.Item2, k2.Item3], [k2.Item4, k2.Item5, k2.Item6], GteColourSteps.Normal, GteColourSteps.Shade, GteColourSteps.Limit) : null;
+        var error = Scene.SetVertexLight(light, FieldDiscDocument.ObjectLightSet);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field model light: the engine refused {key} ({error}).");
+        if (light != null && !_lightShown) { _lightShown = true; GD.Print($"XENO_MODEL_LIGHT {key}"); }
+    }
+    private (Vector3, Vector3, Vector3, Vector3, Vector3, Vector3, Vector3)? _shownModelLight; private bool _modelLightSet;
+    private bool _lightShown;
+    private Xeno.Disc.FieldLighting? _viewLighting;
+
+    /// <summary>The GTE's DQA / DQB as the field leaves them (<see cref="GteDepthCue"/>).</summary>
+    private GteDepthCue _gteDepthCue = GteDepthCue.InitGeom;
+    private ModelDepthCue? _shownDepthCue;
+    /// <summary>
+    /// The depth cue of one frame while 800b218e is set: 80074938..80074990 put the cue colour 800b2190 in RGBC (8002c6e0 to
+    /// 80059598, loaded by every cued record), the fog colour 800b2194 as the far colour (SetFarColor 8004a10c) and run
+    /// SetFogNearFar(800b2198, 800b219a, 800af9f8). A cued record (8002ef0c / 8002f0e4 / 8002fcfc / 8002ff0c) then writes
+    /// DPCS(RGBC) with IR0 = clamp((DQB + DQA * H / SZ) &gt;&gt; 12, 0, 1000h) of its last vertex as the packet colour and clears
+    /// the raw-texture bit, so the GPU draws texel * lerp(cue, fog, IR0 / 1000h) / 80h: the engine's multiplicative model
+    /// depth cue with near = cue / 80h, far = fog / 80h and p = DQB / 2^24 + DQA * H * 2^16 / 2^24 / SZ. SZ is the depth
+    /// through the view matrix, which carries the world scale (800afac4, ScaleMatrix in FieldCamera.ViewMatrix): SZ = 64 x
+    /// the world scale / 1000h x the scene depth.
+    /// </summary>
+    private void DepthCueFrame()
+    {
+        var lighting = Lighting;
+        if (lighting.Fog == 0) return;
+        _gteDepthCue = _gteDepthCue.FogNearFar(lighting.FogNear, lighting.FogFar, Camera.Distance);
+        int h = Math.Max(1, Camera.Projection);
+        var cue = new ModelDepthCue(new Color(lighting.CueRed / 128f, lighting.CueGreen / 128f, lighting.CueBlue / 128f), new Color(lighting.FogRed / 128f, lighting.FogGreen / 128f, lighting.FogBlue / 128f),
+            _gteDepthCue.Dqb / 16777216f, (float)(_gteDepthCue.Dqa * (double)h * 65536 / 16777216 / (64.0 * Camera.WorldScale / 4096)));
+        if (_shownDepthCue == cue) return;
+        var error = Scene.SetModelDepthCue(cue);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field depth cue: the engine refused {cue} ({error}).");
+        if (_shownDepthCue == null) GD.Print($"XENO_DEPTH_CUE near={lighting.CueRed:x2}{lighting.CueGreen:x2}{lighting.CueBlue:x2} far={lighting.FogRed:x2}{lighting.FogGreen:x2}{lighting.FogBlue:x2} dqa={_gteDepthCue.Dqa} dqb={_gteDepthCue.Dqb} h={h} surfaces={Scene.DepthCuedSurfaces}");
+        _shownDepthCue = cue;
+    }
+
+    /// <summary>800760ac..800760e8: with the depth cue on, a sprite's colour is DPCS(RGBC) at the IR0 of its own transform
+    /// (the RTPS at 80075e4c of its origin through the view and its model matrix), handed to 80021b98.</summary>
+    private (byte Red, byte Green, byte Blue) SpriteDepthCue(int actor)
+    {
+        var lighting = Lighting; int h = Math.Max(1, Camera.Projection);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var point = FieldProjection.Rtps(PsxGte.CompMatrix(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor))), (0, 0, 0), h, FieldProjection.OffsetX, FieldProjection.OffsetY);
+        int ir0 = _gteDepthCue.Ir0(FieldProjection.Divide(h, point.Z));
+        static byte Channel(byte near, byte far, int ir0) => (byte)Math.Clamp(near + ((far - near) * ir0 >> 12), 0, 255);
+        return (Channel(lighting.CueRed, lighting.FogRed, ir0), Channel(lighting.CueGreen, lighting.FogGreen, ir0), Channel(lighting.CueBlue, lighting.FogBlue, ir0));
     }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
@@ -777,6 +888,14 @@ public sealed partial class XenoFieldHost : IFieldHost
                 float Target(int index) => (short)((warp.Values[index] + (long)warp.Steps[index] * warp.Ticks) >> 16);
                 var grid = new Vector2I(20, 14); const float turn = Mathf.Tau / 4096;
                 error = Scene.PrepareScreenDistortion(grid);
+                // 800a4a44..800a4a7c build grid row j (j < 14) on the frame's lines 16 j..16 j + 16, and the draw puts it at line
+                // 16 j + 20h (+ its wave; row 0 at 20h, 800a535c..800a5374, 800a5340..800a5358): the distorted picture stands
+                // 32 lines lower than the frame it copies, the top 32 lines keeping the frame as drawn.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(new Vector2(0, 0x20 / 224f));
+                // 800a5378..800a5420: a vertex moves by whole pixels ((rcos(phase) * A) >> 12, floored), the frame's left and right
+                // edges (column 0 at x 0, column 19's right at 140h) and the top row (y 20h) take no wave; the tiles sample the
+                // copied frame at whole texels.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionQuantum(new Vector2(1 / 320f, 1 / 224f), true);
                 if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
                 if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
                 break;
@@ -786,6 +905,28 @@ public sealed partial class XenoFieldHost : IFieldHost
             case ScreenWarpChange.Freed: error = Scene.StopScreenDistortion(0, release: true); break;
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion ({change}): the engine refused it ({error}).");
+    }
+
+    private bool _warpDriven;
+    /// <summary>
+    /// 800a4dac's draw after its state step (<see cref="FieldScreenWarp.Frame"/>, from the draw pass 80075638): column i of
+    /// the grid moves by (rcos(800b20b0 + C i) A) &gt;&gt; 12 and row j by (rcos(800b20b2 + D j) B) &gt;&gt; 12 with this frame's
+    /// parameters (high halves) and phases; the scene's wave takes exactly these every frame (whole pixels, the engine's own
+    /// speed stopped). When the distortion has ended (800b2078 clear) the scene's stops.
+    /// </summary>
+    public void ScreenWarpFrame()
+    {
+        var warp = Screen.Warp;
+        if (warp.Active == 0)
+        {
+            if (_warpDriven && Scene.StopScreenDistortion(0) != Error.Ok) throw new InvalidOperationException("Screen distortion: the engine refused to stop it.");
+            _warpDriven = false; return;
+        }
+        const float turn = Mathf.Tau / 4096;
+        var error = Scene.SetScreenDistortionWave(new Vector2I(20, 14), new(warp.High(0) / 320f, warp.High(1) / 224f), new(warp.High(2) * 20 * turn, warp.High(3) * 14 * turn),
+            new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion: the engine refused this frame's wave ({error}).");
+        _warpDriven = true;
     }
 
     public void BackgroundChanged()
@@ -807,12 +948,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 _projectionApplied = camera.Projection;
                 break;
             case CameraChange.Shake:
-            {
-                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
-                var amplitude = ToScene(goal);
-                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                // The shake reaches the view through the look-at offset (FieldCamera.ShakeOffset, 80073b08), drawn with the
+                // frame's view; the engine's own camera shake is not used.
                 break;
-            }
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }
@@ -823,6 +961,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) _positions[actor] = (position, node.Position);
+        Actor(actor).ModelPosition = position;   // the drawn object (field entity +4) +0..+8 takes it too (800990e8..80099174)
     }
     /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
     public void FaceDirection(int actor, int direction)

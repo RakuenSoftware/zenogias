@@ -316,6 +316,16 @@ public static class XenoNewGame
                 index++;
             }
         }
+        // The record holds all twenty Gear records (+0x978 + id * 0xa4) whether or not a character's +0xa0 names one; a field
+        // that later names one (fe a1, 80088360, writes only +0xa0) gives the character that record. Records no character
+        // names are the table's spare records.
+        for (int id = 0; id < world.Gears.Length; id++)
+        {
+            if (world.GearRecordLoaded(id)) continue;
+            var holder = new CharacterState(-1); var gear = new GearState { Id = id }; holder.BindGear(gear);
+            foreach (var (name, offset, encoding) in GearFields) XenoSaveRecord.LoadField(holder, name, Read(image, GearRecords + id * RecordSize + offset, encoding));
+            gear.Id = id; world.RestoreGearRecord(gear);
+        }
         return world;
     }
 }

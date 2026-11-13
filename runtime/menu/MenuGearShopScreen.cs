@@ -58,10 +58,24 @@ public static class MenuGearShopScreen
     /// raw off at 20h, additive, as the main menu's 801ceca8), the options (801cb2e8 = 801cf308: labels, then orbs), the
     /// Gear's panel and the merchant's mark.
     /// </summary>
-    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table, MenuGearShopDecorations? decorations = null)
+    /// <param name="returning">The frames after a sub-screen's list returns (801d5b78..): 0 or 1, 801d5b80's and 801d5b90's
+    /// frames (the cursor's draw mode alone, no text item, marks or options: [33ch]+3, +4, +ah, +ch clear); 2, the options'
+    /// loop's first (801d5ba8 set +3, +4, +ah; the text item, +ch, follows a frame later); null, none of these.</param>
+    /// <param name="marks">The L1 / R1 marks (801c962c: [33ch]+53h with two pilots or more listed, 801d6fd8). 801cfc60's
+    /// option clears +53h (801d5b00); the options' loop sets it after a frame that left the camera still ([work+329h] 0, 801d5928).</param>
+    public static void Main(MenuProgram program, XenoFont font, MenuGearShopView view, MenuOrderTable table, MenuGearShopDecorations? decorations = null, int? returning = null, bool marks = true)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
-        if (view.Option is { } option)
+        if (returning is < 2)
+        {
+            Add(MenuPacket.DrawMode(5, false, false, 0));
+            MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
+            if (decorations is { Linked: true }) decorations.Draw(program, Add); else Panel(program, view, Add);
+            program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+            return;
+        }
+        if (returning == 2 && view.Option is { } first) MenuMainScreen.Cursor(program, first + OptionPlaces, Add, CursorX, CursorY);
+        else if (view.Option is { } option)
         {
             int shift = view.Cursor == TuneUp ? 4 : 0, place = option + OptionPlaces;
             Add(MenuShopScreen.TextItem(program, font, option, OptionTexts + (uint)shift, OptionOffsets + (uint)shift * 4, ItemRowBase, program.Word(CursorX + (uint)place * 4), program.Word(CursorY + (uint)place * 4)));
@@ -73,7 +87,7 @@ public static class MenuGearShopScreen
             Add(MenuShopScreen.TextItem(program, font, view.Cursor, ItemTexts, ItemOffsets, ItemRowBase, program.Word(CursorX + (uint)view.Cursor * 4), program.Word(CursorY + (uint)view.Cursor * 4)));
             MenuMainScreen.Cursor(program, view.Cursor, Add, CursorX, CursorY);
         }
-        for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
+        if (marks) for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MarkX + (uint)i * 4), 0x64);
         if (view.Option is { } open)
         {
             MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), Entries, ArcTable);
@@ -81,9 +95,8 @@ public static class MenuGearShopScreen
         }
         else if (view.ArcUndimmed) MenuMainScreen.Arc(program, view.Cursor, packet => Add(MenuArcs.Undimmed(packet)), Entries, ArcTable);
         else MenuMainScreen.Arc(program, view.Cursor, Add, Entries, ArcTable);
-        // 801ce82c: the decorations while they run (+65h: retracting after a sub-screen, 801cff18), then the panel (+66h).
-        decorations?.Draw(program, Add);
-        Panel(program, view, Add);
+        // 801ce82c: the decorations while they are linked (+65h: retracting after a sub-screen, 801cff18), else the panel (+66h).
+        if (decorations is { Linked: true }) decorations.Draw(program, Add); else Panel(program, view, Add);
         // 801c7340: the merchant's mark, glyph 166h at (108h, 18h), linked by 801c94cc([work+454h]+80h).
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
     }

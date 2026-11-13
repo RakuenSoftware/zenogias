@@ -160,21 +160,13 @@ public static class MenuWindows
         return new MenuPacket(words);
     }
 
-    /// <summary>The one packet of a one-quad glyph: 8002675c, or 800263e4 with its vertical mirror (the corners are then
-    /// listed bottom first, and the texels start one row before, as 800263e4 decides from the drawn corners).</summary>
+    /// <summary>The one packet of a one-quad glyph: 8002675c, or 800263e4 with its vertical mirror (<see cref="GlyphTable.EmitMirrored"/>).</summary>
     private static MenuPacket GlyphPacket(MenuProgram program, int glyph, int x, int y, bool mirrorY)
     {
         var pieces = program.Glyphs[glyph];
         if (pieces.Length != 1) throw new InvalidDataException($"Window glyph {glyph:#x} has {pieces.Length} quads; the window keeps one packet for it.");
-        if (!mirrorY) { MenuPacket? packet = null; program.Glyphs.Emit(p => packet = p, glyph, x, y); return packet!; }
-        var q = pieces[0];
-        int left = q.FlipX ? x + q.X + q.Width : x + q.X, right = q.FlipX ? x + q.X : x + q.X + q.Width;
-        int dy = -q.Y, height = -q.Height;
-        int y0 = q.FlipY ? y + dy + height : y + dy, y2 = q.FlipY ? y + dy : y + dy + height;
-        int u = q.U, v = q.V, w = q.Width, h = q.Height;
-        if (right < left) { u -= 1; if ((short)u < 0) { u = 0; w -= 1; } }
-        if (y2 < y0) { v -= 1; if ((short)v < 0) { v = 0; h -= 1; } }
-        return MenuPacket.TexturedQuad([(left, y0), (right, y0), (left, y2), (right, y2)], [(u, v), (u + w, v), (u, v + h), (u + w, v + h)],
-            MenuPacket.Clut(q.ClutX, q.ClutY), MenuPacket.Page(q.Depth, 0, q.PageX, q.PageY), 0, semi: false, raw: true);
+        MenuPacket? packet = null;
+        if (!mirrorY) program.Glyphs.Emit(p => packet = p, glyph, x, y); else program.Glyphs.EmitMirrored(p => packet = p, glyph, x, y, 0x1000, false, true);
+        return packet!;
     }
 }

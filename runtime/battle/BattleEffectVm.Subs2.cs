@@ -68,8 +68,9 @@ public sealed partial class BattleEffectVm
     /// <summary>800d36bc: signals a Gear program raised (800bf998, from the Gear interpreter at 800ade50) that sub 50
     /// consumes; sub 46 clears it.</summary>
     public int GearSignals;
-    /// <summary>800c3b74 (subs 57 / 58 through 800aa788; read by the arena drawing at 800a9e5c).</summary>
-    public bool Flag800c3b74;
+    /// <summary>800c3b74 (subs 57 / 58 through 800aa788; read by the Gear draw at 800a9e5c): 1 from the battle's start
+    /// (800a8b0c at 800a8b58).</summary>
+    public bool Flag800c3b74 = true;
 
     /// <summary>800c35d4: set by a cast (the music faded to 60h), cleared by sub 6a.</summary>
     public bool MusicDucked;

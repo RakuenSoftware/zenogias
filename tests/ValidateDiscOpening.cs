@@ -32,28 +32,75 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int traceFrom = -1, traceActor = 10, traceEvery = 30; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
+            // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
+            // next memory-card slot there once the player has control in that field. --continue=N starts from slot N instead of
+            // New Game, chosen on the title's load screen (Continue, the slot list) as a player loads it, and the route resumes
+            // after its N-th save step.
+            string saveDir = ""; int continueSlot = 0, saves = 0;
+            // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
+            bool endAfterRoute = false; int routeDoneTick = -1;
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
+                else if (arg == "--end-after-route") endAfterRoute = true;
+                else if (arg == "--no-menu-heal") heals = false;
+                // --navigate: route points are walked to over the walkmesh (NavigateAim) instead of straight at them; the
+                // routes written for straight walking (fields 1..21) keep it off.
+                else if (arg == "--navigate") navigate = true;
+                // --dump-materials=DIR: the live walkmesh material words of each field once the player first has control
+                // there (DIR/fFIELD-materials.txt), for the route planning tools (scripts rewrite them with 80).
+                else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
+                else if (arg == "--no-navigate") navigate = false;
+                // --dump-windows=F (analysis only): with each window capture in field F, every drawn node (FootageDriver --dump-at).
+                else if (arg.StartsWith("--dump-windows=", StringComparison.Ordinal)) dumpField = int.Parse(arg[15..]);
+                // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
+                else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
+                else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
+                else if (arg.StartsWith("--save-dir=", StringComparison.Ordinal)) saveDir = arg[11..];
+                else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
+                else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-every=", StringComparison.Ordinal)) traceEvery = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--route=", StringComparison.Ordinal))
                     foreach (string step in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
                         var parts = step.Split(':');
+                        // FIELD:save:aN saves at the field's save point, actor N, as a player does: walks up to it and talks
+                        // (its script raises the main menu with Save listed: fe 99 00, fe 55), then File / Save to the first
+                        // free block. FIELD:save on the world map opens the menu with the menu button (saving is offered there).
+                        if (parts[1] == "save")
+                        {
+                            if (parts.Length > 2 && parts[2].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[2][1..]), 0, true));
+                            route.Add((int.Parse(parts[0]), SaveStep, 0, false)); continue;
+                        }
+                        if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
+                        // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
+                        // goals, not hand-walked points).
+                        if (parts[1] == "nav") { route.Add((int.Parse(parts[0]), NavStep, 0, false)); continue; }
                         // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
+                        // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
+                        // scene's floor area), as a player walks into a doorway.
+                        if (parts[1].StartsWith('q')) { route.Add((int.Parse(parts[0]), QuadTarget + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t")); continue; }
                         if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
-                        if (parts.Length > 3 && parts[^1] == "j") jumps.Add(route.Count - 1);
+                        if (Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
+                        // FIELD:X:Z:hAAA: at the point the player holds the direction of heading AAA (hex, as the screen's
+                        // buttons give it) and jumps three times (field frames 4, 26 and 48 of 90), the retail jump the
+                        // planning tool (tests/fieldvm/retail_jump_explore.py) found to join two walk regions.
+                        foreach (string part in parts) if (part.Length > 1 && part[0] == 'h' && int.TryParse(part[1..], System.Globalization.NumberStyles.HexNumber, null, out int heading)) hops[route.Count - 1] = heading;
+                        // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
+                        // record's entry, not where the run that saved stood).
+                        if (Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
                     }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -63,10 +110,20 @@ public partial class ValidateDiscOpening : Node
                         walk.Add((parts[0] == "none" ? null : Directions[parts[0]], count));
                     }
             }
+            if ((continueSlot > 0 || route.Exists(step => step.X == SaveStep)) && saveDir == "") throw new ArgumentException("Saves and --continue need --save-dir (the player's own saves are never used).");
+            if (continueSlot is < 0 or > TitleLoop.SaveSlots) throw new ArgumentException("--continue names a slot 1.." + TitleLoop.SaveSlots);
+            if (continueSlot > 0)
+            {
+                int marks = 0;
+                while (routeIndexStart < route.Count && marks < continueSlot) if (route[routeIndexStart++].X == SaveStep) marks++;
+                if (marks < continueSlot) throw new ArgumentException($"--continue={continueSlot}: the route has only {marks} save steps.");
+                saves = continueSlot;
+            }
             bool cycle = false;
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
             static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
+            if (saveDir != "") { System.IO.Directory.CreateDirectory(saveDir); loop.SaveRoot = saveDir; }
             // Analysis only: --skip=NAME,... advances over those unimplemented (other lanes') opcodes and reports each count;
             // a run with skips is not a route result.
             var skipped = new SortedDictionary<string, int>();
@@ -90,12 +147,24 @@ public partial class ValidateDiscOpening : Node
                 {
                     screenTicks++;
                     if (screenTicks == 1) { Input.ActionRelease("ui_accept"); GD.Print("DISC_OPENING load_screen open"); }
+                    if (continueSlot > 0)
+                    {
+                        // Continue (the focused button), then the slot list: down to slot N, confirm.
+                        int step = screenTicks / 20, phase = screenTicks % 20;
+                        string? key = step == 1 ? "ui_accept" : step >= 2 && step < continueSlot + 1 ? "ui_down" : step == continueSlot + 1 ? "ui_accept" : null;
+                        if (key != null && phase == 0) Press(key, true);
+                        if (key != null && phase == 2) Press(key, false);
+                    }
+                    else
+                    {
                     if (screenTicks % 40 == 20) Press(screenTicks == 20 ? "ui_up" : "ui_accept", true);
                     if (screenTicks % 40 == 22) Press(screenTicks == 22 ? "ui_up" : "ui_accept", false);
+                    }
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
-                if (loop.FieldId == 4 && IsInstanceValid(loop.DiscField)) { selected = true; break; }
+                if (continueSlot > 0 ? loop.FieldId != TitleLoop.TitleField && loop.FieldId >= 0 && (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView)) : loop.FieldId == 4 && IsInstanceValid(loop.DiscField)) { selected = true; break; }
+                if (continueSlot > 0 && screenTicks > 0 && !loop.DiscLoadScreenOpen) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); loop._PhysicsProcess(1.0 / 60); continue; }
                 if (GetTree().Paused) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
                 if (tick % 16 < 2) Input.ActionPress("ui_accept"); else Input.ActionRelease("ui_accept");
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -110,7 +179,8 @@ public partial class ValidateDiscOpening : Node
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
             Input.ActionRelease("ui_accept");
-            GD.Print("DISC_OPENING new_game selected");
+            GD.Print(continueSlot > 0 ? $"DISC_OPENING continued slot={continueSlot} field={loop.FieldId} entry={loop.FieldEntry} route_step={routeIndexStart}" : "DISC_OPENING new_game selected");
+            routeIndex = routeIndexStart;
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null;
             for (int tick = 0; tick < ticks; tick++)
@@ -119,7 +189,15 @@ public partial class ValidateDiscOpening : Node
                 {
                     if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
                     // --battles: the battle plays with the same player (confirm taps), as the battle lanes' host runs it.
-                    if (!inBattle) { inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); }
+                    if (!inBattle)
+                    {
+                        inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
+                        // The party the battle starts from: each member's HP and, mounted, its Gear's HP and fuel.
+                        if (loop.Campaign != null)
+                            for (int k = 0; k < loop.Campaign.PartyCount; k++)
+                                if (loop.Campaign.PartyRecord(k) is { } member)
+                                    GD.Print($"DISC_OPENING battle_party slot={k} character={member.Id} hp={member.Hp}/{member.MaxHp} ep={member.Ep}/{member.MaxEp} level={member.Level} mounted={member.Mounted} gear={member.Gear.Id} gear_hp={member.Gear.Hp}/{member.Gear.MaxHp} fuel={member.Gear.Fuel}/{member.Gear.MaxFuel}");
+                    }
                     if ((tick - battleStart) % 600 == 300) await Capture("battle");
                     if (loop.Failure != "") { GD.Print("DISC_OPENING stop battle reason=" + loop.Failure.Split('\n')[0]); await Capture("stop"); break; }
                     // The battle player (RouteBattlePlayer): the ring's commands, heals, Deathblows, by pad presses only.
@@ -138,9 +216,29 @@ public partial class ValidateDiscOpening : Node
                 if (inBattle)
                 {
                     inBattle = false;
+                    if (loop.Campaign != null) GD.Print($"DISC_OPENING battle_result field={loop.FieldId} progress={loop.Campaign.Variables.Read(0, false)} " + string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Id}:{c.Hp}/{c.MaxHp}{(c.Mounted ? $" gear {c.Gear.Hp}/{c.Gear.MaxHp}" : "")}" : "-")));
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} deathblows={battlePlayer.Deathblows} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
                     battlePlayer = null; battleOf = null;
+                    if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); break; }
+                }
+                // The main menu up on the field or the map: at a save step (or the talk to the save point before it) the
+                // player saves (File / Save); a menu nothing on the route asked for is cancelled out of.
+                if (loop.MainMenu.IsOpen && loop.Failure == "")
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    bool saving = routeIndex < route.Count && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
+                    if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
+                    if (route[routeIndex].X != SaveStep) routeIndex++;
+                    var before = new HashSet<int>(); for (int slot = 0; slot < TitleLoop.SaveSlots; slot++) if (loop.Occupied(slot)) before.Add(slot);
+                    string result = await MenuSave(loop);
+                    int written = -1; for (int slot = 0; slot < TitleLoop.SaveSlots && written < 0; slot++) if (loop.Occupied(slot) && !before.Contains(slot)) written = slot;
+                    if (written < 0) throw new InvalidOperationException($"Route save {saves + 1} failed in field {loop.FieldId}: {result} (menu status \"{loop.MainMenu.Status}\")");
+                    saves++; saveTries = 0;
+                    GD.Print($"DISC_OPENING save slot={written + 1} save={saves} field={loop.FieldId} entry={loop.FieldEntry} progress={loop.Campaign?.Variables.Read(0, false)} tick={tick} ({result})");
+                    routeIndex++; learnField = -1; arrivedTicks = 0; facing = 0;
+                    while (resumeOnly.Contains(routeIndex)) routeIndex++;
+                    continue;
                 }
                 if (loop.Failure != "")
                 {
@@ -158,9 +256,14 @@ public partial class ValidateDiscOpening : Node
                     if (view != lastView)
                     {
                         lastView = view; shown = ""; quiet = 0;
+                        // A field entered: the route moves on to the next step named for it (a scene can pass through fields
+                        // without giving control, and a FIELD:pass step marks such a field so later steps are not walked again).
+                        if (routeIndex < route.Count && route[routeIndex].Field != view.FieldId)
+                            for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == view.FieldId) { routeIndex = next; learnField = -1; break; }
+                        while (routeIndex < route.Count && route[routeIndex].Field == view.FieldId && route[routeIndex].X == PassStep) routeIndex++;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
-                    if (tick % traceEvery == 0 && traceFrom >= 0 && tick >= traceFrom)
+                    if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
                         foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
                         {
                             if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
@@ -181,11 +284,19 @@ public partial class ValidateDiscOpening : Node
                     var texts = new List<string>();
                     foreach (var (index, text, box) in view.Host.OpenWindows()) texts.Add($"window{index} text=\"{text.Replace("\n", " ")}\" box=({box.X}, {box.Y})/({box.Width}, {box.Height})");
                     string now = string.Join(" | ", texts);
-                    if (now != pending) { pending = now; settled = 0; }
+                    if (now != pending)
+                    {
+                        // A window confirmed away before its text stood still for 20 frames is still logged, with the text it
+                        // had last when it closed.
+                        if (pending != "" && pending != shown && !pending.Contains("text=\"\"", StringComparison.Ordinal) && now == "")
+                        { shown = pending; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {pending} (closed)"); }
+                        pending = now; settled = 0;
+                    }
                     else if (++settled == 20 && window && now != shown && !now.Contains("text=\"\"", StringComparison.Ordinal))
                     {
                         shown = now; GD.Print($"DISC_OPENING dialogue tick={tick} field={view.FieldId} {now}");
                         await Capture("window");
+                        if (dumpField == view.FieldId) FootageDriver.Dump(GetTree().Root, tick);
                     }
                     // Where the scripts wait: a summary when the state signature has not changed for 300 frames.
                     long signature = Signature(view);
@@ -201,6 +312,23 @@ public partial class ValidateDiscOpening : Node
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
+                // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
+                // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
+                // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
+                if (control && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    long before = leader.Hp; string used = await MenuHeal(loop, leader);
+                    GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
+                    healRetry = leader.Hp * 4 < leader.MaxHp * 3 ? tick + 3600 : 0;
+                    continue;
+                }
+                if (control && materialDump != "" && IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.Walkmesh is { } liveMesh && dumpedFields.Add(loop.DiscField.FieldId))
+                {
+                    System.IO.Directory.CreateDirectory(materialDump);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{loop.DiscField.FieldId}-materials.txt"), string.Join(" ", System.Linq.Enumerable.Select(liveMesh.Materials, m => m.ToString())));
+                    GD.Print($"DISC_OPENING materials dumped field={loop.DiscField.FieldId} tick={tick}");
+                }
                 if (control && routeIndex < route.Count)
                 {
                     // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
@@ -210,15 +338,36 @@ public partial class ValidateDiscOpening : Node
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
                     if (route[routeIndex].Field != field)
                         for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
-                    if (route[routeIndex].Field == field && located)
+                    if (route[routeIndex].Field == field && route[routeIndex].X == NavStep) { navigate = true; routeIndex++; GD.Print($"DISC_OPENING route navigation on field={field} tick={tick}"); continue; }
+                    if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)
+                    {
+                        // The section ends here. In a field the talk to the save point before this step should have raised
+                        // the menu (handled above when it opens): it did not, so the player walks up and talks again. On the
+                        // world map the menu button opens the menu, where Save is listed.
+                        if (held != null) { Press(held, false); held = null; }
+                        if (++saveTries > 6) throw new InvalidOperationException($"Route save {saves + 1}: the menu with Save did not open in field {field}.");
+                        if (view != null) { routeIndex--; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING save point talk again field={field} tick={tick}"); }
+                        else
+                        {
+                            await Tap(loop, "battle_medium");
+                            for (int frame = 0; frame < 120 && !loop.MainMenu.IsOpen; frame++) await Step(loop);
+                        }
+                        continue;
+                    }
+                    else if (route[routeIndex].Field == field && located)
                     {
                         walking = false; confirmAge = 0;
+                        // In a field the player reads the camera on the screen: each direction button walks the way the pad
+                        // table names (800adf68 / 800adf88) less the view heading (800af98c), as a7 turns it (8009f6a4..);
+                        // the world map's buttons are learned by walking.
+                        if (view != null && learnField != field) { learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING route field={field} buttons from the camera tick={tick}"); }
+                        if (view != null) CameraWays(view, learned);
                         if (learnField != field)
                         {
                             if (learnTick == 0) { learned.Clear(); GD.Print($"DISC_OPENING route learn field={field} tick={tick}"); }
-                            int phase = learnTick / 12; want = buttons[phase];
-                            if (learnTick % 12 == 2) learnFrom = me;
-                            if (learnTick % 12 == 11)
+                            int phase = learnTick / 6; want = buttons[phase];
+                            if (learnTick % 6 == 1) learnFrom = me;
+                            if (learnTick % 6 == 5)
                             {
                                 // The way the character faces while the button is held (its walk direction +0x104, as a player
                                 // sees it turn), so a step slid along a wall does not mislead the learning; the distance
@@ -228,38 +377,78 @@ public partial class ValidateDiscOpening : Node
                                     ? (10 * Math.Cos((heading & 0xfff) * Math.PI / 2048), -10 * Math.Sin((heading & 0xfff) * Math.PI / 2048))
                                     : ((me.X - learnFrom.X) / 65536.0, (me.Z - learnFrom.Z) / 65536.0);
                             }
-                            if (++learnTick == 48)
+                            if (++learnTick == 24)
                             {
+                                // A sample taken across a jump of the position (the scene still placing the body), or one in which
+                                // the body did not turn or move (the field still paused at its entry), is no walk: learn again.
+                                if (System.Linq.Enumerable.Any(learned.Values, way => way.X * way.X + way.Z * way.Z > 200 * 200 || way.X * way.X + way.Z * way.Z < 0.25)) { learnTick = 0; GD.Print($"DISC_OPENING route relearn field={field} tick={tick}"); goto Learned; }
                                 learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0;
                                 foreach (var (a, b) in new[] { (0, 1), (1, 2), (2, 3), (3, 0) }) learned[buttons[a] + "+" + buttons[b]] = (learned[buttons[a]].X + learned[buttons[b]].X, learned[buttons[a]].Z + learned[buttons[b]].Z);
                                 GD.Print($"DISC_OPENING route learned field={field} " + string.Join(" ", System.Linq.Enumerable.Select(learned, pair => $"{pair.Key}=({pair.Value.X:0.#},{pair.Value.Z:0.#})")));
                             }
+                            Learned:;
                         }
                         else
                         {
                             var (_, gx0, gz0, talk) = route[routeIndex];
-                            if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target)) { gx0 = target.X >> 16; gz0 = target.Z >> 16; }
+                            if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
+                            {
+                                // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
+                                // player faces a door or a person to talk.
+                                var words = view.Host.Actor(gx0 - int.MinValue);
+                                gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
+                            }
+                            if (gx0 >= QuadTarget && gx0 < QuadTarget + 256 && view != null)
+                            {
+                                var block = view.Host.TriggerBlock; int at = (gx0 - QuadTarget) * Xeno.Field.FieldInterpreter.TriggerQuadSize;
+                                if (at + Xeno.Field.FieldInterpreter.TriggerQuadSize > block.Length) throw new ArgumentException($"Field {field} has no trigger quad {gx0 - QuadTarget}.");
+                                int sx = 0, sz = 0;
+                                for (int corner = 0; corner < 4; corner++) { sx += BitConverter.ToInt16(block, at + corner * 6); sz += BitConverter.ToInt16(block, at + corner * 6 + 4); }
+                                gx0 = sx / 4; gz0 = sz / 4;
+                            }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
-                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
+                            // The way there over the walkmesh (a player knows the room): the aim is the farthest point of the
+                            // triangle path in a straight walkable line; the distance stays the goal's.
+                            double aimDx = gx, aimDz = gz;
+                            // A jump step (":j") is the route's own way across a gap the walkmesh does not join: walked straight.
+                            if (view != null && navigate && !jumps.Contains(routeIndex))
+                            {
+                                if (tick >= navTick || navGoal != (gx0, gz0)) { navAim = NavigateAim(view, me, gx0, gz0); navTick = tick + 6; navGoal = (gx0, gz0); }
+                                if (navAim is { } aim) { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
+                            }
+                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
                             if (actorTarget && distance < 56 && facing < 8) { facing++; distance = 56; }
-                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 600)
+                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : 8) || stuck > 1200)
                             {
-                                if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < 2 ? "ui_accept" : null;
-                                else { GD.Print($"DISC_OPENING route {(stuck > 600 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}"); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
+                                if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
+                                else
+                                {
+                                    GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                                    if (view != null && hops.TryGetValue(routeIndex, out int hopHeading))
+                                    {
+                                        if (held != null) { Press(held, false); held = null; }
+                                        string landed = await Hop(loop, view, hopHeading);
+                                        GD.Print($"DISC_OPENING route hop field={field} point={routeIndex} heading={hopHeading:x} {landed}");
+                                    }
+                                    routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
                             else
                             {
+                                // Held against something for 4 s (an actor standing in the way), the player steps aside for a
+                                // moment, one side then the other on later stalls, before heading for the point again.
+                                double aimX = aimDx, aimZ = aimDz;
+                                if (stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
                                 double best = double.MinValue;
                                 foreach (var (button, way) in learned)
                                 {
                                     double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
-                                    double score = (way.X * gx + way.Z * gz) / length;
+                                    double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
-                                jumpWant = jumps.Contains(routeIndex) && distance < 130 && tick % 6 < 3;
+                                jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
                             }
                         }
                     }
@@ -269,8 +458,15 @@ public partial class ValidateDiscOpening : Node
                     confirmAge = 0; want = walk[walkStep].Action;
                     if (--walkLeft <= 0 && (walkStep < walk.Count - 1 || cycle)) { walkStep = (walkStep + 1) % walk.Count; walkLeft = walk[walkStep].Ticks; GD.Print($"DISC_OPENING walk step={walkStep} {walk[walkStep].Action ?? "none"} tick={tick}"); }
                 }
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
+                // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
+                // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
+                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
+                if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
+                {
+                    if (routeDoneTick < 0) { routeDoneTick = tick; GD.Print($"DISC_OPENING route done tick={tick} field={loop.FieldId} progress={loop.Campaign?.Variables.Read(0, false)}"); }
+                    else if (tick - routeDoneTick >= 300) break;
+                }
                 if (jumpWant != jumpHeld) { Press("field_jump", jumpWant); jumpHeld = jumpWant; }
                 jumpWant = false;
                 loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -283,6 +479,331 @@ public partial class ValidateDiscOpening : Node
         }
         catch (Exception error) { GD.PrintErr("DISC_OPENING error " + error); }
         GetTree().Quit(code);
+    }
+
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, QuadTarget = int.MinValue + 512;
+
+    /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
+    private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
+    {
+        for (int frame = 0; frame < frames; frame++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+    }
+    private async System.Threading.Tasks.Task Tap(TitleLoop loop, string action)
+    {
+        // The menu's openings and closings (top level, an entry's build and slide, its close) act on no press: wait them out.
+        var menu = loop.MainMenu;
+        for (int frame = 0; frame < 900 && menu.IsOpen && (menu.Opening || menu.Entering || menu.Closing); frame++) await Step(loop);
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true }); await Step(loop, 4);
+        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false }); await Step(loop, 4);
+    }
+
+    /// <summary>
+    /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
+    /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
+    /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 90% or
+    /// the stack is gone; then cancel out. Returns what was used.
+    /// </summary>
+    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader)
+    {
+        var menu = loop.MainMenu; string used = "nothing";
+        await Tap(loop, "battle_medium");
+        for (int frame = 0; frame < 120 && !menu.IsOpen; frame++) await Step(loop);
+        if (!menu.IsOpen) return "menu did not open";
+        for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Items; tap++) await Tap(loop, "ui_up");
+        await Tap(loop, "ui_accept");
+        for (int frame = 0; frame < 120 && menu.Items == null; frame++) await Step(loop);
+        if (menu.Items is { } items)
+        {
+            int target = -1;
+            for (int index = 0; index < loop.Campaign!.Inventory.Categories[ItemsScreenState.Bank].Length && target < 0; index++)
+                if (items.Stack(index).Quantity > 0 && items.Usable(index) && (items.Item(index).Flags & 0x8000) != 0) target = index;
+            if (target >= 0)
+            {
+                used = items.Item(target).Name;
+                for (int tap = 0; tap < 200 && items.Index != target; tap++)
+                    await Tap(loop, target - items.Index >= 2 ? "ui_down" : target > items.Index ? "ui_right" : items.Index - target >= 2 ? "ui_up" : "ui_left");
+                await Tap(loop, "ui_accept"); await Tap(loop, "ui_accept");
+                for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
+            }
+        }
+        for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
+        return used;
+    }
+
+    /// <summary>
+    /// File / Save on the open main menu as a player saves: the cursor to File, confirm (Save is listed and preselected
+    /// while the fe 99 word or the world map offers it), confirm; on the blocks down to the first free one, confirm, Left
+    /// (Yes) on the question, confirm; "Finished" closes by itself; then cancel out of the menu. Returns what happened.
+    /// </summary>
+    private async System.Threading.Tasks.Task<string> MenuSave(TitleLoop loop)
+    {
+        var menu = loop.MainMenu; string outcome = "";
+        for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.File; tap++) await Tap(loop, "ui_up");
+        await Tap(loop, "ui_accept");
+        for (int frame = 0; frame < 120 && menu.FileScreen == null; frame++) await Step(loop);
+        if (menu.FileScreen is not { } file) outcome = "File did not open";
+        else if (file.Option != FileOption.Save) outcome = "Save is not listed";
+        else
+        {
+            await Tap(loop, "ui_accept");
+            for (int frame = 0; frame < 120 && menu.SaveChoice == null; frame++) await Step(loop);
+            if (menu.SaveChoice is not { } save) outcome = "the blocks did not open";
+            else
+            {
+                for (int tap = 0; tap < FileSaveChoice.Positions && save.Stage == FileSaveStage.Blocks && save.ChosenFile != FileSaveChoice.Free; tap++) await Tap(loop, "ui_down");
+                await Tap(loop, "ui_accept");
+                for (int frame = 0; frame < 60 && !save.MessageOpen; frame++) await Step(loop);
+                await Tap(loop, "ui_left");
+                await Tap(loop, "ui_accept");
+                for (int frame = 0; frame < 600 && menu.SaveChoice != null; frame++) await Step(loop);
+                outcome = menu.SaveChoice == null ? "saved: " + menu.Status : "the save did not finish (stage " + save.Stage + ")";
+            }
+        }
+        for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
+        return outcome;
+    }
+
+    /// <summary>The walk of each direction button and pair as the screen shows it: a7's direction (the pad table entry less the
+    /// view heading, 8009f6a4..), as the vector the learning formula reads a heading with.</summary>
+    private static void CameraWays(DiscFieldView view, Dictionary<string, (double X, double Z)> ways)
+    {
+        ways.Clear();
+        var host = view.Host; int table = host.AlternatePadDirections ? Xeno.Field.FieldInterpreter.AlternatePadDirections : Xeno.Field.FieldInterpreter.PadDirections;
+        foreach (var (name, pad) in new[] { ("ui_up", 0x1000), ("ui_right", 0x2000), ("ui_down", 0x4000), ("ui_left", 0x8000), ("ui_up+ui_right", 0x3000), ("ui_right+ui_down", 0x6000), ("ui_down+ui_left", 0xc000), ("ui_left+ui_up", 0x9000) })
+        {
+            int direction = host.OverlayHalf(table + 2 * ((pad >> 12) ^ 0xf));
+            if ((direction & 0x8000) != 0) continue;
+            int heading = (direction - host.Camera.ViewHeading) & 0xfff;
+            ways[name] = (10 * Math.Cos(heading * Math.PI / 2048), -10 * Math.Sin(heading * Math.PI / 2048));
+        }
+    }
+
+    /// <summary>
+    /// The way to (gx, gz) over the controlled actor's walkmesh layer: A* over the walkable triangles' neighbours (centroid
+    /// distances), then the farthest of the next twelve edge midpoints of the path reachable in a straight line inside the
+    /// path's triangles. Null when the goal shares the actor's triangle or no path is known (the walk then heads straight).
+    /// </summary>
+    private static string NavNote = "";
+    /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
+    private static bool NavJump;
+    private static Xeno.Disc.FieldWalkmesh? _navMesh;
+    private static Dictionary<int, List<int>> _navCross = new();
+
+    /// <summary>
+    /// The way to (gx, gz) as a player who knows the room walks it: A* over the walkmesh's body layers (all but the last,
+    /// the camera's) as one graph of (layer, triangle) nodes. A triangle leads to its neighbours on its layer and to the
+    /// triangles of the other layers over its centre within 12 units of its height (the move takes the layer whose surface
+    /// meets the feet, 80084f18..). The walk's stops are kept: the body's movement classes (+0 bits 8..10) against the
+    /// material's bits 5..7 and 0x800000 (the move refuses both on any layer, 80084eb0), and a steep triangle (0x400000) more than 10 units above (the slide
+    /// 80082620 takes the body back down). The aim is the farthest of the next points (edge midpoints on the actor's layer,
+    /// up to the first change of layer) in a straight line inside the path's triangles, the body's width either side.
+    /// Null when the goal is under the actor or no path is known (the walk then heads straight).
+    /// </summary>
+    private static (double X, double Z)? NavigateAim(DiscFieldView view, Fixed3 me, int gx, int gz)
+    {
+        NavNote = "no walkmesh"; NavJump = false;
+        var mesh = view.Host.Walkmesh; int controlled = view.Host.ControlledActor, layer = view.Host.ActorLayer(controlled);
+        if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return null;
+        int bodies = mesh.Layers.Length - 1;
+        (double X, double Y, double Z) Vertex(int l, int index) { var v = mesh.Layers[l].Vertices; return (v[index * 3], v[index * 3 + 1], v[index * 3 + 2]); }
+        Xeno.Disc.WalkmeshTriangle Tri(int node) => mesh.Layers[node >> 16].Triangles[node & 0xffff];
+        (double X, double Y, double Z) Centroid(int node)
+        {
+            var w = Tri(node); int l = node >> 16; var a = Vertex(l, w.A); var b = Vertex(l, w.B); var c = Vertex(l, w.C);
+            return ((a.X + b.X + c.X) / 3, (a.Y + b.Y + c.Y) / 3, (a.Z + b.Z + c.Z) / 3);
+        }
+        bool Inside(int node, double px, double pz)
+        {
+            var w = Tri(node); int l = node >> 16;
+            double Side(int i, int j) { var p = Vertex(l, i); var q = Vertex(l, j); return (q.X - p.X) * (pz - p.Z) - (q.Z - p.Z) * (px - p.X); }
+            double s1 = Side(w.A, w.B), s2 = Side(w.B, w.C), s3 = Side(w.C, w.A);
+            return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+        }
+        double HeightAt(int node, double px, double pz) => mesh.Layers[node >> 16].Height(node & 0xffff, (int)px, (int)pz);
+        if (_navMesh != mesh)
+        {
+            _navMesh = mesh; _navCross = new();
+            for (int l = 0; l < bodies; l++)
+                for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++)
+                {
+                    int node = l << 16 | t; var c = Centroid(node); var list = new List<int>();
+                    for (int l2 = 0; l2 < bodies; l2++)
+                        if (l2 != l)
+                            for (int t2 = 0; t2 < mesh.Layers[l2].Triangles.Length; t2++)
+                            {
+                                int other = l2 << 16 | t2;
+                                if (Inside(other, c.X, c.Z) && HeightAt(other, c.X, c.Z) - c.Y is >= -12 and <= 40) list.Add(other);
+                            }
+                    if (list.Count > 0) _navCross[node] = list;
+                }
+        }
+        double x = me.X >> 16, z = me.Z >> 16;
+        var held = view.Host.Actor(controlled).Triangles;
+        int startTri = layer < held.Length ? held[layer] : -1, start = layer << 16 | (startTri & 0xffff);
+        if ((uint)startTri >= (uint)mesh.Layers[layer].Triangles.Length || !Inside(start, x, z))
+        {
+            startTri = mesh.Layers[layer].Surface((int)x, (int)z, out _);
+            if (startTri < 0) return null;
+            start = layer << 16 | startTri;
+        }
+        var goals = new HashSet<int>();
+        for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
+        NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
+        if (goals.Count == 0 || goals.Contains(start)) return null;
+        var body = view.Interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
+        uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
+        bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
+        bool Blocked(int node) { if (Free(node >> 16)) return false; uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0; }
+        bool Steep(int from, int to) => !Free(to >> 16) && (Word(to) & 0x400000) != 0 && Centroid(to).Y < Centroid(from).Y - 10;
+        // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
+        // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
+        // above its feet in the air (a jump, 0x80). 0 free, 1 a jump (up to 48 units), -1 not taken.
+        // Walking only: a steep climb or a higher surface is not taken (the retail jumps that join regions are the route's
+        // own ":j" steps, found with the retail jump oracle: route8-work/tools/jumpexplore.py).
+        int Climb(int from, int to)
+        {
+            if (from >> 16 == to >> 16) return Steep(from, to) ? -1 : 0;
+            double rise = Centroid(from).Y - Centroid(to).Y;
+            return rise <= 2 || (Word(from) & 4) != 0 ? 0 : -1;
+        }
+        IEnumerable<int> Next(int node)
+        {
+            var w = Tri(node); int l = node >> 16, count = mesh.Layers[l].Triangles.Length;
+            foreach (int n in new int[] { w.AB, w.BC, w.CA }) if (n >= 0 && n < count) yield return l << 16 | n;
+            if (_navCross.TryGetValue(node, out var cross)) foreach (int other in cross) yield return other;
+        }
+        var cost = new Dictionary<int, double> { [start] = 0 }; var from = new Dictionary<int, int>(); var open = new PriorityQueue<int, double>();
+        open.Enqueue(start, 0); int reached = -1;
+        while (open.TryDequeue(out int node, out _))
+        {
+            if (goals.Contains(node)) { reached = node; break; }
+            var c = Centroid(node);
+            foreach (int n in Next(node))
+            {
+                if (Blocked(n)) continue;
+                int climb = Climb(node, n); if (climb < 0) continue;
+                var cn = Centroid(n); double step = cost[node] + Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z)) + 1 + climb * 60;
+                if (cost.TryGetValue(n, out double known) && known <= step) continue;
+                cost[n] = step; from[n] = node;
+                open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
+            }
+        }
+        NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
+        if (reached < 0)
+        {
+            // The goal is not on the walk (an actor standing on a closed surface, a quad over a wall): the player walks to
+            // the reachable triangle nearest it, then straight at it.
+            double nearest = double.MaxValue;
+            foreach (int node in cost.Keys) { var c = Centroid(node); double d = (c.X - gx) * (c.X - gx) + (c.Z - gz) * (c.Z - gz); if (d < nearest) { nearest = d; reached = node; } }
+            NavNote += $" nearest={reached >> 16}:{reached & 0xffff}";
+            if (reached < 0 || reached == start) return null;
+        }
+        var path = new List<int> { reached };
+        while (path[^1] != start) path.Add(from[path[^1]]);
+        path.Reverse();
+        // The points: each shared edge's midpoint on the actor's layer; a change of layer ends them with the centre of the
+        // triangle it starts from; the goal when it is reached first.
+        for (int k = 0; k + 1 < path.Count && k < 3; k++) if (path[k] >> 16 == path[k + 1] >> 16 && Steep(path[k], path[k + 1])) NavJump = true;
+        var points = new List<(double X, double Z)>(); var onPath = new HashSet<int>(); bool changes = false;
+        // Layer changes under the actor (it already stands where the other surface meets its feet): the path goes on from
+        // the last of them, on that layer.
+        int first = 0;
+        while (first + 1 < path.Count && path[first + 1] >> 16 != path[first] >> 16 && Inside(path[first + 1], x, z))
+        {
+            if (Climb(path[first], path[first + 1]) == 1)
+            {
+                // Under the surface it jumps to: jump while walking on toward the far side of that triangle.
+                NavJump = true; var onto = Centroid(path[Math.Min(first + 2, path.Count - 1)]);
+                NavNote += $" path={path.Count} jump-onto={path[first + 1] >> 16}:{path[first + 1] & 0xffff}";
+                return (onto.X, onto.Z);
+            }
+            first++;
+        }
+        start = path[first]; layer = start >> 16;
+        for (int k = first; k + 1 < path.Count && points.Count < 12; k++)
+        {
+            onPath.Add(path[k]);
+            if (path[k + 1] >> 16 != path[k] >> 16)
+            {
+                var c = Centroid(path[k]); points.Add((c.X, c.Z)); changes = true;
+                // A jump up to the other surface: pressed once the actor is near the triangle it jumps from.
+                if (Climb(path[k], path[k + 1]) == 1 && Math.Sqrt((c.X - x) * (c.X - x) + (c.Z - z) * (c.Z - z)) < 48) NavJump = true;
+                break;
+            }
+            var w = Tri(path[k]); int next = path[k + 1] & 0xffff, l = path[k] >> 16;
+            (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : (w.C, w.A);
+            var pa = Vertex(l, a); var pb = Vertex(l, b);
+            points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
+        }
+        if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
+        NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
+        bool Line(double fx, double fz, (double X, double Z) to)
+        {
+            int t = start, previous = -1;
+            if (!Inside(t, fx, fz)) { t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n; if (t < 0) return false; }
+            for (int steps = 0; steps < 256; steps++)
+            {
+                if (Inside(t, to.X, to.Z)) return true;
+                var w = Tri(t); int next = -2;
+                foreach (var (i, j, n) in new[] { (w.A, w.B, (int)w.AB), (w.B, w.C, (int)w.BC), (w.C, w.A, (int)w.CA) })
+                {
+                    int node = n < 0 ? -1 : layer << 16 | n;
+                    if (node == previous) continue;
+                    var p = Vertex(layer, i); var q = Vertex(layer, j);
+                    double d1 = (q.X - p.X) * (fz - p.Z) - (q.Z - p.Z) * (fx - p.X), d2 = (q.X - p.X) * (to.Z - p.Z) - (q.Z - p.Z) * (to.X - p.X);
+                    double d3 = (to.X - fx) * (p.Z - fz) - (to.Z - fz) * (p.X - fx), d4 = (to.X - fx) * (q.Z - fz) - (to.Z - fz) * (q.X - fx);
+                    if ((d1 >= 0) != (d2 >= 0) && (d3 >= 0) != (d4 >= 0)) { next = node; break; }
+                }
+                if (next < 0 || !onPath.Contains(next)) return false;
+                previous = t; t = next;
+            }
+            return false;
+        }
+        bool Clear((double X, double Z) to)
+        {
+            double dx = to.X - x, dz = to.Z - z, length = Math.Sqrt(dx * dx + dz * dz);
+            if (length < 1) return true;
+            double ox = -dz / length * 12, oz = dx / length * 12;
+            return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
+        }
+        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        var into = Centroid(path[Math.Min(1, path.Count - 1)]);
+        NavNote += $" centroid=({into.X:0},{into.Z:0})";
+        return (into.X, into.Z);
+    }
+
+    /// <summary>The hop: the button whose walk heading (a7: pad table less the view heading) is nearest the heading is held for
+    /// 90 field frames, the jump (0x80) pressed through field frames 4, 26 and 48; returns where the body stands after.</summary>
+    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading)
+    {
+        var ways = new Dictionary<string, (double X, double Z)>(); CameraWays(view, ways);
+        string button = "ui_up"; double best = double.MaxValue;
+        double hx = Math.Cos(heading * Math.PI / 2048), hz = -Math.Sin(heading * Math.PI / 2048);
+        foreach (var (name, way) in ways)
+        {
+            double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+            double miss = 1 - (way.X * hx + way.Z * hz) / length;
+            if (miss < best) { best = miss; button = name; }
+        }
+        static void Hold(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+        Hold(button, true);
+        for (int frame = 0; frame < 90 && IsInstanceValid(view); frame++)
+        {
+            bool jump = frame is 4 or 26 or 48;
+            if (jump) Hold("field_jump", true);
+            int vblanks = Math.Max(2, view.FrameVblanks);
+            await Step(loop, vblanks);
+            if (jump) Hold("field_jump", false);
+        }
+        Hold(button, false); await Step(loop, 2);
+        if (!IsInstanceValid(view)) return "field left";
+        view.Host.TryActorPosition(view.Host.ControlledActor, out var at);
+        return $"button={button} at=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) layer={view.Host.ActorLayer(view.Host.ControlledActor)}";
     }
 
     private static long Signature(DiscFieldView view)
@@ -310,7 +831,7 @@ public partial class ValidateDiscOpening : Node
     {
         if (_capture == "" || DisplayServer.GetName() == "headless") return;
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
+        using var image = ViewportCapture.Take(GetViewport());
         string path = _capture.EndsWith(".png", StringComparison.Ordinal) ? _capture[..^4] : _capture;
         path = $"{path}-{++_captures:d2}-{what}.png";
         image.SavePng(path); GD.Print("DISC_OPENING capture " + path);

@@ -15,6 +15,8 @@ namespace Xeno;
 public static class FieldDiscDocument
 {
     /// <summary>The disc field's background layers and the panorama's picture name.</summary>
+    /// <summary>The light set of the field objects' column-1 records (FieldScene.SetVertexLight).</summary>
+    public const string ObjectLightSet = "field-objects";
     public const string PanoramaLayer = "field.panorama", GradientLayer = "field.gradient", PanoramaTexture = "field-panorama";
     public static (GDictionary Document, GDictionary Textures) Build(FieldSceneData data)
     {
@@ -76,13 +78,6 @@ public static class FieldDiscDocument
             ["pointer_half_width"] = 256, ["pointer_length"] = 768, ["shadow_radius"] = 1536, ["turn_step"] = 0x40 / 4096.0, ["startup_ticks"] = 4,
             ["dial"] = "compass-dial", ["letters"] = "compass-letters", ["pointer"] = "compass-pointer", ["shadow"] = "compass-shadow",
         };
-        var shapes = new GDictionary();
-        for (int index = 0; index < FieldScenePictures.ParticleShapes.Length; index++)
-        {
-            var shape = FieldScenePictures.ParticleShapes[index];
-            shapes[index.ToString()] = new GDictionary { ["texture"] = "particle-" + index, ["size"] = new GArray { shape.Width / 2.0, shape.Height / 2.0 }, ["offset"] = new GArray { shape.OffsetX / 4.0, -shape.OffsetY / 4.0 }, ["filter"] = "linear" };
-        }
-        document["particle_shapes"] = shapes;
         document["source"] = new GDictionary { ["archive_sha256"] = data.ArchiveSha256 };
         var textures = new GDictionary(); var names = new GDictionary();
         foreach (var (name, picture) in FieldScenePictures.Collect(data)) { textures[name] = Texture(picture); names[name] = name; }
@@ -116,6 +111,11 @@ public static class FieldDiscDocument
                         ["vertices"] = Floats(group.Vertices), ["normals"] = Floats(group.Normals), ["uv"] = Floats(group.Uv), ["colors"] = Floats(group.Colors),
                     };
                     if (group.Unshaded) item["unshaded"] = true;
+                    else if (group.EnvironmentNormals == null && group.LightNormals.Count == group.Vertices.Count) item["light_normals"] = Floats(group.LightNormals);
+                    // Column 1's relit records take the field objects' light (XenoFieldHost.ModelLightFrame), not a Gear's.
+                    if (group.MatrixLit) item["light_set"] = ObjectLightSet;
+                    if (group.DepthCued) item["depth_cue"] = true;
+                    if (group.OrderCorners.Count != 0 && group.OrderCorners.Count == group.Vertices.Count * 4) item["order_corners"] = Floats(group.OrderCorners);
                     if (billboards != null) item["billboard"] = billboards[index];
                     if (group.Morphs.Count != 0)
                     {

@@ -36,13 +36,52 @@ public partial class TitleLoop
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
         if (map) _discSuspendedMap = (WorldMapView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
-        DiscField = null; DiscBattle = null; DiscBattleRequest = request; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
-        _ = _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
+        DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
+        _ = EnterDiscBattle(request, retain);
     }
+
+    /// <summary>The battle program's entry routine (800b8098, <see cref="BattleEntryTransition"/>) in the request's entry mode
+    /// (8005954c) over the scene change: it draws the screen the field or map last showed, so that frame is read back
+    /// first, and its pieces draw from the campaign's one generator (8003fa38) before the battle's own start. Retail
+    /// steps the routine while the disc loads the battle and waits for both (800b7bd0): the battle starts once the scene
+    /// is ready and the routine has run its frames. A headless run has no frame and changes scene at once.</summary>
+    private BattleEntryOverlay? _discBattleEntry;
+    private async Task EnterDiscBattle(BattleHandoff request, bool retain)
+    {
+        try
+        {
+            if (DisplayServer.GetName() != "headless" && Campaign is { } campaign)
+            {
+                await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+                if (DiscBattleRequest != request || Failure != "") return;
+                using var image = ViewportCapture.Take(GetViewport());
+                _discBattleEntry = new BattleEntryOverlay(new BattleEntryTransition(request.Entry, campaign.NextRandom), ImageTexture.CreateFromImage(image));
+                _discBattleEntry.Completed += DiscBattleEntryCompleted; AddChild(_discBattleEntry);
+            }
+            await _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
+        }
+        catch (Exception error) { FieldFailed("Disc battle entry failed: " + error); }
+    }
+    private void DropDiscBattleEntry()
+    {
+        if (_discBattleEntry is { } entry && IsInstanceValid(entry)) { entry.Completed -= DiscBattleEntryCompleted; entry.QueueFree(); }
+        _discBattleEntry = null;
+    }
+    private void DiscBattleEntryCompleted()
+    {
+        _discBattleEntry = null;
+        if (Failure == "" && IsInstanceValid(DiscBattle)) Paused = false;
+    }
+
+    /// <summary>Battle event op 27's request (8004fe44..8004fe47, 80062514; 800d3338 = 1), read by the battle mode's exit.</summary>
+    public (int Mode, int Selector, int SkipLock, int LastFrame)? DiscBattleMovie;
 
     public void DiscBattleReady(DiscBattleView view)
     {
-        DiscBattle = view; SceneTickHz = DiscBattleView.BattleHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
+        DiscBattle = view; SceneTickHz = DiscBattleView.BattleHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz;
+        // The battle waits for its entry routine (800b7bd0); the routine starts now that the battle is loaded.
+        if (_discBattleEntry is { } entry && IsInstanceValid(entry)) { entry.Loaded = true; return; }
+        Paused = false;
     }
 
     /// <summary>
@@ -59,8 +98,19 @@ public partial class TitleLoop
         // byte as variable 0x46 (800a314c), and every record step after it does again.
         var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
         campaign.ResultByte = (int)exit & 0xff;
-        DiscBattle = null; DiscBattleRequest = null; Paused = true;
+        GD.Print($"XENO_DISC_BATTLE_RETURN battle={request.Field}.{request.Formation} exit={exit} ({(int)exit:x})");
+        DiscBattle = null; DiscBattleRequest = null; Paused = true; DropDiscBattleEntry();
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; ReturnToTitle(); return; }
+        // 8001b77c..8001b808: with 800d3338 set (battle event op 27) the battle mode leaves for game mode 6, the movie, which
+        // then enters the field mode from the record's resume words.
+        if (DiscBattleMovie is { } movie)
+        {
+            DiscBattleMovie = null; _discSuspendedField = null; _discSuspendedMap = null;
+            Boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1), movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
+            GD.Print($"XENO_BOOT battle_movie file={Boot.MovieFile} plays={Boot.Plays} last={Boot.FinalFrame} next_mode={Boot.Next}");
+            if (!Boot.Plays) { FieldFailed($"Battle movie {movie.Selector} is not on the disc."); return; }
+            _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return;
+        }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }
         var destination = request.Return ?? throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} has no field to return to.");
         ChangeField(destination.Field, destination.Entry, destination.WorldMap);
@@ -74,7 +124,7 @@ public partial class TitleLoop
             while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
             if (!saved.View.State.BattleHandoff.Return(global::Xeno.BattleReturnMode.Reveal)) throw new InvalidOperationException("The retained field rejected its battle return.");
             // The field main loop starts again (80077fc8..80077fe4): 800adbdc and its lifecycle words are -1 once more.
-            saved.View.Restarted(); // retail initialises the field again after a battle (8004f30c set: 80077fc8.., 800707e8)
+            saved.View.Restarted(BattleReturnMode); // retail initialises the field again after a battle (8004f30c set: 80077fc8.., 800707e8)
             _discSuspendedField = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
@@ -118,7 +168,7 @@ public partial class TitleLoop
             var saved = _discBattlingField ?? throw new InvalidOperationException("The Battling program has no kept field.");
             while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
             if (!saved.View.State.Battling.Return(result)) throw new InvalidOperationException("The kept field rejected the Battling result.");
-            saved.View.Restarted();
+            saved.View.Restarted(BattleReturnMode);
             _discBattlingField = null; ActiveBattling = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;

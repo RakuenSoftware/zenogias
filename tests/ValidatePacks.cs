@@ -1,5 +1,6 @@
 using Godot;
 using System;
+using Wol.Engine.Install;
 using System.IO;
 using System.IO.Compression;
 using System.Text.Json.Nodes;
@@ -10,7 +11,7 @@ namespace Xeno.Tests;
 
 /// <summary>
 /// Community audiovisual packs on the disc path, as the game binds them. Two fixture packs are built as ZIPs and installed
-/// through <see cref="ContentPackInstaller"/> into a scratch pack root (never the player's): each replaces the title's opening
+/// through <see cref="Wol.Engine.Install.ContentPackInstaller"/> into a scratch pack root (never the player's): each replaces the title's opening
 /// movie (opening_movie), a field movie (fmv/1.20) and music piece 14 (music/14). Checks: the later enabled pack wins and
 /// moving it changes the winner; a pack naming a non-audiovisual key is refused at install and at scan; the movie view
 /// shows the replacement over the disc stream's own timeline (the STR still runs, silent); the sound service opens piece 14
@@ -44,10 +45,10 @@ public partial class ValidatePacks : Node
                 using (var writer = new StreamWriter(archive.CreateEntry("pack.json").Open())) writer.Write(new JsonObject { ["schema"] = 1, ["id"] = id, ["name"] = id, ["assets"] = assetsNode }.ToJsonString());
                 return path;
             }
-            ContentPackInstaller.Install(Zip("fixture-a"), packs, Png); ContentPackInstaller.Install(Zip("fixture-b"), packs, Png);
-            bool refused = false; try { ContentPackInstaller.Install(Zip("fixture-c", "title_events"), packs, Png); } catch (InvalidDataException) { refused = true; }
+            ContentPackInstaller.Install(Zip("fixture-a"), packs, XenogearsAssets.PackFormat, Png); ContentPackInstaller.Install(Zip("fixture-b"), packs, XenogearsAssets.PackFormat, Png);
+            bool refused = false; try { ContentPackInstaller.Install(Zip("fixture-c", "title_events"), packs, XenogearsAssets.PackFormat, Png); } catch (InvalidDataException) { refused = true; }
             if (!refused || Directory.Exists(packs + "fixture-c")) throw new InvalidOperationException("A pack replacing event data was installed.");
-            bool duplicate = false; try { ContentPackInstaller.Install(Zip("fixture-a"), packs, Png); } catch (InvalidDataException) { duplicate = true; }
+            bool duplicate = false; try { ContentPackInstaller.Install(Zip("fixture-a"), packs, XenogearsAssets.PackFormat, Png); } catch (InvalidDataException) { duplicate = true; }
             if (!duplicate) throw new InvalidOperationException("An installed pack ID was overwritten.");
 
             assets.PackRoot = packs; assets.SetEnabledPacks(new[] { "fixture-a", "fixture-b" });

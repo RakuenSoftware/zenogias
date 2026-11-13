@@ -46,6 +46,8 @@ public partial class TitleLoop
         Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>XenoVramPictures.CaptureDisplayPicture(field) };
         Paused=true;
         var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
+        // The new field's disc data is decoded on a worker while the old field leaves (FieldPreload).
+        if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1),destination.Field&0x3fff);
         overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
         overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
         AddChild(overlay);
@@ -67,6 +69,10 @@ public partial class TitleLoop
     /// <summary>The kernel's text (font, system text) as the kept field left it resident: the Battling program's text
     /// windows draw through the same kernel renderer.</summary>
     public Xeno.Field.IFieldTextSource? BattlingText=>_discBattlingField?.View.Host.Text;
+
+    /// <summary>The one sound service as the kept field left it: the Battling program registers its own set on it and plays
+    /// through the same driver.</summary>
+    public Xeno.Sound.XenoSound? BattlingSound=>_discBattlingField?.View.Host.Sound as Xeno.Sound.XenoSound;
 
     /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
     /// 80050622 for fe c0.</summary>

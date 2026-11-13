@@ -51,7 +51,31 @@ internal static class UnitTests
                 else if (flow is EffectFlow.Jump or EffectFlow.Call) Check(deltas.Count > 2, $"effect {entry.Name} target follows its operand");
             }
         }
+        // 8001cc18 links each new object at the head of the kernel's update list (8001cc4c..8001cca4) and 8001c964 walks it from
+        // the head (8001c99c..8001c9e0): one pass runs the newest object first, the hit display's objects (800bd3ac / 800be330
+        // allocate through 8001d1d8 -> 8001cc18) in their places among the tasks; an object made during the pass waits.
+        {
+            var order = new System.Collections.Generic.List<string>();
+            var vm = new BattleEffectVm(new RetailCases.Host(0)) { CombatantsFrozen = true };
+            var others = new PassObjects(order); vm.Objects = others;
+            BattleEffectTask Task(string name) { var task = new BattleEffectTask { Ticker = BattleEffectTicker.Sprite, Name = name }; task.Follow = t => { order.Add(t.Name); if (t.Name == "b") others.Make(vm.NextSerial(), "late"); }; vm.Add(task); return task; }
+            Task("a"); others.Make(vm.NextSerial(), "n1"); Task("b"); others.Make(vm.NextSerial(), "n2"); Task("c");
+            vm.Frame();
+            Check(string.Join(' ', order) == "c n2 b n1 a", $"update pass order [{string.Join(' ', order)}], retail newest first [c n2 b n1 a]");
+            order.Clear(); vm.Frame();
+            Check(string.Join(' ', order) == "late c n2 b n1 a", $"next pass [{string.Join(' ', order)}] after an object made in a pass, retail [late c n2 b n1 a]");
+        }
         Console.WriteLine($"BATTLEFX_UNIT checks={checks} failures={failures}");
         return failures == 0 ? 0 : 1;
+    }
+
+    /// <summary>Other objects of the update list that log their updates.</summary>
+    private sealed class PassObjects(System.Collections.Generic.List<string> order) : IKernelUpdateObjects
+    {
+        private readonly System.Collections.Generic.Dictionary<long, string> _names = new();
+        public void Make(long serial, string name) => _names[serial] = name;
+        public void Collect(System.Collections.Generic.List<long> serials) => serials.AddRange(_names.Keys);
+        public void Update(long serial) => order.Add(_names[serial]);
+        public void EndPass() { }
     }
 }

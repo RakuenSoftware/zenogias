@@ -62,6 +62,9 @@ public sealed class BattleEffectTask
     /// <summary>+70 the spawning task; +74 the task the drawing acts on (its target's sprite: f8 reads that slot's action
     /// result, a4 makes it play a reaction animation); a child inherits it.</summary>
     public BattleEffectTask? Parent, Target;
+    /// <summary>The task's place in the kernel's update list (8001cc18 links each new object at the head): a later task has a
+    /// larger serial and runs earlier in the frame's pass (8001c964).</summary>
+    public long Serial;
     public readonly List<BattleEffectTask> Children = new();
     /// <summary>A name for errors and the host (the combatant slot or the spawn path).</summary>
     public string Name = "";
@@ -95,9 +98,13 @@ public sealed class BattleEffectTask
     public readonly byte[] Object = new byte[0x54];
     public short ObjectS16(int at) => BinaryPrimitives.ReadInt16LittleEndian(Object.AsSpan(at));
     public void SetObject16(int at, int value) => BinaryPrimitives.WriteInt16LittleEndian(Object.AsSpan(at), unchecked((short)value));
-    /// <summary>The drawing object's subgroup table (object +34, eight bytes per subgroup): rotations x/y/z at +2/+4/+6;
-    /// the x/y offsets at +0/+1 come from the current frame (<see cref="Xeno.Disc.SpriteBank.Subgroups"/>).</summary>
-    public readonly short[] SubgroupRotations = new short[8 * 3];
+    /// <summary>The drawing object's subgroup table (object +34: eight bytes per subgroup, s8 x / y offsets +0 / +1, s16
+    /// rotations x / y / z +2 / +4 / +6), null until the frame build meets a subgroup control (8001dd84: 80031bdc(40h),
+    /// cleared by 800234ac); the build writes the offsets (control bit 0x20) and z (bit 0x10: angle &lt;&lt; 4, else 0), cd..cf
+    /// the rotations, and 8001e3d8 draws each subgroup through it.</summary>
+    public byte[]? SubgroupTable;
+    /// <summary>The subgroup table, made (cleared) when the task has none.</summary>
+    public byte[] MakeSubgroupTable() => SubgroupTable ??= new byte[64];
     /// <summary>f3: the TMD the drawing object draws (object +34 = its first object, packets +2c..+30 built from it), as
     /// the bank and offset of the TMD; null = none.</summary>
     public byte[]? Model;
