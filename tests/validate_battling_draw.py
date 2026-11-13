@@ -88,6 +88,13 @@ class Battling(Machine):
         self.script = list(script)
         self.sounds, self.overlay_frames, self.pads, self.uploads = [], [], [], []
         S[0x80036420] = self.read_pad
+        # 80035cdc: the kernel's queue of vertical-blank pad samples, which this machine has no interrupt to fill: each frame
+        # queues two, the first with the frame's word and its new bits, the second with the word and none (port 2 empty),
+        # as validate_battling_match.py feeds the fight's input loop. The vertical blanks before a frame queue its samples, so
+        # the queue is filled with the coming frame's word when a frame is drawn (and for the first frame here).
+        first = self.script[0] if self.script else 0
+        self.queue = [(first, first), (first, 0)]
+        S[0x80035cdc] = self.pad_queue
         for address, name in SOUND.items():
             S[address] = self.sound(name)
         for address in (0x80036e4c, 0x800363f0, 0x80035734, 0x8003708c, 0x800379c8, 0x8003700c, 0x80037324, 0x800374e8):
@@ -165,10 +172,20 @@ class Battling(Machine):
             m.reg_write(UC_MIPS_REG_V0, 0)
         return record
 
+    def pad_queue(self, m):
+        if not self.queue:
+            m.reg_write(UC_MIPS_REG_V0, 0)
+            return
+        held, pressed = self.queue.pop(0)
+        m.mem_write(P(0x80059570), struct.pack('<HH', held, 0))
+        m.mem_write(P(0x8005948c), struct.pack('<HH', pressed, 0))
+        m.reg_write(UC_MIPS_REG_V0, 1)
+
     def read_pad(self, m):
         word = self.script[len(self.frames)] if len(self.frames) < len(self.script) else 0
         previous = self.pads[-1] if self.pads else 0
         self.pads.append(word)
+
         m.mem_write(P(0x80059570), struct.pack('<HH', word, 0))
         m.mem_write(P(0x8005948c), struct.pack('<HH', word & ~previous, 0))
         m.mem_write(P(0x800594a4), struct.pack('<HH', word & ~previous, 0))
@@ -210,6 +227,10 @@ class Battling(Machine):
         self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads, probe=probe))
         self.uploads = []
         self.frames.append(None)
+        n = len(self.frames)
+        word = self.script[n] if n < len(self.script) else 0
+        previous = self.script[n - 1] if n - 1 < len(self.script) else 0
+        self.queue = [(word, word & ~previous), (word, 0)]
         if len(self.frames) >= len(self.script):
             m.emu_stop()
 

@@ -57,7 +57,7 @@ public static class BattlingDrawContracts
                 if (frame==0) session.Overlay.Uploads.InsertRange(0,startLoads);
                 var retailSounds=scenario.GetProperty("sounds").EnumerateArray().Where(c => c[0].GetInt32()==frame && c[1].GetString() is "play" or "pan" or "volume" or "stop_channel" or "playing")
                     .Select(static c => c[1].GetString()+" "+string.Join(' ',Enumerable.Range(2,c[1].GetString()=="playing"?1:4).Select(i => (int)c[i].GetInt64()))).ToList();
-                if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].");
+                if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].{Probe(retail,session.Match)}");
                 soundCalls+=output.Calls.Count; output.Calls.Clear();
                 try { Compare(name,frame,retail,session.Overlay,session.ArenaDrawn,ref packets,ref words,ref uploads); }
                 catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(session.Menu.Glyphs.Select(static g => g.Code)),error); }
@@ -148,6 +148,15 @@ public static class BattlingDrawContracts
             for (int k=0;k<width*height;k++) if (data[k]!=l[4+k]) throw new Exception($"Battling draw {scenario} frame {frame} load {index} ({x:x},{y:x}) word {k}: port {data[k]:x4}, retail {l[4+k]:x4}.");
             uploads++;
         }
+    }
+
+    /// <summary>The fight's points of the frame, the port's against the oracle's (when it exported them).</summary>
+    static string Probe(JsonElement retail, BattlingMatch match)
+    {
+        if (!retail.TryGetProperty("probe",out var probe)) return "";
+        string V(in BattlingVector v)=>$"{v.X},{v.Y},{v.Z}";
+        string R(string key)=>string.Join(",",probe.GetProperty(key).EnumerateArray().Select(static x => x.GetInt32()));
+        return $" Eye port {V(match.Camera.Eye)} retail {R("eye")}; reference port {V(match.Camera.Reference)} retail {R("reference")}; first port {V(match.First.Position)} retail {R("first")}; second port {V(match.Second.Position)} retail {R("second")}; first top port {V(match.First.BodyTop)} retail {R("first_top")}; second top port {V(match.Second.BodyTop)} retail {R("second_top")}.";
     }
 
     static void Same(string scenario, int frame, string part, List<uint[]> port, List<uint[]> expected)
