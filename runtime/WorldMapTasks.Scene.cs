@@ -119,7 +119,7 @@ public sealed partial class WorldMapTasks
         // Slots 9 and 10 (80091430, 80091b54) are the map's camera: the scene draws from the view they build each frame
         // (WorldMapCamera), so the engine's follow camera and orbit control are not used.
         _owner.StartCamera(_travelMode, _owner.Arrival!.Value.Heading);
-        CameraGeometry(); _scene.SetCameraScriptMode(true); PresentCamera(); _scene.FadeScreen(true, 15);   // 0x800923dc: the fader opens the map _music.Sound.PlayMusic(_music.Sequence, _music.Bank);
+        CameraGeometry(); _scene.SetCameraScriptMode(true); PresentCamera(); PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);   // 0x800923dc: the fader opens the map at 0xf8
     }
 
     /// <summary>The arrival (80070f5c 80073300 travel mode with the program's bss still zero; 800723d4 the place) and the
@@ -223,11 +223,6 @@ public sealed partial class WorldMapTasks
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
         PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
-        var blend = cutscene.FadeBlend switch
-        {
-            1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
-            var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
-        };
         PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
@@ -235,9 +230,23 @@ public sealed partial class WorldMapTasks
         PresentQuads("worldmap.trees", WorldMapQuad.InDrawOrder(cutscene.TreeQuads), cutscene.CentreY);
         PresentQuads(CloudsKey, cutscene.CloudQuads, cutscene.CentreY);
         if (cutscene.SkyDrawn) PresentSky(cutscene.View, cutscene.Yaw, cutscene.CentreY); else _scene.HideScreenPolygons(SkyKey);
-        float level = cutscene.FadeLevel / 255f;
-        var error = _scene.SetScreenColorEffect(new Color(level, level, level, 1), 1, blend, releaseWhenZero: true);
-        if (error != Error.Ok) throw new InvalidOperationException("The cutscene fader was refused: " + error);
+        PresentFader(cutscene.FadeLevel, cutscene.FadeBlend);
+    }
+
+    /// <summary>The fader tile 800923a8 / 800925a0 (POLY_G4 over the 320 x 216 frame, every corner the level): with draw mode
+    /// abr 8009cca4 1 it adds the level to the frame, with 2 it subtracts it.</summary>
+    private void PresentFader(int level, int abr)
+    {
+        var blend = abr switch
+        {
+            1 => CanvasItemMaterial.BlendModeEnum.Add, 2 => CanvasItemMaterial.BlendModeEnum.Sub,
+            var other => throw new InvalidOperationException($"Fader draw mode abr {other} (8009cca4) is not converted."),
+        };
+        float shown = level / 255f;
+        var error = _scene.SetScreenColorEffect(new Color(shown, shown, shown, 1), 1, blend, releaseWhenZero: true);
+        if (error != Error.Ok) throw new InvalidOperationException("The map fader was refused: " + error);
+        // The GPU draws the tile at the level linked this frame: the picture shown now carries it, with no easing toward it.
+        if (level != 0) _scene.ScreenEffect.Color = new Color(shown, shown, shown, 1);
     }
 
     /// <summary>The landmark instances as the draw 800848f4 places them: an instance whose +0 is set is skipped; its rotation
@@ -348,6 +357,8 @@ public sealed partial class WorldMapTasks
         _owner.DrawClouds(centre); PresentQuads(CloudsKey, _owner.CloudQuads, centre);
         // 80071b50 / 80071b58: the sky's horizon (80073b04) and gradient (800737ec).
         PresentSky(camera.View, camera.Yaw, centre);
+        // Slot 0's fader 800925a0 links its full-screen tile at the ordering table's nearest slot (80092840..8009289c).
+        PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);
         // The playable map does not keep the draw buffer 8009d7f0; the object tasks' writer sets both buffers alike.
         if (_owner.SeaObjects is { } objects) PresentInstances(objects.Instances, objects.Owned, 0, index => WorldMapLandmarkCull.Drawn(_map, objects.Instances, index, camera.View, camera.Target[0] >> 12, camera.Target[2] >> 12, _map.Program.Projection, centre));
         _owner.Surface.Advance();
@@ -419,7 +430,8 @@ public sealed partial class WorldMapTasks
         // against the bytes copied as the battle began (80071814..80071858); the resume routines run after it.
         _owner.Regroup(world);
         _battle = false; _owner.ReturnFromBattle();
-        _scene.FadeScreen(true, 15);   // slot 0 resumes with the fader's init 800923a8: the fade in, as at the map's start
+        // Slot 0 resumes with the fader's init 800923a8: level 0xf8, then the fade in with the set-up's step 4 and abr 2.
+        PresentFader(_owner.FadeLevel, _map.Program.FadeBlend);
         _music.Sound.ResumeHeldMusic();
     }
 

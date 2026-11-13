@@ -57,7 +57,6 @@ public readonly record struct GteDepthCue(int Dqa, int Dqb)
         return flag;
     }
 
-
     /// <summary>FLAG bit 15 of an RTPS whose SZ3 is <paramref name="sz3"/> (0..ffffh) with projection distance <paramref name="h"/>.</summary>
     public bool NegativeOverflow(int sz3, int h) => (Flags(FieldProjection.Divide(h, sz3)) & 0x8000) != 0;
 }

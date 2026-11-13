@@ -16,6 +16,7 @@ namespace Xeno.Tests;
 public partial class ValidateDiscWorldMap
 {
     private bool _mapMenu, _mapMenuDone;
+    private int _returnCaptures;
     /// <summary>--map-gear-menu=SLOTS[@TICK][;SLOTS[@TICK]..]: per visit to the main menu's Gear entry (801e27f0), the party slots
     /// whose Get on / Get off the player picks, once the map is under control (from map tick TICK, default 200) and before its
     /// battle.</summary>

@@ -18,6 +18,10 @@ public sealed partial class WorldMapEncounters
     public bool Enabled;
     /// <summary>Frames until the fader clears its busy flag 8009c178: it starts at 0xf8 and loses 4 per frame.</summary>
     public int FadeFrames;
+    /// <summary>The level slot 0's fader 800925a0 draws this frame: it starts at 0xf8 (800923dc) and each update draws the level,
+    /// then lowers it by the step 8009d3cc (4, 80072324) until it falls below 0 (800928e0..80092904, the busy flag cleared),
+    /// so the level drawn is the frames left times the step; 0 once the fade is done.</summary>
+    public int FadeLevel => System.Math.Min(FadeFrames * Package.Program.FadeStep, Package.Program.FadeTop);
     /// <summary>The region and formation the last check chose; Formation is -1 while no battle is requested.</summary>
     public int Region = -1, Formation = -1, Source = -1;
     /// <summary>Whether every formation this map can select is installed. A map that is not armed draws nothing
