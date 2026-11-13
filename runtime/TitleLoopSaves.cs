@@ -10,11 +10,17 @@ public partial class TitleLoop
     private AcceptDialog? _saveDialog;
     private ItemList? _saveSlots;
     private bool _saveTreeWasPaused;
+    private bool _saveSlotsWriting;
+    public bool SaveSlotsOpen => _saveDialog != null;
+    public bool SaveSlotsWriting => _saveDialog != null && _saveSlotsWriting;
+    public int SelectedSaveSlot => _saveSlots?.GetSelectedItems() is { Length: 1 } selected ? selected[0] : -1;
+    public string SaveSlotsMessage => _saveDialog?.Title ?? "";
 
     public void OpenSaveSlots(bool writing)
     {
         if (_saveDialog!=null) return;
         if (writing && _discMenuOwner==null) throw new InvalidOperationException("Saving requires the field's save prompt (menu request 6).");
+        _saveSlotsWriting=writing;
         _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
         _saveDialog=new AcceptDialog { Title=writing?"Save Game":"Continue",ProcessMode=ProcessModeEnum.Always,MinSize=new Vector2I(420,420) };
         AddChild(_saveDialog); _saveDialog.GetOkButton().Text=writing?"Save":"Load";

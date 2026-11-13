@@ -18,6 +18,7 @@ public partial class ValidateDiscMenus : Node
     private string _prefix = "user://disc-menus";
     private int _captures;
     private bool _gearService;
+    private int _medicineItem=-1,_medicineTarget;
 
     public override async void _Ready()
     {
@@ -26,7 +27,7 @@ public partial class ValidateDiscMenus : Node
         int code = 1;
         try
         {
-            int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = [];
+            int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = []; string worldCard="";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
@@ -36,6 +37,8 @@ public partial class ValidateDiscMenus : Node
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
                 else if (arg == "--gear-service") _gearService = true;
+                else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK");_medicineItem=int.Parse(parts[0]);_medicineTarget=int.Parse(parts[1]); }
+                else if (arg.StartsWith("--world-card=", StringComparison.Ordinal)) worldCard=Value();
                 else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
@@ -51,6 +54,7 @@ public partial class ValidateDiscMenus : Node
                     }
             };
             var loop = GetNode<TitleLoop>("/root/TitleLoop");
+            if(worldCard!="")loop.Campaign=TitleLoop.ReadCard(System.IO.File.ReadAllBytes(worldCard),DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
             loop.ChangeField(field);
             while (!IsInstanceValid(loop.DiscField) || loop.DiscField!.Interpreter == null) { await Frame(); if (loop.Failure != "") throw new Exception(loop.Failure); }
             var view = loop.DiscField!; var menus = view.State.Menus;
@@ -121,6 +125,7 @@ public partial class ValidateDiscMenus : Node
             }
             if (loop.GearShop.IsOpen) { await GearMerchant(loop, menus); goto talked; }
             if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
+            if(_medicineItem>=0) { await BuyMedicine(loop); goto talked; }
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
             for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 3) await Capture("shop-opening-3"); await Frame(); if (frame > 600) throw new Exception("The merchant's opening never ended."); }
@@ -231,6 +236,29 @@ public partial class ValidateDiscMenus : Node
         while (loop.GearShop.IsOpen) { await Tap("ui_cancel"); Fail(loop); }
         for (int frame = 0; frame < 30; frame++) { await Frame(); Fail(loop); }
         GD.Print($"DISC_MENUS gear_shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused}");
+    }
+
+    private async Task BuyMedicine(TitleLoop loop)
+    {
+        var state=loop.Shop.State!;
+        var player=new RouteBattlePlayer.ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu,_medicineItem,_medicineTarget);
+        var world=state.Campaign!;int before=world.Inventory.Quantity(player.Item);uint gold=world.Gold;
+        GD.Print($"DISC_MENUS medicine_plan merchant={state.Catalog.Merchant} item={player.Item} name={player.Name} owned={before} target={player.TargetStock} gold={gold}");
+        await Capture("medicine-start");bool question=false;
+        for(int frame=0;loop.Shop.IsOpen;frame++)
+        {
+            if(frame>=2400)throw new Exception("Normal-pad medicine plan exceeded 2400 frames.");
+            if(!question && state.Page==ShopPage.BuyConfirm){question=true;await Capture("medicine-total");}
+            string? action=player.Step(state,loop.Shop.Opening);
+            if(player.Decision!="")throw new Exception(player.Decision);
+            if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=true});
+            await Frame();
+            if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=false});
+            Fail(loop);
+        }
+        if(world.Inventory.Quantity(player.Item)<player.TargetStock)throw new Exception("Merchant closed without the planned medicine stock.");
+        await Capture("medicine-closed");
+        GD.Print($"DISC_MENUS medicine_bought item={player.Item} owned={before}->{world.Inventory.Quantity(player.Item)} gold={gold}->{world.Gold} native_input=1");
     }
 
     private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.Abilities == null && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null

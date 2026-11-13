@@ -287,7 +287,13 @@ public partial class DiscBattleView : Node3D
         Playback.Vm.ClearVram = (x, y, width, height) => { Pictures.Words.Fill(x, y, width, height, 0, 0, 0); SheetWritten(x, y, width, height); };
         Playback.Vm.StoreVram = (x, y, width, height) => Pictures.Words.Read(x, y, width, height);
         Playback.Vm.CaptureDisplay = () => XenoVramPictures.CaptureDisplay(Field) is { } frame ? XenoVramPictures.FrameWords(frame) : null;
-        Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
+        Playback.ReloadResidentPictures = () =>
+        {
+            Xeno.Battle.BattleEffectBanks.UploadCommonPictures(disc, Pictures.Words);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
+        // The initial common-bank loader (801e6dc8) makes the same uploads before the first battle frame.
+        Playback.ReloadResidentPictures();
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
         if (Playback.Gears is { } gears)
