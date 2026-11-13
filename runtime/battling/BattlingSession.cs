@@ -252,6 +252,7 @@ public sealed class BattlingSession
                 // 80080b58 / 80080ae8: the pause's capture of the displayed frame and its blur.
                 case BattlingMenuEventKind.Capture: if (FrameGrabber?.Invoke() is { } frame) Overlay.Capture(frame); break;
                 case BattlingMenuEventKind.Backdrop: Overlay.BlurBackdrop(); break;
+                case BattlingMenuEventKind.Versus: Menu.VersusScreen(); Overlay.Portraits(Menu.Portraits); break;
                 case BattlingMenuEventKind.Pictures: Overlay.LoadPortraits(System.Linq.Enumerable.Range(0,BattlingProgram.GearCount)); break;
                 case BattlingMenuEventKind.Exit: OptionWord=Menu.OptionWord; Match.Result=0; Finish(); return;
             }

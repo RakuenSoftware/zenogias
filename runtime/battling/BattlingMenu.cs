@@ -721,7 +721,8 @@ public sealed class BattlingMenu
         }
         else Item(SecondGear,1).Flags|=4;
         Highlight(false);
-        VersusScreen(); Events.Add(new(BattlingMenuEventKind.Versus));
+        // 8007f258: the versus screen, the owner's (VersusScreen with the portraits it lists).
+        Events.Add(new(BattlingMenuEventKind.Versus));
     }
 
     /// <summary>800809d8: the program's own menu opens: sounds stop, the main record (3), the main and versus records'
