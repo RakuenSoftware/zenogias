@@ -46,10 +46,12 @@ public static class GearRigScene
         int blocks = geometry.Blocks.Count;
         var models = new List<MeshModel>(blocks);
         foreach (var block in geometry.Blocks) models.Add(new MeshModel { Blocks = { block } });
+        var timing = LoadTimings.Measure("rig_textures");
         var textures = new GDictionary();
         foreach (var (name, picture) in pictures.Pictures) textures[name] = FieldDiscDocument.Texture(picture);
+        timing.Dispose(); timing = LoadTimings.Measure("rig_models");
         int first = scene.ModelMeshes.Count;
-        var loaded = scene.LoadModels(FieldDiscDocument.Models(models, null), textures);
+        var loaded = scene.LoadModels(FieldDiscDocument.Models(models, null), textures); timing.Dispose();
         if (loaded != Error.Ok || scene.ModelMeshes.Count != first + blocks) throw new InvalidOperationException($"{what}: its model blocks did not build ({loaded}).");
         var root = new Node3D { Name = "Gear", Scale = Vector3.One * scale, Quaternion = orientation };
         var bones = new Node3D[links.Count];

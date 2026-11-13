@@ -16,7 +16,7 @@ public sealed class BattlingPictures
     /// <summary>Common TIM roles: the HUD font (8007e634), the gauge frame (800868e0 passes it to 800864b4), the ETHER
     /// gauge (80087068) and the four terrain tile pages (800878dc uploads 17..20 and keeps page and CLUT in 80091954,
     /// which the renderer indexes with the cell's page bits, 80072e78).</summary>
-    public const int FontTim=14, GaugeFrameTim=21, EtherGaugeTim=22;
+    public const int FontTim=14, GaugeFrameTim=21, EtherGaugeTim=22, PointerTim=23;
     public static readonly int[] TilePageTims=[17,18,19,20];
     public const int TileSize=16, TileGutter=8;
 
@@ -35,7 +35,11 @@ public sealed class BattlingPictures
         SetClut(FontTim,0,0); SetClut(FontTim,2,(ushort)program.Word(0x8007e6c0)); SetClut(FontTim,3,(ushort)program.Word(0x8007e6c8));
         // 80086914..8008691c: the gauge frame's CLUT word 0 becomes transparent and word 1 opaque black.
         SetClut(GaugeFrameTim,0,0); SetClut(GaugeFrameTim,1,0x8000);
+        // 800717b4..800717d4: the tutorial pointer's CLUT word 0 becomes transparent, 2 opaque black and 3 opaque white.
+        SetClut(PointerTim,0,0); SetClut(PointerTim,2,0x8000); SetClut(PointerTim,3,0xffff);
     }
+
+    public PsxTim CommonTim(int index)=>_tims[index];
 
     void SetClut(int tim, int index, ushort word)
     {

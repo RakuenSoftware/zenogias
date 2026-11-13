@@ -60,8 +60,11 @@ public sealed partial class WorldMapTasks
         if (!_characterBanks.TryGetValue((actor, identity), out var own)) throw new InvalidOperationException($"The map has no sprite bank for party member {identity} (slot {slot}, actor {actor}).");
         bool controlled = world.PartyIdentity(0) == identity;
         var record = identity != XenoWorld.FieldGuest ? world.Roster.Get(identity) : null;
+        // 80071d6c..80071d98: the slot's Gear bank is file (record +0xa0) + 0x13, the guest's too (+0xa18); 8008c28c draws a
+        // slot whose in-Gear byte is set with it.
+        bool mounted = WorldMapEncounters.InGear(world, slot); int gear = _owner.CharacterGearByte(world, identity);
         var bank = own;
-        if (record != null && _field.GearGraphics && record.Mounted && !_gearBanks.TryGetValue((actor, record.Gear.Id), out bank)) throw new InvalidOperationException($"The map has no Gear sprite bank {record.Gear.Id} for actor {actor}.");
+        if (_field.GearGraphics && mounted && !_gearBanks.TryGetValue((actor, gear), out bank)) throw new InvalidOperationException($"The map has no Gear sprite bank {gear:x} for actor {actor} (party member {identity}, 80071d6c: 0xff loads none).");
         Check(_scene.SetCharacter(actor, bank!), $"party member {identity}");
         _partyActors[identity] = actor;
         if (_scene.ActorPhysics.TryGetValue(actor, out var body) && body is ScriptEntityState entity)
@@ -69,7 +72,7 @@ public sealed partial class WorldMapTasks
             entity.Character = record; entity.PartyIdentity = identity;
             // OP16 keeps the authored flags, assigns the on-foot movement class and enables collision for the party leader.
             entity.Flags0 = (entity.Flags0 & ~0x300u) | 0x20400u;
-            if (_field.GearGraphics && record is { Mounted: true }) entity.Flags0 = (entity.Flags0 & ~0x500u) | 0x200u;
+            if (_field.GearGraphics && mounted) entity.Flags0 = (entity.Flags0 & ~0x500u) | 0x200u;
             if (controlled) entity.Flags0 = (entity.Flags0 & ~0x80u) | 0x4000u;
             entity.Flags4 = (entity.Flags4 & ~0x800u) | 0x400u;
         }
@@ -80,13 +83,15 @@ public sealed partial class WorldMapTasks
     }
 
     /// <summary>The Gear task of a party slot (tasks 4..6, 8008c364 -> 8008c28c): actor 4 + slot draws the sprite bank of the slot
-    /// character's Gear; a slot without a character or a Gear leaves the actor without a sprite. Its place, pose and visibility
+    /// character's Gear byte (the field guest's too); a slot without a character or a Gear leaves the actor without a sprite. Its place, pose and visibility
     /// are the task's (<see cref="ParkedGears"/>).</summary>
     private void MapGear(XenoWorld world, int slot)
     {
         string actor = (4 + slot).ToString(CultureInfo.InvariantCulture);
         _scene.Actors[actor].Visible = false;
-        if (world.PartyRecord(slot) is not { } character || !_gearBanks.TryGetValue((actor, character.Gear.Id), out var bank)) return;
+        // 80071d6c..80071d98: the bank of the slot character's Gear byte (record +0xa0; the guest's +0xa18), none for 0xff.
+        int identity = world.PartyIdentity(slot);
+        if (identity == XenoWorld.EmptyPartySlot || !_gearBanks.TryGetValue((actor, _owner.CharacterGearByte(world, identity)), out var bank)) return;
         Check(_scene.SetCharacter(actor, bank), "parked Gear sprite");
     }
 

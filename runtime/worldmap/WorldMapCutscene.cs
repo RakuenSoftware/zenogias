@@ -125,6 +125,8 @@ public sealed class WorldMapCutscene
     /// <summary>8009d3f0 camera distance (20.12), 8009d3cc fader step, 8009cca4 fader blend (draw mode abr), 8009c178 fading,
     /// 8009cd40 the frame hook, 8009c5bc the draw clock, 8009d554 loop enabled, 8009d7cc exit code, 8009be0c the screen
     /// centre y (SetGeomOffset 0xa0, y), 8009d144 the terrain draw form, 8009d804 the leave countdown.</summary>
+    /// <summary>Whether the running draw task draws the terrain (800983a0 / 8009932c) and the draw clock 8009c5bc it read.</summary>
+    public bool TerrainDrawn; public int TerrainClock;
     public int Distance, FadeStep, FadeBlend, Fading, Hook, Clock, Enabled, ExitCode, CentreY, DrawForm, Leaving;
     /// <summary>8009d3d4: the arrival's position word (+0x231e of the campaign block, stored by the entry 80070fd8): set-ups,
     /// tasks and free routines index their tables by it.</summary>
@@ -158,6 +160,7 @@ public sealed class WorldMapCutscene
         for (int slot = 0; slot < Slots; slot++) Tasks[slot] = new();
         var record = program.MapRecords[program.MapRecord(mode, 0)];
         ExitCode = record.ExitMode;                                                                  // 80071ccc: the record's exit code
+        Trees = new WorldMapTrees(package);
         ChunksX = record.ChunksX; ChunksZ = record.ChunksZ;                                          // 80071cb4..80071cbc
     }
 
@@ -295,6 +298,22 @@ public sealed class WorldMapCutscene
     /// <summary>The packets the particles' draw 80089c78 linked this frame (<see cref="WorldMapParticleDraw"/>), in particle
     /// order.</summary>
     public readonly List<WorldMapParticlePacket> Packets = new();
+    /// <summary>Whether the set-up called 800863e0; the clouds themselves start when the map runs (<see cref="StartClouds"/>).</summary>
+    public bool CloudsRequested { get; internal set; }
+    /// <summary>Whether the set-up built the minimap's packets (80073e30): only then does the draw task's 800740b8 show one.</summary>
+    public bool MinimapBuilt { get; internal set; }
+    /// <summary>80073e30, the minimap's packet build.</summary>
+    public const uint MinimapBuild = 0x80073e30;
+    public WorldMapClouds? Clouds { get; private set; }
+    /// <summary>The cloud quads the draw task linked this frame, in the GPU's order.</summary>
+    public readonly List<WorldMapQuad> CloudQuads = new();
+    /// <summary>800863e0 as the set-up ran it, from the generator <paramref name="random"/>.</summary>
+    public void StartClouds(Func<int> random) { if (CloudsRequested) Clouds = WorldMapClouds.Start(Program, random); }
+    /// <summary>The record's trees (8008615c) and the packets the draw task linked this frame, in link order.</summary>
+    public WorldMapTrees? Trees { get; private set; }
+    public readonly List<WorldMapQuad> TreeQuads = new();
+    /// <summary>Whether this frame's draw task linked the sky (80073b04 and 800737ec, <see cref="WorldMapSky"/>).</summary>
+    public bool SkyDrawn { get; internal set; }
 
     /// <summary>80097070: the camera angles 8009bd38 read back from the view matrix (skipped while its row 2 x and z are
     /// both 0): yaw = ratan2(m20, m22) &amp; 0xfff; the view times the base turned by the yaw (RotMatrixY 8004afec,
@@ -467,6 +486,12 @@ public static partial class WorldMapCutsceneRoutines
             }
             // 80088f64: the emitter table's words cleared and the particles allocated.
             else if (call.Target == WorldMapEffects.Init) { map.Effects = WorldMapEffects.Load(map.Package); map.Effects.Initialise(); }
+            // 800863e0: the clouds, drawn from the kernel generator; started with the campaign's generator when the map runs
+            // (WorldMapTasks.StartCutscene: the routines draw from it).
+            else if (call.Target == WorldMapClouds.InitAddress) map.CloudsRequested = true;
+            // 80073e30: the minimap's packets built (the playable set-up's 80072464); without it 800740b8 links packets
+            // nothing filled, so no minimap shows.
+            else if (call.Target == WorldMapCutscene.MinimapBuild) map.MinimapBuilt = true;
             else if (SoundRoutines.Contains(call.Target)) throw new NotSupportedException($"World-map cutscene set-up {map.Routines.Update:x8} calls the sound routine {call.Target:x8}, which the shared set-up does not convert.");
         }
         Through(stores.Count);
@@ -502,6 +527,7 @@ public static partial class WorldMapCutsceneRoutines
         map.Window[0] = map.Focus[0] & 0x7fffff; map.Window[1] = 0; map.Window[2] = map.Focus[2] & 0x7fffff; map.Clock = 0;
         Expect(map.Program, "terrain window start wave phase", (0x80097c44, 0x24020400), (0x80097c5c, 0xac22c618));
         map.WavePhase = Signed(map.Program, 0x80097c44, 9);
+        map.Trees?.Keep(map.Focus[0], map.Focus[2]);                                                // 80097c68..80097c94: 8009c838 / 8009c83c = 2
     }
 
     /// <summary>80037fd8 loads a sound bank (the record's music bank, map file b+4); 80039a80 plays opened music at a volume.</summary>
@@ -822,7 +848,7 @@ public static partial class WorldMapCutsceneRoutines
         /// <summary>80076a14 / 80076a1c (modes 13, 17): the map's draw with sprites and shadows, no minimap.</summary>
         public static readonly Draw Scripted = new(0x80076a1c, 0x80076a54, 0x80076af0, 0x80076af8, 0x80076b00, sprites: true);
         private readonly uint _update, _form, _load, _add, _store;
-        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new();
+        private readonly System.Collections.Generic.Dictionary<uint, bool> _effects = new(), _clouds = new(), _trees = new(), _sky = new(), _terrain = new();
         public bool Sprites { get; }
         private Draw(uint update, uint form, uint load, uint add, uint store, bool sprites) { _update = update; _form = form; _load = load; _add = add; _store = store; Sprites = sprites; }
         public short Init(WorldMapCutscene map, WorldMapTaskSlot slot) => 1;
@@ -840,6 +866,39 @@ public static partial class WorldMapCutsceneRoutines
                 if (WorldMapParticleDraw.Draw(map.Program, effects, map.View, map.Target[0] >> 12, map.Target[2] >> 12, map.Package, map.Program.Projection, map.CentreY, map.Packets))
                     map.ScriptPlace = (0x1000, 0, map.ScriptPlace.Z);
             }
+            // 8008615c (the trees) after the sprites; 800980d4 keeps the chunk window after the landmarks.
+            if (!_trees.TryGetValue(_update, out bool trees)) _trees[_update] = trees = CallsRoutine(map.Program, _update, WorldMapTrees.Address);
+            if (!_sky.TryGetValue(_update, out bool sky))
+            {
+                bool horizon = CallsRoutine(map.Program, _update, WorldMapSky.HorizonAddress), gradient = CallsRoutine(map.Program, _update, WorldMapSky.GradientAddress);
+                if (horizon != gradient) throw new NotSupportedException($"Draw task {_update:x8} links only half of the sky (80073b04 {horizon}, 800737ec {gradient}).");
+                _sky[_update] = sky = horizon;
+            }
+            map.SkyDrawn = sky;
+            map.TreeQuads.Clear();
+            if (trees)
+            {
+                var forest = map.Trees ?? throw new InvalidOperationException("The draw task draws the trees (8008615c) of a record without a tree table.");
+                forest.Draw(map.View, map.Roll, map.Target[0] >> 12, map.Target[2] >> 12, map.Program.Projection, map.CentreY, WorldMapTrees.Cue(map.Package), map.TreeQuads);
+                if (!CallsRoutine(map.Program, _update, WorldMapTrees.KeepAddress)) throw new InvalidOperationException($"Draw task {_update:x8} draws the trees without keeping their window (800980d4).");
+                forest.Keep(map.Target[0], map.Target[2]);
+            }
+            // 80086798 at the end of the map draws (80071b60, 80076b14, 80078a40 ...): the clouds with the frame hook 8009cd40.
+            if (!_clouds.TryGetValue(_update, out bool clouds)) _clouds[_update] = clouds = CallsRoutine(map.Program, _update, WorldMapClouds.DrawAddress);
+            map.CloudQuads.Clear();
+            if (clouds)
+            {
+                if (map.Clouds is { } drawn)
+                {
+                    int h = map.Program.Projection;
+                    drawn.Draw(map.Program, (uint)map.Hook, map.View, map.Camera, map.Pitch, map.Yaw, map.Target[0], map.Target[2], h, map.CentreY, WorldMapTrees.Cue(map.Package), map.CloudQuads);
+                    WorldMapQuadOrder.DrawOrder(map.CloudQuads);
+                }
+                else if (!map.CloudsRequested) throw new NotSupportedException($"The draw task {_update:x8} draws the clouds (80086798) its set-up did not start (800863e0).");
+            }
+            // 800983a0 / 8009932c (the terrain) before the clock's add: they read the draw clock as it stands.
+            if (!_terrain.TryGetValue(_update, out bool terrain)) _terrain[_update] = terrain = CallsRoutine(map.Program, _update, WorldMapTerrainDraw.VisibilityAddress) && CallsRoutine(map.Program, _update, WorldMapTerrainDraw.DrawAddress);
+            map.TerrainDrawn = terrain; map.TerrainClock = map.Clock;
             map.Clock += Signed(map.Program, _add, 9); return 1;
         }
     }

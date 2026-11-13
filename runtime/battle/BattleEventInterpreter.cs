@@ -120,7 +120,7 @@ public sealed partial class BattleEventInterpreter
     public bool Frame()
     {
         if (!Calling) return false;
-        Tick();
+        if (!ClockCountsWaits) Tick();
         if (Cursor < Program.ActorCount) Slice(Order[Cursor]);
         if (Holding) return true;
         Cursor++;
@@ -132,6 +132,10 @@ public sealed partial class BattleEventInterpreter
         }
         return Calling;
     }
+
+    /// <summary>The battle clock counts the OP2B waits down once per vertical blank (8008a9c0 -> 8008a3ec in HUD mode 2,
+    /// <see cref="BattleFrameClock"/>); otherwise <see cref="Frame"/> counts them once per call.</summary>
+    public bool ClockCountsWaits { get; set; }
 
     /// <summary>8008a49c: each actor's active OP2B counter counts down once per vsync, never below zero.</summary>
     public void Tick()

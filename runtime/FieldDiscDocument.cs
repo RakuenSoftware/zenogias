@@ -115,6 +115,7 @@ public static class FieldDiscDocument
                     // Column 1's relit records take the field objects' light (XenoFieldHost.ModelLightFrame), not a Gear's.
                     if (group.MatrixLit) item["light_set"] = ObjectLightSet;
                     if (group.DepthCued) item["depth_cue"] = true;
+                    if (group.OrderCorners.Count != 0 && group.OrderCorners.Count == group.Vertices.Count * 4) item["order_corners"] = Floats(group.OrderCorners);
                     if (billboards != null) item["billboard"] = billboards[index];
                     if (group.Morphs.Count != 0)
                     {

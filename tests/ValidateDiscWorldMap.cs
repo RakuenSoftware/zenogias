@@ -115,7 +115,7 @@ public partial class ValidateDiscWorldMap : Node
         try
         {
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
-            string worldFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
+            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
             var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -133,6 +133,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--map-route=", StringComparison.Ordinal)) mapRoute = new Steering(Points(arg[12..]), "map route");
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
                 else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldFile = arg[8..];
+                else if (arg.StartsWith("--card=", StringComparison.Ordinal)) cardFile = arg[7..];
                 else if (arg.StartsWith("--map-arrival=", StringComparison.Ordinal))
                 {
                     var parts = arg[14..].Split(':'); arrivalPosition = int.Parse(parts[0]);
@@ -142,6 +143,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
                 else if (arg == "--map-menu") _mapMenu = true;
+                else if (arg.StartsWith("--return-captures=", StringComparison.Ordinal)) _returnCaptures = int.Parse(arg[18..]);
                 else if (arg.StartsWith("--map-gear-menu=", StringComparison.Ordinal)) foreach (string visit in arg[16..].Split(';')) { var parts = visit.Split('@'); _gearMenus.Add((parts[0].Split(',').Select(int.Parse).ToArray(), parts.Length > 1 ? int.Parse(parts[1]) : 200)); }
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
@@ -152,6 +154,15 @@ public partial class ValidateDiscWorldMap : Node
                 using var saved = System.Text.Json.JsonDocument.Parse(System.IO.File.ReadAllText(worldFile));
                 loop.Campaign = XenoWorld.ReadSave(saved.RootElement.TryGetProperty("world", out var inner) ? inner : saved.RootElement);
                 GD.Print($"DISC_WORLDMAP campaign {worldFile} progress={loop.Campaign.Variables.Read(0, false)} flags={loop.Campaign.WorldMap.Flags:x4} party={loop.Campaign.PartyIdentity(0)},{loop.Campaign.PartyIdentity(1)},{loop.Campaign.PartyIdentity(2)}");
+            }
+            if (cardFile != "")
+            {
+                // Continue on an earned memory-card block (801cb304): a record saved on the map resumes there (fe 83 game mode
+                // 3 from the resume words, as TitleLoop.LeaveFieldMode).
+                var world = loop.Campaign = TitleLoop.ReadCard(System.IO.File.ReadAllBytes(cardFile), DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+                GD.Print($"DISC_WORLDMAP card {cardFile} progress={world.Variables.Read(0, false)} resume={world.Resume.Field}:{world.Resume.Entry} position={world.Resume.Position} camera={world.Resume.Camera:x}");
+                if ((world.Resume.Field & 0x3fff) == TitleLoop.WorldMapField && arrival == null) { arrival = new WorldMapArrival(world.Resume.Camera, world.Resume.Entry); arrivalPosition = world.Resume.Position; }
+                else if (arrival == null) { field = world.Resume.Field; entry = world.Resume.Entry; }
             }
             if (arrival is { } start) { map = true; field = TitleLoop.WorldMapField; entry = arrivalPosition; loop.ChangeField(TitleLoop.WorldMapField, arrivalPosition, start); }
             else loop.ChangeField(field, entry);
@@ -210,6 +221,14 @@ public partial class ValidateDiscWorldMap : Node
                         summary += $" map_battle=won gold+{world.Gold - goldBefore} exp+{expBefore - exp}";
                         if (owner.X != mapX || owner.Z != mapZ) throw new InvalidOperationException($"The map did not resume where its battle started: ({owner.X >> 12},{owner.Z >> 12}) after, ({mapX >> 12},{mapZ >> 12}) before.");
                         await Capture("map-after-battle");
+                        // --return-captures=N: N pictures 16 ticks (8 map frames) apart while the return's fade runs, the pad idle.
+                        for (int shot = 0; shot < _returnCaptures; shot++)
+                        {
+                            Hold(null);
+                            for (int wait = 0; wait < 16; wait++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
+                            GD.Print($"DISC_WORLDMAP return frame shot={shot} fade_level={owner.FadeLevel} fade_frames={owner.FadeFrames}");
+                            await Capture($"return-{shot:00}");
+                        }
                         if (_mapMenu && !_mapMenuDone) { await MapMenu(loop); summary += " map_menu=ok"; }
                         stage = 2; schedule = exitWalk.Count > 0 ? exitWalk : mapWalk; step = 0; left = schedule[0].Item2;
                         GD.Print($"DISC_WORLDMAP map resumed at ({owner.X >> 12},{owner.Z >> 12}) battle at ({mapX >> 12},{mapZ >> 12}) enabled={owner.Enabled}");
@@ -288,7 +307,7 @@ public partial class ValidateDiscWorldMap : Node
                         _boardTick = tick;
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
-                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\"");
+                    if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\" shadows=[{string.Join(' ', loop.WorldMapView.Tasks!.ShadowQuads.Select(q => $"{q.Depth >> 4}:{q.X0},{q.Y0}/{q.X3},{q.Y3}"))}]");
                     // Slot 8's turning instances 2 and 3 (actors 102 / 103) on the hull and slot 11's screen centre: logged every 30
                     // ticks while the hull's parts spin, captured once at full spin and once while spinning up or down.
                     if (owner.Ship is { } hullShip && owner.ShipParts is { } spin && (tick % 120 == 0 || spin.State is 1 or 2 && tick % 30 == 0))

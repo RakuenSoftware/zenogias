@@ -30,8 +30,10 @@ public sealed partial class SpriteBank
     /// set's (nothing is built). <paramref name="semi"/> is the +3c byte &gt;&gt; 5, <paramref name="colour"/> the task's +28 word;
     /// <paramref name="pages"/> the actor page table a sheet piece takes its page from (+7c +18 while +a8 bit 0), or null.
     /// </summary>
+    /// <param name="subgroups">The drawing object's subgroup table (+34), made on the first subgroup control (8001dd84..
+    /// 8001ddb4: 80031bdc / 800234ac) when the caller keeps one; null = the table is not kept (the controls are read past).</param>
     public int BuildParts(int frame, Span<byte> parts, SpritePlace place, int semi, uint colour, int scale, bool palettes, int variant,
-        IReadOnlyDictionary<int, (int X, int Y)>? pages, List<SpriteUpload> uploads, out int height, out int extent)
+        IReadOnlyDictionary<int, (int X, int Y)>? pages, List<SpriteUpload> uploads, out int height, out int extent, Func<byte[]>? subgroups = null)
     {
         height = extent = 0;
         int count = U16(FrameTable) & 0x1ff;
@@ -61,9 +63,14 @@ public sealed partial class SpriteBank
                 cursor++;
                 if ((control & 0x40) != 0)
                 {
+                    // 8001dd84..8001de40: the subgroup's entry: offsets +0 / +1 (bit 0x20; otherwise kept), z rotation +6 =
+                    // the angle byte << 4 (bit 0x10) or 0.
                     group = control & 7;
-                    if ((control & 0x20) != 0) cursor += 2;
-                    if ((control & 0x10) != 0) cursor++;
+                    var table = subgroups?.Invoke();
+                    if ((control & 0x20) != 0) { if (table != null) { table[group * 8] = U8(cursor); table[group * 8 + 1] = U8(cursor + 1); } cursor += 2; }
+                    int angle = 0;
+                    if ((control & 0x10) != 0) angle = U8(cursor++) << 4;
+                    if (table != null) BinaryPrimitives.WriteInt16LittleEndian(table.AsSpan(group * 8 + 6), (short)angle);
                     continue;
                 }
                 if ((control & 4) != 0) flags |= 0x20;

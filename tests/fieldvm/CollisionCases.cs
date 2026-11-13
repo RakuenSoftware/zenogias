@@ -13,7 +13,7 @@ internal static class CollisionCases
     {
         var c = item.GetProperty("collision"); var actors = item.GetProperty("actors");
         host.PressedButtons = c.GetProperty("pressed").GetInt32(); vm.ContactLatch = c.GetProperty("latch").GetInt32();
-        host.PartyActorsSuspended = c.GetProperty("suspended").GetInt32() != 0; vm.ActorsSettled = true;
+        host.PartyActorsSuspended = c.GetProperty("suspended").GetInt32() != 0; vm.ActorsSettled = true; host.ScratchY = null;
         for (int actor = 0; actor < actors.GetArrayLength(); actor++)
         {
             var words = actors[actor]; var state = host.Actor(actor);
@@ -98,6 +98,12 @@ internal static class CollisionCases
                 var n = host.SurfaceNormal(actor);
                 if (normal[0].GetInt32() != n.X || normal[1].GetInt32() != n.Y || normal[2].GetInt32() != n.Z) return $"actor {actor} +0x50 normal retail [{normal}], runtime {n}";
             }
+        }
+        // 1f8000aa after 80083288's RotTrans calls (8004a564), absent from older case files.
+        if (after.TryGetProperty("scratch_y", out var scratch))
+        {
+            int? expected = scratch.ValueKind == JsonValueKind.Null ? null : scratch.GetInt32();
+            if (expected != host.ScratchY) return $"1f8000aa retail {expected?.ToString() ?? "unwritten"}, runtime {host.ScratchY?.ToString() ?? "unwritten"}";
         }
         string retail = string.Join(' ', after.GetProperty("commits").EnumerateArray().Select(a => string.Join(',', a.EnumerateArray().Select(e => e.GetInt32()))));
         if (retail != _commits) return $"80084a40 retail [{retail}], runtime [{_commits}]";

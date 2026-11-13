@@ -32,10 +32,17 @@ public static class BattlingAttackRules
     public static void AnimationClock(BattlingFighter fighter, BattlingContent content, BattlingAnimationType[] types)
     {
         var body=fighter.Body; var gear=body.Gear;
+        // 80074bd4..80074c3c: the replay record of the tick: facing (bits 12..15 kept), position, the animation id, restart bit off.
+        ref var record=ref fighter.CurrentRecord;
+        record.Word=(ushort)(record.Word&0xf000|fighter.Facing&0xfff);
+        record.X=(short)fighter.Position.X; record.Y=(short)fighter.Position.Y; record.Z=(short)fighter.Position.Z;
+        record.Animation=fighter.Animation; record.Word&=0xefff;
+        int stepped=0, blended=0;
         int animation=fighter.Animation;
         if (animation>=types.Length || animation>=BattlingGearData.Slots) throw new InvalidOperationException("A Battling animation id has no type.");
         if (animation!=fighter.StartedAnimation || (fighter.Flags&F.AnimationChained)!=0)
         {
+            record.Word|=0x1000;
             fighter.StartedAnimation=(byte)animation;
             fighter.Flags=(fighter.Flags|F.AnimationRestart)&~F.AnimationFinished;
             if ((fighter.Flags&F.AnimationChained)==0) fighter.Blend=gear.Animations[animation].BlendFrames;
@@ -61,14 +68,14 @@ public static class BattlingAttackRules
         {
             case 0:
                 if ((fighter.Flags&F.AnimationFinished)!=0) break;
-                done=body.Step(frames,fighter.Blend);
+                stepped=frames; blended=fighter.Blend; done=body.Step(frames,fighter.Blend);
                 fighter.Flags=fighter.Flags&~F.AnimationFinished|(done?F.AnimationFinished:0);
                 if (!done) break;
                 if (type.Next==-1) fighter.Flags&=~F.AnimationRestart; else fighter.Animation=(byte)type.Next;
                 break;
             case 1:
                 fighter.Flags&=~F.AnimationRestart;
-                done=body.Step(frames,fighter.Blend);
+                stepped=frames; blended=fighter.Blend; done=body.Step(frames,fighter.Blend);
                 fighter.Flags=fighter.Flags&~F.AnimationFinished|(done?F.AnimationFinished:0);
                 if (!done) break;
                 fighter.Flags|=F.AnimationChained;
@@ -78,7 +85,7 @@ public static class BattlingAttackRules
                 fighter.Flags&=~F.AnimationRestart;
                 if ((fighter.Flags&F.AnimationFinished)==0)
                 {
-                    done=body.Step(frames,fighter.Blend);
+                    stepped=frames; blended=fighter.Blend; done=body.Step(frames,fighter.Blend);
                     fighter.Flags=fighter.Flags&~F.AnimationFinished|(done?F.AnimationFinished:0);
                 }
                 if ((fighter.Flags&F.LeaveAnimation)==0) break;
@@ -87,10 +94,12 @@ public static class BattlingAttackRules
                 break;
             case 3:
                 if ((fighter.Flags&F.AnimationFinished)!=0) break;
-                done=body.Step(frames,fighter.Blend);
+                stepped=frames; blended=fighter.Blend; done=body.Step(frames,fighter.Blend);
                 fighter.Flags=fighter.Flags&~F.AnimationFinished|(done?F.AnimationFinished:0);
                 break;
         }
+        // 80075028 / 8007502c: the frames and blend handed to the pose step (0 when none ran).
+        record.Frames=(byte)stepped; record.Blend=(byte)blended;
     }
 
     // ---------------------------------------------------------------- body points 8007920c
@@ -295,17 +304,20 @@ public static class BattlingAttackRules
         int kind=record.Value;
         if (kind==0x20)
         {
-            if (BattlingFighterRules.PayHeat(fighter,match,fighter.ShotHeat,1) && match.ProgramState!=4)
+            // 80074244..8007436c: the heat is paid in the replay too; there the record decides whether the shot spawned.
+            bool paid=BattlingFighterRules.PayHeat(fighter,match,fighter.ShotHeat,1);
+            if (match.ProgramState!=4?paid:(fighter.NextRecord.Word&0x8000)!=0)
             {
                 if (!single) { first.X=Half(unchecked(first.X+second.X)); first.Y=Half(unchecked(first.Y+second.Y)); first.Z=Half(unchecked(first.Z+second.Z)); }
                 Spawn(fighter,match,content,in first,null,0,fighter.Gear.ShotPower);
                 fighter.ClearQueue();
+                fighter.CurrentRecord.Word|=0x8000;
             }
             else
             {
-                if (match.ProgramState==4) throw new InvalidOperationException("The Battling replay is not ported.");
                 match.Record(BattlingPresentationKind.Effect,fighter.Index,in first,9,0);
                 fighter.ClearQueue();
+                fighter.CurrentRecord.Word&=0x7fff;
             }
             readout.LastClock=fighter.AnimationClock; readout.StartClock=fighter.AnimationClock;
             readout.StartedName=BattlingComboReadout.Shot; readout.ComboState=BattlingComboReadout.Shot;

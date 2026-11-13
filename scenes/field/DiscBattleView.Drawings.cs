@@ -48,7 +48,7 @@ public partial class DiscBattleView
     private void PrepareArenaDrawing(BattleArenaData arena)
     {
         foreach (var o in arena.Objects) _arenaObjects.Add(o.Id.ToString(System.Globalization.CultureInfo.InvariantCulture));
-        _arenaClear = Field.FieldEnvironment?.Environment.BackgroundColor ?? Colors.Black;
+        _arenaClear = Field.FieldEnvironment != null ? Field.ScreenBackground : Colors.Black;
     }
 
     /// <summary>The frame's view matrix 8004fbb8: the camera's view with the scene shake (800c354c) in its translation.</summary>

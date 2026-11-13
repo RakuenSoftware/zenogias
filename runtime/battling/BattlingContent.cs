@@ -72,6 +72,12 @@ public sealed class BattlingGearData
     public byte[] FlashColour=[];
     /// <summary>Rule record bytes +6..+9 (all 0x80): the computer opponent's per-Gear parameters.</summary>
     public byte[] ComputerParameters=[];
+    /// <summary>The parameter block's header words the victory text and the result table read: +0x24 the camera's angle, +0x26
+    /// its lift, +0x28 the reference's lift, +0x2a the camera's distance (8007a768), +0x2c the victory animation's loop (8007a884).</summary>
+    public short VictoryAngle, VictoryCameraLift, VictoryReferenceLift, VictoryDistance, VictoryLoop;
+    /// <summary>The result table's words (800725b0): +0x14 the model's tilt, +0x16 its spin a frame, +0x18 / +0x1a its
+    /// height and depth before the screen, +0x1c its scale, +0x1e its first turn.</summary>
+    public short ResultTilt, ResultSpin, ResultY, ResultZ, ResultScale, ResultTurn;
 }
 
 public readonly record struct BattlingAnimationType(byte Type, sbyte Next);
@@ -140,6 +146,8 @@ public sealed class BattlingContent
         short S16(int at)=>System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(block.AsSpan(at));
         data.Bottom=file.Joint(block[0],S16(8)); data.TopA=file.Joint(block[1],S16(4)); data.TopB=file.Joint(block[2],S16(6));
         data.HurtRadius=block[0x13];
+        data.ResultTilt=S16(0x14); data.ResultSpin=S16(0x16); data.ResultY=S16(0x18); data.ResultZ=S16(0x1a); data.ResultScale=S16(0x1c); data.ResultTurn=S16(0x1e);
+        data.VictoryAngle=S16(0x24); data.VictoryCameraLift=S16(0x26); data.VictoryReferenceLift=S16(0x28); data.VictoryDistance=S16(0x2a); data.VictoryLoop=S16(0x2c);
         data.AnimationSpeed=S16(0xc); data.MoveSpeed=block[0xf]; data.ModelScale=S16(0x20);
         if (data.ModelScale<=0) throw new System.IO.InvalidDataException($"Battling Gear {gearId}: invalid model scale.");
         int hiddenCount=block[0xe], hiddenAt=(int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(block.AsSpan(0x30));

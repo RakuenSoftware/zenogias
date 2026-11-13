@@ -759,29 +759,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         if (arguments.Operation == CombatOperation.NavigateTarget)
         {
             var state = battle.Navigation;
-            int current = state.Current, direction = state.Direction, selected = current, best = 0xffffff;
-            if ((uint)current >= BattleState.SlotCount || (uint)direction > 3) return new(false, "Invalid target navigation input.");
-            var origin = battle[current].Position;
-            int ox = unchecked((ushort)(long)Math.Floor(origin.X * 64)), oz = unchecked((ushort)(long)Math.Floor(origin.Z * 64));
-            for (int index = 0; index < BattleState.SlotCount; index++)
-            {
-                int candidate = state.Order[index]; if (candidate < 0 || candidate == current) continue;
-                if (candidate >= BattleState.SlotCount) return new(false, "Invalid target navigation participant.");
-                var position = battle[candidate].Position;
-                int dx = unchecked((ushort)(long)Math.Floor(position.X * 64)) - ox, dz = unchecked((ushort)(long)Math.Floor(position.Z * 64)) - oz;
-                int ax = Math.Abs(dx), az = Math.Abs(dz); bool below = az * 1024 < ax * 1023, above = ax * 1024 < az * 1023, zero = dx == 0 && dz == 0;
-                bool sector = direction switch
-                {
-                    0 => zero || dx >= 0 && dz >= 0 && below || dx >= 0 && dz < 0 && !above,
-                    1 => dx >= 0 && dz < 0 && above || dx < 0 && dz < 0 && !below,
-                    2 => dx < 0 && dz >= 0 && !above || dx < 0 && dz < 0 && below,
-                    3 => dx >= 0 && dz >= 0 && !below && !zero || dx < 0 && dz >= 0 && above,
-                    _ => false
-                };
-                if (!sector) continue;
-                int distance = unchecked(dx * dx + dz * dz);
-                if (distance < best) { best = distance; selected = candidate; }
-            }
+            if ((uint)state.Current >= BattleState.SlotCount || (uint)state.Direction > 3) return new(false, "Invalid target navigation input.");
+            int selected = Navigate(battle, state.Order, state.Current, state.Direction);
+            if (selected < 0) return new(false, "Invalid target navigation participant.");
             state.Selected = selected; state.Completed = state.Requested; return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.PrioritizeTargets)
@@ -1396,5 +1376,35 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         order.CopyTo(state.Entries); same.CopyTo(state.SameRows);
         state.Count = count; state.Default = order[0]; state.Completed = state.Requested;
         return CommandResult.Success;
+    }
+    /// <summary>80084854(current, direction): the nearest candidate of <paramref name="order"/> (slots, -1 none) in the
+    /// direction's sector of the floor plane from the current target (0 right, 1 down, 2 left, 3 up), else the current one;
+    /// -1 for an order entry that is no slot. Changes nothing (the target move and the HUD's arrows, 8008189c / 80085278,
+    /// both read it).</summary>
+    public static int Navigate(BattleState battle, ReadOnlySpan<int> order, int current, int direction)
+    {
+        int selected = current, best = 0xffffff;
+        var origin = battle[current].Position;
+        int ox = unchecked((ushort)(long)Math.Floor(origin.X * 64)), oz = unchecked((ushort)(long)Math.Floor(origin.Z * 64));
+        for (int index = 0; index < Math.Min(order.Length, BattleState.SlotCount); index++)
+        {
+            int candidate = order[index]; if (candidate < 0 || candidate == current) continue;
+            if (candidate >= BattleState.SlotCount) return -1;
+            var position = battle[candidate].Position;
+            int dx = unchecked((ushort)(long)Math.Floor(position.X * 64)) - ox, dz = unchecked((ushort)(long)Math.Floor(position.Z * 64)) - oz;
+            int ax = Math.Abs(dx), az = Math.Abs(dz); bool below = az * 1024 < ax * 1023, above = ax * 1024 < az * 1023, zero = dx == 0 && dz == 0;
+            bool sector = direction switch
+            {
+                0 => zero || dx >= 0 && dz >= 0 && below || dx >= 0 && dz < 0 && !above,
+                1 => dx >= 0 && dz < 0 && above || dx < 0 && dz < 0 && !below,
+                2 => dx < 0 && dz >= 0 && !above || dx < 0 && dz < 0 && below,
+                3 => dx >= 0 && dz >= 0 && !below && !zero || dx < 0 && dz >= 0 && above,
+                _ => false
+            };
+            if (!sector) continue;
+            int distance = unchecked(dx * dx + dz * dz);
+            if (distance < best) { best = distance; selected = candidate; }
+        }
+        return selected;
     }
 }

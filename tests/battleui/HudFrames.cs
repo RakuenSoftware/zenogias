@@ -27,7 +27,7 @@ internal static class HudFrames
             var party = new BattleHudMember[3]; var characters = new[] { -1, -1, -1 };
             int turn = item.TryGetProperty("turn", out var tu) ? tu.GetInt32() : -1;
             var skip = item.TryGetProperty("skip", out var sk) ? sk.EnumerateArray().Select(e => e.GetString()!).ToHashSet() : new HashSet<string>();
-            var techniques = new BattleHudTechniques[3]; var options = new BattleHudOptions[3];
+            var techniques = new BattleHudTechniques[3]; var options = new BattleHudOptions[3]; var ammunition = new (int, int, int, int)[3];
             int index = 0; var mappings = new int[3][]; var enabled = new int[3]; GearCommandPanel? turnPanel = null;
             foreach (var m in item.GetProperty("party").EnumerateArray())
             {
@@ -57,6 +57,16 @@ internal static class HudFrames
                     techniques[index] = new(I("character"), mounted, mounted ? I("gear_chi") : I("chi"), mounted ? bank.GearAttacks(gearId) : bank.CharacterAttacks(I("character")),
                         I("loadout", I("character")), gearId, I("ep"), I("max_ep"), I("ether"), disc.DirectoryFile(35, mounted ? 0 : -1));
                     options[index] = new(I("options"), I("disabled"), gearId, bank.GearAttacks(gearId), disc.DirectoryFile(35, 1));
+                }
+                if (m.TryGetProperty("ammo", out var am))
+                {
+                    int Count(int id) => id != 0 && am[2].TryGetProperty(id.ToString(), out var c) ? c.GetInt32() : 0;
+                    int first = am[0].GetInt32(), third = am[1].GetInt32();
+                    ammunition[index] = (first, Count(first), third, Count(third));
+                    // 800802c0..800804e8 (XenogearsCombatRules.CommandTable): character 4's entries 0 and 2 are disabled while its
+                    // first / third loaded ammunition's count is 0.
+                    if (Count(first) == 0) enabled[index] |= 0x8000;
+                    if (Count(third) == 0) enabled[index] |= 0x8000 >> 2;
                 }
                 party[index] = new(true, I("character"), mounted, mounted ? 2 : 1, I("hp"), I("max_hp"), I("ap_stock"), I("fuel"), I("max_fuel", 1), I("readiness"), I("saved", 100), I("status7c"), I("status84"), I("status86"),
                     State: index == turn ? 1 : 0, Commanding: index == turn);
@@ -147,7 +157,13 @@ internal static class HudFrames
                     if (step.TryGetProperty("panel", out var shown))
                         frame.Cockpit.Set(shown.GetInt32() != 0, step.GetProperty("decorated").GetInt32() != 0, party[turn].Fuel, party[turn].MaxFuel);
                     if (step.TryGetProperty("buffer", out var buffer) && buffer.GetInt32() != frame.Buffer) throw new InvalidDataException($"{name}: buffer index ours={frame.Buffer} retail={buffer.GetInt32()}.");
-                    if (step.TryGetProperty("lists", out var events)) foreach (var e in events.EnumerateArray()) List(frame.Lists, e, mode, places, counts, techniques, options);
+                    if (step.TryGetProperty("lists", out var events)) foreach (var e in events.EnumerateArray()) List(frame, e, mode, places, counts, techniques, options, ammunition[turn]);
+                    // work2 + c6h and the arrows' flags as the turn step left them.
+                    if (step.TryGetProperty("arrows_on", out var on))
+                    {
+                        frame.Arrows.Enable(on.GetInt32() != 0); int d = 0;
+                        foreach (var flag in step.GetProperty("arrows").EnumerateArray()) frame.Arrows.Show(d++, flag.GetInt32() != 0);
+                    }
                     // work2 + cbh also gates the command-area gauge.
                     var now = party.Select((m, i) => i == turn ? m with { Commanding = open } : m).ToArray();
                     frame.Draw(now, mode, hidden); frame.Tick(); frame.Tick(); party = now;
@@ -179,11 +195,17 @@ internal static class HudFrames
     }
 
     /// <summary>One list routine the oracle's turn frame ran (retail_hud_frames.LIST_EVENTS), made on <paramref name="lists"/>.</summary>
-    private static void List(BattleHudLists lists, JsonElement e, int mode, int[] places, int[] counts, BattleHudTechniques[]? techniques, BattleHudOptions[]? options)
+    private static void List(BattleHudFrame frame, JsonElement e, int mode, int[] places, int[] counts, BattleHudTechniques[]? techniques, BattleHudOptions[]? options, (int, int, int, int) ammunition)
     {
         int A(int i) => e[i].GetInt32();
+        var lists = frame.Lists;
         switch (e[0].GetString())
         {
+            case "arrows": frame.Arrows.Build(frame.Buffer); break;
+            case "reshow": lists.Reshow(A(1), A(2)); break;
+            case "ammo": { var (f, fc, t, tc) = ammunition; lists.Ammunition(f, fc, t, tc, mode); break; }
+            case "ammo-shown": lists.ShowAmmunition(); break;
+            case "ammo-hide": lists.HideAmmunition(A(1) != 0); break;
             case "window": lists.Window(A(1), A(2), A(3), A(4), A(5), mode); break;
             case "close": lists.Close(A(1)); break;
             case "hide": lists.Hide(); break;

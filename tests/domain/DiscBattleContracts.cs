@@ -152,18 +152,28 @@ internal static class DiscBattleContracts
             var callers = new System.Diagnostics.StackTrace(1, false).GetFrames().Select(frame => frame.GetMethod()).Where(method => method != null && method.Name is not ("NextRandom" or "NextSeed")).Take(4).Select(method => method!.DeclaringType?.Name + "." + method.Name);
             randomTrace.WriteLine($"R t={ticks} v={(seed >> 16) & 0x7fff} {string.Join(" < ", callers)}");
         };
-        for (; ticks < 36000; ticks++)
+        // The battle's one clock: each iteration is a drawn frame; its update passes catch up the blanks the previous frame took.
+        var clock = new Xeno.Battle.BattleFrameClock();
+        if (encounter.Event is { } clocked) clocked.ClockCountsWaits = true;
+        // The frame's end: the HUD ticks (8008a9c0 -> 8008a3ec count the event's OP2B waits down in HUD mode 2), then the
+        // frame's elapsed blanks.
+        void EndFrame()
+        {
+            if (encounter.Event is { } waits && state.Script is { CameraMode: 2 }) for (int tick = 0; tick < clock.HudTicks; tick++) waits.Tick();
+            clock.End(Xeno.Battle.BattleFrameCost.Elapsed(state));
+        }
+        for (; ticks < 36000; ticks++, EndFrame())
         {
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
             if (drawing?.Vm.ScreenWarp != null) { drawing.Vm.HoldFrame(); warpFrames++; continue; }
             // Then the battle frame the warp stopped goes on (the rest of the effect tasks and of the playback's frame).
-            if (drawing?.Vm.FrameHeld == true) { drawing.Frame(); continue; }
+            if (drawing?.Vm.FrameHeld == true) { drawing.Frame(clock, drawing.UpdateCamera); continue; }
             if (host != null)
             {
                 host.Frame();
                 try
                 {
-                    if (encounter.AdvanceEvent()) { drawing?.Frame(); if ((ticks & 1) == 0) drawing?.UpdateCamera(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
+                    if (encounter.AdvanceEvent()) { drawing?.Frame(clock, drawing.UpdateCamera); drawing?.UpdateCamera(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
                 }
                 catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
                 catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
@@ -260,7 +270,7 @@ internal static class DiscBattleContracts
             if (drawing != null)
             {
                 long before = playback.Completed;
-                try { drawing.Frame(); if ((ticks & 1) == 0) drawing.UpdateCamera(); if (drawing.Gears?.Controllers[Xeno.Battle.BattleGears.AbilitySlot] != null) abilityGearFrames++; } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; } catch (Xeno.Battle.GearProgramException error) { stop = error.Message; break; }
+                try { drawing.Frame(clock, drawing.UpdateCamera); drawing.UpdateCamera(); if (drawing.Gears?.Controllers[Xeno.Battle.BattleGears.AbilitySlot] != null) abilityGearFrames++; } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; } catch (Xeno.Battle.GearProgramException error) { stop = error.Message; break; }
                 if (playback.Completed != before) receipts++;
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;

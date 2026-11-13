@@ -67,6 +67,7 @@ public partial class TitleLoop : Node
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
         FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
+        DropDiscBattleEntry();
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
     }
     /// <summary>The copy install's root (disc1/, disc2/; --disc-root=PATH).</summary>
@@ -112,6 +113,7 @@ public partial class TitleLoop : Node
         if ((id & 0x3fff) != WorldMapField)
         {
             FieldId = id & 0x3fff;
+            FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1), FieldId); // decoded while the scene changes
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
             return;
         }
@@ -176,8 +178,9 @@ public partial class TitleLoop : Node
         {
             try
             {
-                SceneTickAccumulator += delta * SceneTickHz;
-                while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscBattle)) { SceneTickAccumulator -= 1; DiscBattle!.Tick(SourceButtons()); }
+                // The battle clock counts vertical blanks; each drawn battle frame lasts its own count of them (BattleFrameClock).
+                SceneTickAccumulator += delta * VblankHz;
+                while (!Paused && !GetTree().Paused && IsInstanceValid(DiscBattle) && SceneTickAccumulator >= DiscBattle!.FrameVblanks - .000001) { SceneTickAccumulator -= DiscBattle.FrameVblanks; DiscBattle.Tick(SourceButtons()); }
             }
             catch (Exception error) { GD.PrintErr(error.ToString()); FieldFailed("Disc battle tick failed: " + error.Message); }
             return;

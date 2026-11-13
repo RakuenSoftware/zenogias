@@ -22,6 +22,9 @@ public sealed class MeshGroup
     /// <summary>The normal the GTE lights each vertex by when the model is drawn lit (x, y, z per vertex, converted axes, 4096 =
     /// 1, lengths as retail keeps them): a Gouraud record's vertex normal, else its face normal (<see cref="FieldModelMeshes.FaceNormal"/>).</summary>
     public List<double> LightNormals = new();
+    /// <summary>Per vertex, the corners of the primitive it belongs to (four x, y, z in engine units; a triangle repeats its
+    /// third): the ordering table places the whole primitive from them (FieldScene's "order_corners").</summary>
+    public List<double> OrderCorners = new();
     /// <summary>Records a column-1 object relights every frame (0..3, 8, 9 of a lit build; see FieldModelMeshes.Build): drawn
     /// shaded by the scene's vertex light over <see cref="LightNormals"/>, their colours being what the light multiplies (1 on a
     /// textured record: NCS / NCT give IR' / 16 as the packet colour; primitive colour / 510 on an untextured one: NCCS / NCCT
@@ -103,9 +106,14 @@ public static class FieldModelMeshes
             // Reflecting y reverses winding; negating x and z keeps the source face's front.
             return [-nx, ny, -nz];
         }
-        void AddVertex(MeshGroup group, int vertex)
+        void AddVertex(MeshGroup group, int vertex, FieldPrimitive primitive)
         {
             group.Vertices.Add(block.Vertices[vertex * 3] / 64.0); group.Vertices.Add(-block.Vertices[vertex * 3 + 1] / 64.0); group.Vertices.Add(block.Vertices[vertex * 3 + 2] / 64.0);
+            for (int corner = 0; corner < 4; corner++)
+            {
+                int at = primitive.Index(Math.Min(corner, primitive.Corners - 1));
+                group.OrderCorners.Add(block.Vertices[at * 3] / 64.0); group.OrderCorners.Add(-block.Vertices[at * 3 + 1] / 64.0); group.OrderCorners.Add(block.Vertices[at * 3 + 2] / 64.0);
+            }
             for (int shape = 0; shape < shapes; shape++) { var values = morphValues[shape]; group.Morphs[shape].Add(values[vertex * 3]); group.Morphs[shape].Add(values[vertex * 3 + 1]); group.Morphs[shape].Add(values[vertex * 3 + 2]); }
         }
         bool AddNormal(MeshGroup group, int vertex)
@@ -119,16 +127,16 @@ public static class FieldModelMeshes
             if (primitive.Environment)
             {
                 int status = Relocate(primitive.TexturePage, textureOrigin);
-                var group = Group(textures.Page(status, primitive.Clut, (0, 0, 128, 128)), "opaque", 1.0, true, lighting != null);
+                var group = Group(fullPages ? textures.Page(status, primitive.Clut, (0, 0, 128, 128)) : textures.PageName(status, primitive.Clut, (0, 0, 128, 128)), "opaque", 1.0, true, lighting != null);
                 var flat = FlatNormal(primitive);
                 for (int corner = 0; corner < 3; corner++)
                 {
-                    int vertex = primitive.Index(corner); AddVertex(group, vertex);
+                    int vertex = primitive.Index(corner); AddVertex(group, vertex, primitive);
                     if (!AddNormal(group, vertex)) group.Normals.AddRange(flat);
                     group.EnvironmentNormals!.Add(block.Normals[vertex * 3] / 4096.0); group.EnvironmentNormals.Add(-block.Normals[vertex * 3 + 1] / 4096.0); group.EnvironmentNormals.Add(block.Normals[vertex * 3 + 2] / 4096.0);
                     // A zero view normal samples texel (0x40, 0x40) of the 128-texel map.
                     group.LightNormals.AddRange([0, 0, 0]);
-                    group.Uv.Add(64.5 / 128); group.Uv.Add(64.5 / 128);
+                    group.Uv.Add(64.0 / 128); group.Uv.Add(64.0 / 128);
                     group.Colors.AddRange([1, 1, 1, 1]);
                 }
                 continue;
@@ -143,7 +151,8 @@ public static class FieldModelMeshes
             }
             else { left = top = 0; width = height = 1; }
             if (fullPages) { left = top = 0; width = height = 256; }
-            string texture = primitive.Textured ? textures.Page(page, primitive.Clut, (left, top, width, height)) : "";
+            // Packed models (all but whole-page ones) only name their rectangles here: Pack decodes them into the atlas.
+            string texture = !primitive.Textured ? "" : fullPages ? textures.Page(page, primitive.Clut, (left, top, width, height)) : textures.PageName(page, primitive.Clut, (left, top, width, height));
             int blendMode = primitive.SemiTransparent ? page >> 5 & 3 : -1;
             string blend = blendMode < 0 ? "opaque" : BlendNames[blendMode];
             // Mode 3 adds a quarter of the source: a textured group carries it as its opacity (the add blend scales the source by
@@ -171,11 +180,12 @@ public static class FieldModelMeshes
             var face = gouraud ? default : FaceNormal(block.Vertices, primitive.I0, primitive.I1, primitive.I2);
             foreach (int corner in order)
             {
-                int vertex = primitive.Index(corner); AddVertex(target, vertex);
+                int vertex = primitive.Index(corner); AddVertex(target, vertex, primitive);
                 if (gouraud) target.LightNormals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
                 else target.LightNormals.AddRange([face.X / 4096.0, -face.Y / 4096.0, face.Z / 4096.0]);
                 if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
-                if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((u - left + 0.5) / width); target.Uv.Add((v - top + 0.5) / height); }
+                // The packet's own texel coordinates (texel u at u / width): the scenes address them as the GPU does (FieldScene.SetAffineTextures).
+                if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((double)(u - left) / width); target.Uv.Add((double)(v - top) / height); }
                 else { target.Uv.Add(0); target.Uv.Add(0); }
                 if (lighting != null && (primitive.MeshType & 2) != 0 && !raw && !matrixLit)
                 {
@@ -241,7 +251,7 @@ public static class FieldModelMeshes
                 positions.Add((key, x + 8, y + 8, w, h)); regions.Add(new(u, v, w, h, x, y)); x += w + 16; row = Math.Max(row, h + 16);
             }
             int height = 1 << BitLength(Math.Max(1, y + row - 1));
-            string atlas = textures.Atlas(status, clut, new(width, height, regions.ToArray()));
+            string atlas = textures.Atlas(status, clut, new(width, height, regions.ToArray()), regionPictures: false);
             foreach (var (key, px, py, w, h) in positions) packed[key] = (atlas, px, py, w, h, width, height);
         }
         foreach (var block in model.Blocks)
@@ -258,7 +268,7 @@ public static class FieldModelMeshes
                 }
                 var key = (group.Texture, group.Blend, group.Opacity, group.Cull, group.EnvironmentNormals != null, group.Unshaded, group.DepthCued, group.MatrixLit);
                 if (!lookup.TryGetValue(key, out var target)) { lookup[key] = group; merged.Add(group); continue; }
-                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.LightNormals.AddRange(group.LightNormals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
+                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.LightNormals.AddRange(group.LightNormals); target.OrderCorners.AddRange(group.OrderCorners); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
                 if (group.EnvironmentNormals != null) target.EnvironmentNormals!.AddRange(group.EnvironmentNormals);
                 for (int shape = 0; shape < target.Morphs.Count && shape < group.Morphs.Count; shape++) target.Morphs[shape].AddRange(group.Morphs[shape]);
             }

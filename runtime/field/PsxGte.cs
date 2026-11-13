@@ -17,6 +17,8 @@ public static class PsxGte
     public static GteMatrix CompMatrix(in GteMatrix m0, in GteMatrix m1) { BattlingMath.Compose(B(m0), B(m1), out var m); return G(m); }
     /// <summary>MulMatrix 80049bdc (the result replaces the second argument): m0.R * m1.R, m1's translation kept.</summary>
     public static GteMatrix MulMatrix(in GteMatrix m0, in GteMatrix m1) => CompMatrix(m0 with { TX = 0, TY = 0, TZ = 0 }, m1 with { TX = 0, TY = 0, TZ = 0 }) with { TX = m1.TX, TY = m1.TY, TZ = m1.TZ };
+    /// <summary>ScaleMatrixL 8004974c: row i times scale i (the translation kept).</summary>
+    public static GteMatrix ScaleMatrixRows(in GteMatrix m, int x, int y, int z) { var b = B(m); BattlingMath.ScaleMatrixRows(ref b, x, y, z); return G(b); }
     public static GteMatrix ScaleMatrix(in GteMatrix m, int x, int y, int z) { var b = B(m); BattlingMath.ScaleMatrix(ref b, x, y, z); return G(b); }
     /// <summary>8004a54c (MVMVA RT*V0+TR, sf=1, lm=0): the point's IR1..IR3, each saturated to s16 (the SVECTOR it stores).</summary>
     public static (short X, short Y, short Z) RotTransShort(in GteMatrix m, int x, int y, int z)

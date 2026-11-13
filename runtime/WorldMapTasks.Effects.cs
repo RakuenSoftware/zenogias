@@ -2,6 +2,7 @@ using System;
 using System.Collections.Generic;
 using Godot;
 using Wol.Engine.World;
+using Xeno.Battling;
 using Xeno.Disc;
 
 namespace Xeno;
@@ -55,6 +56,82 @@ public sealed partial class WorldMapTasks
         }
         if (_particlePolygons.Count == 0) { _scene.HideScreenPolygons(EffectsKey); return; }
         if (_scene.ShowScreenPolygons(EffectsKey, _particlePolygons) != Error.Ok) throw new InvalidOperationException("The map's particles could not be drawn.");
+    }
+
+    private readonly Dictionary<(int Page, int Clut), ImageTexture> _quadPages = new();
+    private readonly Dictionary<string, List<ScreenPolygon>> _quadPolygons = new();
+
+    /// <summary>The page a draw word names (abr bits masked) through the CLUT word <paramref name="clut"/>.</summary>
+    private ImageTexture QuadPage(int page, int clut)
+    {
+        page &= ~0x60;
+        if (_quadPages.TryGetValue((page, clut), out var known)) return known;
+        var vram = WorldMapScene.LoadVram(_music.Sound.Disc, _map);
+        var decoded = vram.DecodePage(page, clut);
+        using var image = Image.CreateFromData(decoded.Width, decoded.Height, false, Image.Format.Rgba8, decoded.Pixels);
+        return _quadPages[(page, clut)] = ImageTexture.CreateFromImage(image);
+    }
+
+    /// <summary>A map draw's linked primitives (<see cref="WorldMapQuad"/>, in the GPU's order) at their depth under
+    /// <paramref name="key"/>, projected with the GTE offset y <paramref name="centreY"/>: texels from the record's VRAM through
+    /// each primitive's CLUT, modulated by its colour (0x80 leaves them); a semi-transparent one blends by its draw word's abr
+    /// (0 half, 1 add, 2 subtract, 3 add a quarter), an opaque one replaces the frame where its texel is not 0.</summary>
+    private void PresentQuads(string key, IReadOnlyList<WorldMapQuad> quads, int centreY)
+    {
+        if (!_quadPolygons.TryGetValue(key, out var polygons)) _quadPolygons[key] = polygons = new();
+        polygons.Clear();
+        foreach (var k in quads) polygons.Add(QuadPolygon(k, centreY));
+        if (polygons.Count == 0) { _scene.HideScreenPolygons(key); return; }
+        if (_scene.ShowScreenPolygons(key, polygons) != Error.Ok) throw new InvalidOperationException($"The map's {key} could not be drawn.");
+    }
+
+    private Vector2 QuadScreen(int x, int y, int centreY) => new(x - WorldMapParticleDraw.OffsetX + SceneCentreX, y - centreY + _shownCentre);
+
+    /// <summary>One <see cref="WorldMapQuad"/> as the scene draws it (see <see cref="PresentQuads"/>).</summary>
+    private ScreenPolygon QuadPolygon(in WorldMapQuad k, int centreY)
+    {
+        var texture = QuadPage(k.Page, k.Clut); float width = texture.GetWidth(), height = texture.GetHeight();
+        // The packet's own texel coordinates (texel u at u / width): the scene addresses them as the GPU does (SetAffineTextures).
+        Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
+        var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
+        var blend = CanvasItemMaterial.BlendModeEnum.Mix;
+        if (k.SemiTransparent)
+        {
+            int abr = k.Page >> 5 & 3; float strength;
+            (blend, strength) = abr switch { 1 => (CanvasItemMaterial.BlendModeEnum.Add, 1f), 2 => (CanvasItemMaterial.BlendModeEnum.Sub, 1f), 3 => (CanvasItemMaterial.BlendModeEnum.Add, .25f), _ => (CanvasItemMaterial.BlendModeEnum.Mix, .5f) };
+            tint = abr == 0 ? new Color(tint.R, tint.G, tint.B, strength) : new Color(tint.R * strength, tint.G * strength, tint.B * strength);
+        }
+        return new ScreenPolygon(texture, [QuadScreen(k.X0, k.Y0, centreY), QuadScreen(k.X1, k.Y1, centreY), QuadScreen(k.X2, k.Y2, centreY), QuadScreen(k.X3, k.Y3, centreY)],
+            [Texel(k.Uv0), Texel(k.Uv1), Texel(k.Uv2), Texel(k.Uv3)], [tint, tint, tint, tint], k.Depth / 64f, blend);
+    }
+
+    /// <summary>One opaque <see cref="WorldMapGouraudQuad"/>: untextured, its corner colours (0xBBGGRR) interpolated; an
+    /// untextured polygon shows its colour itself (texel 1).</summary>
+    private ScreenPolygon GouraudPolygon(in WorldMapGouraudQuad k, int centreY)
+    {
+        static Color C(uint bgr) => new((bgr & 0xff) / 255f, (bgr >> 8 & 0xff) / 255f, (bgr >> 16 & 0xff) / 255f);
+        return new ScreenPolygon(null, [QuadScreen(k.X0, k.Y0, centreY), QuadScreen(k.X1, k.Y1, centreY), QuadScreen(k.X2, k.Y2, centreY), QuadScreen(k.X3, k.Y3, centreY)],
+            [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [C(k.C0), C(k.C1), C(k.C2), C(k.C3)], k.Depth / 64f);
+    }
+
+    private const string SkyKey = "worldmap.sky";
+    private readonly List<WorldMapGouraudQuad> _skyBands = new();
+    private readonly List<WorldMapQuad> _skyHorizon = new();
+
+    /// <summary>The sky of a draw task that links it (80073b04 then 800737ec, <see cref="WorldMapSky"/>), in the GPU's order:
+    /// the far slot first; within a slot the packet linked last first (the gradient after the horizon, 80071b50 / 80071b58).
+    /// The horizon goes through its 128-texel texture window (<see cref="WorldMapSky.Windowed"/>).</summary>
+    private void PresentSky(in BattlingMatrix view, int yaw, int centreY)
+    {
+        int h = _map.Program.Projection; var cue = WorldMapTrees.Cue(_map);
+        WorldMapSky.Horizon(_map.Program, view, yaw, h, centreY, cue, _skyHorizon);
+        WorldMapSky.Gradient(_map.Program, view, yaw, h, centreY, cue, _skyBands);
+        var linked = new List<(int Slot, int Order, ScreenPolygon Polygon)>(); int order = 0;
+        foreach (var quad in _skyHorizon) { foreach (var part in WorldMapSky.Windowed(quad)) linked.Add(((quad.Depth >> 2) >> WorldMapSky.Shift, order, QuadPolygon(part, centreY))); order++; }
+        foreach (var band in _skyBands) linked.Add(((band.Depth >> 2) >> WorldMapSky.Shift, order++, GouraudPolygon(band, centreY)));
+        linked.Sort((a, b) => a.Slot != b.Slot ? b.Slot.CompareTo(a.Slot) : b.Order.CompareTo(a.Order));
+        if (linked.Count == 0) { _scene.HideScreenPolygons(SkyKey); return; }
+        if (_scene.ShowScreenPolygons(SkyKey, linked.ConvertAll(item => item.Polygon)) != Error.Ok) throw new InvalidOperationException("The map's sky could not be drawn.");
     }
 
     private readonly List<WorldMapParticlePacket> _cutscenePackets = new();
@@ -154,6 +231,7 @@ public sealed partial class WorldMapTasks
         var camera = _owner.Camera ?? throw new InvalidOperationException("The map camera is presented before its tasks start.");
         ShowView(camera.Target, camera.Camera, camera.Pitch, camera.Yaw, camera.DrawForm);
         ShowCentre(_owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
+        PresentTerrain(camera.View, camera.Target[0], camera.Target[2], _owner.Surface.Clock, _owner.ScreenOffset?.ProjectedY ?? SceneCentreY);
     }
 
     private int _shownCentre = SceneCentreY;

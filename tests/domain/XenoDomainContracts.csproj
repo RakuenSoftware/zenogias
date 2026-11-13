@@ -146,9 +146,17 @@
     <Compile Include="WorldMapGearContracts.cs" />
     <Compile Include="WorldMapPartsContracts.cs" />
     <Compile Include="WorldMapShipSequenceContracts.cs" />
+    <Compile Include="WorldMapLandmarkCullContracts.cs" />
+    <Compile Include="WorldMapCylinderReachContracts.cs" />
     <Compile Include="WorldMapCutsceneContracts.cs" />
     <Compile Include="WorldMapSeaContracts.cs" />
+    <Compile Include="WorldMapCloudsContracts.cs" />
+    <Compile Include="WorldMapSkyContracts.cs" />
     <Compile Include="WorldMapSeaObjectsContracts.cs" />
+    <Compile Include="WorldMapShadowsContracts.cs" />
+    <Compile Include="WorldMapFaderContracts.cs" />
+    <Compile Include="WorldMapTreesContracts.cs" />
+    <Compile Include="WorldMapTerrainContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
     <Compile Include="NewGameContracts.cs" />
     <Compile Include="../../runtime/XenoNewGame.cs" />

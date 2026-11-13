@@ -40,6 +40,9 @@ public partial class WorldMapView : Node3D
         using var document = content["document"].AsGodotDictionary(); using var textures = content["textures"].AsGodotDictionary();
         Field = new FieldScene { AdditiveHighlightLimit = 4, MirrorView = XenoHandedness.MirrorView }; AddChild(Field);   // retail's view is a proper rotation of the draw space (x, y, -z): see XenoHandedness
         var result = Field.LoadField(document, textures); if (result != Error.Ok) { _loop.FieldFailed("Cannot construct the world map: " + result); return; }
+        // The GPU textures every polygon affinely on the 320 x 224 frame (no perspective correction), sampling each pixel once
+        // at its integer point; the scene's 224-line frame spans the picture (the map's 216 lines at its top).
+        if (Field.SetAffineTextures(new Vector2I(320, 224)) != Error.Ok) { _loop.FieldFailed("The world map's texture addressing was refused."); return; }
         Field.ControlEnabled = true;
         if (Field.ScreenLayer == null) Field.CreateScreenLayer();
         Compass = FieldCompass.Install(Field, document, textures); Minimap = WorldMapMinimap.Install(Field, document, textures, () => World);

@@ -54,6 +54,9 @@ public sealed class WorldMapPackage
     private byte[] _cells = [];
     /// <summary>The raw terrain b+9 (256 chunks of 2048 bytes) as the program reads it through the chunk table 8009c184.</summary>
     private byte[] _terrain = [];
+    /// <summary>One chunk of the raw terrain (2048 bytes: four 9x9 tiles of vertex words at 0x144 steps, then the materials), as
+    /// the chunk table 8009c184 points the draws at it.</summary>
+    public ReadOnlySpan<byte> TerrainChunk(int chunk) => _terrain.AsSpan(chunk * 2048, 2048);
     private readonly int[] _originX = new int[16], _originZ = new int[16], _normalX = new int[16], _normalZ = new int[16];
     private readonly int[] _slideX = new int[16], _slideZ = new int[16];
     private readonly bool[] _passable = new bool[8 * 8];
@@ -92,13 +95,12 @@ public sealed class WorldMapPackage
         return disc.File(index);
     }
 
-    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order. +0x18 "effects" is
-    /// the emitter table (<see cref="WorldMapEffects"/>).</summary>
-    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "section_14", "effects", "names", "section_20", "section_24", "section_28"];
+    /// <summary>Metadata: count word 0x1a, 26 section offsets and the end offset; sections in header order. +0x14 "trees" is
+    /// the tree table [8009c7ec] (<see cref="WorldMapTrees"/>), +0x18 "effects" the emitter table (<see cref="WorldMapEffects"/>).</summary>
+    private static readonly string[] SectionNames = ["tables", "models", "collision", "placements", "trees", "effects", "names", "section_20", "section_24", "section_28"];
     /// <summary>Sections whose consumer is not established; reading them is refused.</summary>
     public static readonly IReadOnlyDictionary<string, string> Unconverted = new Dictionary<string, string>
     {
-        ["section_14"] = "+0x14 (0x6800 bytes, read at 0x80085f5c/0x800862d8): content not identified",
         ["section_20"] = "+0x20 (read at 0x80074e5c): content not identified",
         ["section_24"] = "+0x24 (read at 0x80075034): content not identified",
         ["section_28"] = "+0x28: no reader identified",
@@ -384,6 +386,16 @@ public sealed class WorldMapPackage
             int height = (-(normal.X * (px - qx)) - normal.Z * pz) / normal.Y + qy;
             return height << 3;
         }
+    }
+
+    /// <summary>80093740(out, x, z): the unit normal of the terrain's cell triangle under the point (x, z in 20.12): the same
+    /// triangle as <see cref="GroundHeight"/>, edges 0x10 (80093788..80093930), OuterProduct0 8004a4d8, VectorNormal 80048d7c.</summary>
+    public BattlingDirection GroundNormal(int x, int z)
+    {
+        Program.ExpectGroundHeight();
+        int at = VertexAt(x, z);
+        int h0 = (sbyte)_terrain[at], h1 = (sbyte)_terrain[at + 4], h2 = (sbyte)_terrain[at + 0x24], h3 = (sbyte)_terrain[at + 0x28];
+        return TriangleNormal(x, z, (_terrain[at + 1] & 0x80) != 0, h0, h1, h2, h3, 0x10);
     }
 
     /// <summary>The signed height byte of the point's vertex word (80093660 then lb: the byte the camera's distance choice

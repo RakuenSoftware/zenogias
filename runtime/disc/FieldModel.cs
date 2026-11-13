@@ -28,6 +28,10 @@ public sealed class FieldModelBlock
     public required bool SeparateNormals { get; init; }
     public required FieldMorph[] Morphs { get; init; }
     public required FieldPrimitive[] Primitives { get; init; }
+    /// <summary>Header +0x20 / +0x28 (x, y, z s16 each): the block's least and greatest corner, as the column setup
+    /// 800aa9dc reads them for the object pass's screen test 800aaa74.</summary>
+    public (short X, short Y, short Z) BoundMin { get; init; }
+    public (short X, short Y, short Z) BoundMax { get; init; }
     public int VertexCount => Vertices.Length / 3;
 }
 
@@ -156,6 +160,7 @@ public static class FieldModelDecoder
         if (primitives.Count != primitiveCount) throw new InvalidDataException($"mesh records hold {primitives.Count} primitives; the header says {primitiveCount}.");
         var normals = new short[(maxNormal + 1) * 3];
         for (int index = 0; index <= maxNormal; index++) for (int axis = 0; axis < 3; axis++) normals[index * 3 + axis] = S16(normalsAt + index * 8 + axis * 2);
-        return new() { Flags = flags, Vertices = vertices, Normals = normals, SeparateNormals = separateNormals, Morphs = morphs.ToArray(), Primitives = primitives.ToArray() };
+        return new() { Flags = flags, Vertices = vertices, Normals = normals, SeparateNormals = separateNormals, Morphs = morphs.ToArray(), Primitives = primitives.ToArray(),
+            BoundMin = (S16(header + 0x20), S16(header + 0x22), S16(header + 0x24)), BoundMax = (S16(header + 0x28), S16(header + 0x2a), S16(header + 0x2c)) };
     }
 }

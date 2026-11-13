@@ -137,6 +137,8 @@ public sealed class BattleHudFrame
     /// <summary>The Item list (<see cref="BattleHudLists"/>): its pools by 80073f08 (modes 1 and 2), its primitives by 800745ec
     /// (mode 1), its windows in 80073fb8's loop.</summary>
     public BattleHudLists Lists { get; }
+    /// <summary>The target arrows (<see cref="BattleHudArrows"/>), 80074d4c in HUD mode 1 after the lists.</summary>
+    public BattleHudArrows Arrows { get; } = new();
     /// <summary>800ccb34: the frame's buffer index, flipped after each frame as the battle loop does.</summary>
     public int Buffer { get; private set; }
 
@@ -345,6 +347,7 @@ public sealed class BattleHudFrame
         Labels?.LinkLabels(Table, HudEntry);
         Deathblow?.Link(Table, HudEntry);
         Lists.Link(Table, HudEntry);
+        Arrows.Link(Table, HudEntry);
         DrawModes(party, mode);
         Cockpit.Link(Table, HudEntry);
         return Table;

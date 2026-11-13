@@ -28,13 +28,18 @@ internal static class WorldMapGearContracts
             string name = c.GetProperty("name").GetString()!; cases++;
             if (name == "foot") frames += Foot(map, rules, c, ref parked);
             else if (name == "reboard") frames += Reboard(map, rules, c, ref boardFrame, ref riseFrames);
-            else if (c.TryGetProperty("steps", out _)) frames += Script(map, rules, c, stats);
+            else if (c.TryGetProperty("steps", out _))
+            {
+                // A case on another configuration (its own "configuration") runs on that record's map.
+                var own = c.TryGetProperty("configuration", out var other) ? WorldMapPackage.Load(set, 1, other.GetInt32()) : map;
+                frames += Script(own, own.Controls ?? throw new Exception("The installed map has no control rules."), c, stats);
+            }
             else throw new Exception("Unknown Gear case " + name);
         }
         PartySprites(set, map);
         Console.WriteLine($"XENO_WORLDMAP_GEAR_CONTRACT_PASS cases={cases} frames={frames} parked_checks={parked} board_frame={boardFrame} rise_frames={riseFrames}");
         WorldMapPartsContracts.Report();
-        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} refused={string.Join(',', stats.Refused)}");
+        Console.WriteLine($"XENO_WORLDMAP_PARTY_CONTRACT_PASS scripted={stats.Cases} steps={stats.Steps} leader_rows={stats.Leaders} gear_heights={stats.GearHeights} member_rows={stats.Members} gear_rows={stats.Gears} ship_rows={stats.Ships} emitter_checks={stats.Emitters} camera_rows={stats.Cameras} flight_rows={stats.Flights} ship_calls={stats.ShipCalls} shadows={stats.Shadows} refused={string.Join(',', stats.Refused)}");
     }
 
     private static int I(JsonElement row, int index) => row[index].GetInt32();
@@ -56,6 +61,18 @@ internal static class WorldMapGearContracts
             }
             var guest = source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest));
             if (WorldMapProgram.PartySpriteFile(XenoWorld.FieldGuest) != 11) throw new Exception("The guest's map sprite is not directory 0x24 file 11 (800288ec(13)).");
+            // 80071d7c..80071d80: a slot's Gear bank is 800288ec(Gear byte + 0x13), directory 0x24 file byte + 0x11 (the program's
+            // numbering two ahead), the field guest's from its +0xa18 byte like any other character's.
+            if (map.Program.Code(0x80071d80) != 0x24840013) throw new Exception("80071d80 no longer adds 0x13 to the Gear byte.");
+            int gearBanks = 0;
+            for (int gear = 0; gear < 17; gear++)
+            {
+                var data = source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, gear + 0x11);
+                if (data.Length == 0) continue;
+                if (new Xeno.Disc.SpriteBank(data).AnimationCount == 0) throw new Exception($"Disc {disc}: Gear {gear}'s map sprite bank has no animation.");
+                gearBanks++;
+            }
+            line.Append($" disc{disc}_gear_banks={gearBanks}");
             line.Append($" disc{disc}_banks={banks} guest_file=11 guest_is_file0={guest.AsSpan().SequenceEqual(source.DirectoryFile(WorldMapProgram.PartySpriteDirectory, 0))}");
         }
         Console.WriteLine("XENO_WORLDMAP_PARTY_SPRITES_PASS" + line);
@@ -229,7 +246,7 @@ internal static class WorldMapGearContracts
         return count + 1;
     }
 
-    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Leaders, Cameras, Flights, ShipCalls, GearHeights; public readonly System.Collections.Generic.List<string> Refused = new(); }
+    private sealed class ScriptStats { public int Cases, Steps, Members, Gears, Ships, Emitters, Leaders, Cameras, Flights, ShipCalls, GearHeights, Shadows; public readonly System.Collections.Generic.List<string> Refused = new(); }
 
     /// <summary>A scripted case (tests/validate_worldmap_gears.py case()): the party per slot (ids, in-Gear bytes, Gears), the
     /// arrival's Begin (aboard, the leader riding, or the leader on foot), then every step: an on-foot frame runs
@@ -279,6 +296,8 @@ internal static class WorldMapGearContracts
         else if (I(inGear, 0) != 0) owner.BeginGears(world, arrival);
         else owner.BeginFoot(world, arrival);
         if (owner.TravelMode != mode) throw new Exception($"{name}: travel mode {owner.TravelMode}, retail {mode}.");
+        // 80071d6c..80071d98: the set-up loads the guest's Gear bank from its +0xa18 byte (none for 0xff).
+        if (guest >= 0 && gears.TryGetProperty("11", out var guestGear) && owner.CharacterGearByte(world, XenoWorld.FieldGuest) != guestGear.GetInt32()) throw new Exception($"{name}: the guest's Gear byte {owner.CharacterGearByte(world, XenoWorld.FieldGuest):x}, retail {guestGear.GetInt32():x}.");
         // With the camera tasks (slots 9 and 10 after the movers; their inits after the ship's, 80091430 / 80091b54).
         bool camera = c.TryGetProperty("camera", out var withCamera) && withCamera.GetInt32() != 0;
         if (camera) owner.StartCamera(mode, c.GetProperty("heading").GetInt32());
@@ -344,6 +363,11 @@ internal static class WorldMapGearContracts
                 if (Array.IndexOf(groups, group) < 0) continue;
                 if (routine == 0x80089160) emitters[group] = true; else if (routine == 0x800894c8) emitters[group] = false;
             }
+            // 80074794: the ground shadows the movers registered this step, in the runner's order.
+            var retailShadows = f.GetProperty("calls").EnumerateArray().Where(call => call[0].GetInt64() == 0x80074794).Select(call => $"{call[1].GetInt32()}:{call[2].GetInt32()}:{call[3].GetInt32()}").ToList();
+            var ownShadows = owner.Shadows.Take().Select(r => $"{r.Kind}:{r.X}:{r.Z}").ToList();
+            if (!ownShadows.SequenceEqual(retailShadows)) throw new Exception($"{name} step {index} ({kind}): shadows [{string.Join(' ', ownShadows)}], retail [{string.Join(' ', retailShadows)}].");
+            stats.Shadows += ownShadows.Count;
             if (kind == "frame" && nextToggle && ridingBefore) continue;   // riding: the toggle row checks the frame
             Compare(name, index, f, world, owner, rules, map, stats);
             foreach (var (group, on) in emitters)

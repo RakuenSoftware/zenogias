@@ -68,6 +68,14 @@ public partial class FootageDriver : Node
             if (continueSlot > 0 && saveRoot == "") throw new ArgumentException("--continue needs --save-root (the player's own saves are never used).");
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             if (saveRoot != "") loop.SaveRoot = saveRoot;
+            // --load-timings (analysis only): each field opcode's time joins the load report as op_XX (sums per opcode).
+            if (LoadTimings.Enabled && traceFrom < 0)
+                DiscFieldView.InterpreterCreated = vm =>
+                {
+                    var table = (Action<FieldInterpreter>?[])typeof(FieldInterpreter).GetField("_handlers", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(vm)!;
+                    for (int code = 0; code < table.Length; code++)
+                        if (table[code] is { } original) { string name = $"op_{code:x2}"; table[code] = machine => { using var timing = LoadTimings.Measure(name); original(machine); }; }
+                };
             // --trace-ops=FROM-TO (analysis only): every field instruction executed in that tick range, with actor and PC.
             if (traceFrom >= 0)
                 DiscFieldView.InterpreterCreated = vm =>
@@ -107,6 +115,7 @@ public partial class FootageDriver : Node
                         GD.Print($"FOOTAGE slow_frame ms={ms:F1} tick_ms={tickMs:F1} {at} pipelines(canvas,mesh,surface,draw,spec)=" +
                             string.Join(',', p.Select((v, i) => v - pipelines[i])) + $" gc={g[0] - gcs[0]},{g[1] - gcs[1]},{g[2] - gcs[2]}");
                         if (ms > worst) { worst = ms; worstAt = at; }
+                        LoadTimings.Report($"slow_frame tick={tick - 1}"); // --load-timings: what was built in it
                     }
                     pipelines = p; gcs = g;
                 }
@@ -162,7 +171,7 @@ public partial class FootageDriver : Node
     }
 
     /// <summary>--dump-at: every visible drawn node under the tree with its blend, colour and texture (analysis only).</summary>
-    private static void Dump(Node node, int tick)
+    internal static void Dump(Node node, int tick)
     {
         if (node is GeometryInstance3D geometry && geometry.IsVisibleInTree())
         {
@@ -253,14 +262,14 @@ public partial class FootageDriver : Node
     {
         if (_capture == "" || DisplayServer.GetName() == "headless") return;
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
+        using var image = ViewportCapture.Take(GetViewport());
         string path = $"{_capture}-{++_captures:d4}-{what}.png";
         image.SavePng(path); GD.Print($"FOOTAGE capture {path} frame={(IsInstanceValid(_counted) ? _counted!.Host.DialogueFrames - 1 : -1)}");
         if (_bare && IsInstanceValid(_counted) && _counted!.WindowCanvas is { } canvas)
         {
             canvas.Visible = false;
             await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-            using var bare = GetViewport().GetTexture().GetImage();
+            using var bare = ViewportCapture.Take(GetViewport());
             bare.SavePng(path[..^4] + "-bare.png"); canvas.Visible = true;
         }
     }

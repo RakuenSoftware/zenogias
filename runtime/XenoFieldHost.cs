@@ -149,6 +149,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// 8009e670, the followers 80081a34, a model surface 80084338); never written yet, the plane normal of the actor's
     /// triangle on its layer.</summary>
     private readonly Dictionary<int, (int X, int Y, int Z)> _surfaceNormals = new();
+    public void SurfaceScratch(int y) => World.ScratchPlaceY = y;
     public void SetSurfaceNormal(int actor, (int X, int Y, int Z) normal) => _surfaceNormals[actor] = normal;
     public (int X, int Y, int Z) SurfaceNormal(int actor)
     {
@@ -629,7 +630,10 @@ public sealed partial class XenoFieldHost : IFieldHost
                 bool drawn = (flags & 0x20) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
+        ObjectPassLinks();
         ObjectPassTurns();
+        ObjectPassOrders();
+        ObjectPassBounds();
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
@@ -884,6 +888,17 @@ public sealed partial class XenoFieldHost : IFieldHost
                 float Target(int index) => (short)((warp.Values[index] + (long)warp.Steps[index] * warp.Ticks) >> 16);
                 var grid = new Vector2I(20, 14); const float turn = Mathf.Tau / 4096;
                 error = Scene.PrepareScreenDistortion(grid);
+                // The draw links into one ordering-table slot (800a51b4..800a5580), so the GPU runs it last-linked first: the
+                // 15 moves that save frame lines b0h..e0h to the strip at (3c0h, 0) (800aeb24, 800a54a0..800a5520); grid rows
+                // 0..12 (800a4a44..800a4a7c: frame lines 16 j..16 j + 16) drawn in place 20h lower, 16 j + 20h + wave (row 0's
+                // top fixed at 20h, 800a535c..800a5374; row 12's bottom at f0h, 800a52d8); the move (GP0 80h) of lines 20h..e0h up
+                // to 0 (SetDrawMove 80043e4c, [800b20b4]); last rows 14..16 from the strip at 16 j - 30h + wave (bottom fixed at
+                // e0h, 800a50cc..800a5130). The picture ends where the frame was: offset 0.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(Vector2.Zero);
+                // 800a5378..800a5420: a vertex moves by whole pixels ((rcos(phase) * A) >> 12, floored), the outer columns keep x 0 /
+                // 140h (800a50c0, 800a509c) and the top and bottom rows their lines (pinned border); the tiles sample the copied
+                // frame at whole texels.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionQuantum(new Vector2(1 / 320f, 1 / 224f), true);
                 if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
                 if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
                 break;
@@ -893,6 +908,28 @@ public sealed partial class XenoFieldHost : IFieldHost
             case ScreenWarpChange.Freed: error = Scene.StopScreenDistortion(0, release: true); break;
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion ({change}): the engine refused it ({error}).");
+    }
+
+    private bool _warpDriven;
+    /// <summary>
+    /// 800a4dac's draw after its state step (<see cref="FieldScreenWarp.Frame"/>, from the draw pass 80075638): column i of
+    /// the grid moves by (rcos(800b20b0 + C i) A) &gt;&gt; 12 and row j by (rcos(800b20b2 + D j) B) &gt;&gt; 12 with this frame's
+    /// parameters (high halves) and phases; the scene's wave takes exactly these every frame (whole pixels, the engine's own
+    /// speed stopped). When the distortion has ended (800b2078 clear) the scene's stops.
+    /// </summary>
+    public void ScreenWarpFrame()
+    {
+        var warp = Screen.Warp;
+        if (warp.Active == 0)
+        {
+            if (_warpDriven && Scene.StopScreenDistortion(0) != Error.Ok) throw new InvalidOperationException("Screen distortion: the engine refused to stop it.");
+            _warpDriven = false; return;
+        }
+        const float turn = Mathf.Tau / 4096;
+        var error = Scene.SetScreenDistortionWave(new Vector2I(20, 14), new(warp.High(0) / 320f, warp.High(1) / 224f), new(warp.High(2) * 20 * turn, warp.High(3) * 14 * turn),
+            new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion: the engine refused this frame's wave ({error}).");
+        _warpDriven = true;
     }
 
     public void BackgroundChanged()
@@ -927,6 +964,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) _positions[actor] = (position, node.Position);
+        Actor(actor).ModelPosition = position;   // the drawn object (field entity +4) +0..+8 takes it too (800990e8..80099174)
     }
     /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
     public void FaceDirection(int actor, int direction)

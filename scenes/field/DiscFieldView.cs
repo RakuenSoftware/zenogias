@@ -44,19 +44,22 @@ public partial class DiscFieldView : Node3D
         try
         {
             FieldId = loop.FieldId;
+            LoadTimings.Start();
             var disc = Discs(TitleLoop.DiscRoot).Disc(1);
-            var archive = FieldArchive.Load(disc, FieldId);
-            var data = FieldSceneSource.Load(disc, FieldId, FieldSharedResources.For(disc));
-            var (document, textures) = FieldDiscDocument.Build(data);
+            // The archive was decoded ahead when the destination became known (FieldPreload); the archive is the data's own.
+            var (data, document, textures) = FieldPreload.Take(disc, FieldId); var archive = data.Archive; LoadTimings.Lap("source");
             XenoFieldHost.AddChildActors(document); // the actors the sprite programs' spawned children draw on
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
             // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
-            var loaded = Field.LoadField(document, textures);
+            // The GPU textures every polygon affinely on the 320 x 224 frame (no perspective correction), sampling each pixel
+            // once at its integer point; the frame spans the picture.
+            if (Field.SetAffineTextures(new Vector2I(320, 224)) != Error.Ok) throw new InvalidOperationException("The field's texture addressing was refused.");
+            var loaded = Field.LoadField(document, textures); LoadTimings.Lap("load_field");
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             // The VRAM the loader built stays the field's one live word store (scripts, strips, palettes, movies write it).
             Vram = XenoVramPictures.ForDisc(Field, data.Textures, textures);
-            Field.PrepareEnvironment();
+            Field.PrepareEnvironment(); LoadTimings.Lap("environment");
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc));
             State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
@@ -71,7 +74,7 @@ public partial class DiscFieldView : Node3D
                 Entrances = FieldSceneSource.Entrances(archive.Script), Directories = disc.Directories, Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = assets.FieldDialogue(disc, FieldId, archive.Dialogue), TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
-            ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram);
+            ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram); LoadTimings.Lap("host");
             // 80074108 draws the field compass every frame unless 800b21d1 hides it (fe 52 / fe 51, the control hold): the one
             // compass owner over the disc's compass art (FieldDiscDocument).
             if (Field.ScreenLayer == null) Field.CreateScreenLayer();
@@ -102,7 +105,8 @@ public partial class DiscFieldView : Node3D
             Interpreter.Variables.Load(world.Variables); // 80070b94: field init loads the bank from the save record
             int entryTicks = State.Control.TransitionTicks; // 800a5eb4: 800afd14 as field init left it, kept over the startup scripts
             InterpreterCreated?.Invoke(Interpreter);
-            Interpreter.Start();
+            LoadTimings.Lap("text_windows");
+            Interpreter.Start(); LoadTimings.Lap("start_scripts");
             Host.FieldLoopRunning = true; // 80078164: the field loop runs after init
             // 800a5ed0: after field init (80070cc8 runs the startup scripts, 800a28d4 -> 800a1ec8) a pending music change
             // is requested (80085b20); 75 in a startup script names the field's music this way.
@@ -121,7 +125,7 @@ public partial class DiscFieldView : Node3D
             // A field change's routine (800a5c40) fades the new field in from black in modes 0, 2, 4 and 6 (80071e58, the
             // screen layer); 3 and 5 show it at once after the old frame, 1 fades from white (the overlay's entering stage).
             if ((change == null || change.Mode is 0 or 2 or 4 or 6) && State.Screen.FadeIn(entryTicks)) Host.ScreenChanged(0);
-            loop.DiscFieldReady(this);
+            loop.DiscFieldReady(this); LoadTimings.Lap("ready"); LoadTimings.Report($"field={FieldId}");
         }
         catch (Exception error) { loop.FieldFailed($"Cannot run field {FieldId} from the disc: {error}"); }
     }
@@ -233,6 +237,29 @@ public partial class DiscFieldView : Node3D
     public int DrawBuffer { get; private set; }
 
     private bool _leftMode;
+    private int _archiveField = -1, _archiveBlanks;
+    /// <summary>
+    /// 800784f4: before a field change the main loop reads the destination's archive (8001b484 -> 8001b53c: directory 4
+    /// file 0xb8 + 2 x field, 800295d8 mode 0x80) while this field keeps running, and leaves only on a frame whose check
+    /// finds the drive idle (80078504: 800286cc). 8001b484 notes the field (8004f330 / 8004f334), so field init's own read
+    /// (800777dc) finds it loaded and does not read it again. The drive reads 150 sectors a second
+    /// (<see cref="FieldChangeOverlay.DiscBlanks"/>); each frame spends its own blanks (2 + 800b217c). Not for the world
+    /// map (its exit is 80078558's).
+    /// </summary>
+    private bool ArchiveReading(FieldDestination destination)
+    {
+        if (destination.WorldMap != null || (destination.Field & 0x3fff) == TitleLoop.WorldMapField) return false;
+        int field = destination.Field & 0x3fff;
+        if (_archiveField != field)
+        {
+            var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+            int entry = disc.Directories[XenoDisc.FileTableDirectory] + field * 2 + 182;
+            _archiveField = field; _archiveBlanks = FieldChangeOverlay.DiscBlanks(Math.Max(0, disc.Entries[entry].Size));
+            return true;   // the first check starts the read (8001b484 returns -1)
+        }
+        if (_archiveBlanks <= 0) return false;
+        _archiveBlanks -= FrameVblanks; return _archiveBlanks > 0;
+    }
 
     /// <summary>800a915c: the particle pass stops (800adb34 = 1); 800a91f0 resumes it after <paramref name="frames"/> field
     /// frames (none: at once; -1: not here).</summary>
@@ -255,7 +282,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
-        if (Compass != null) Compass.Visible = !State.CompassHidden; // 800b21d1 as the frame's draw finds it
+        if (Compass != null) { Compass.Visible = !State.CompassHidden; Compass.PointerWorldHeading = Host.Camera.Actor >= 0 && Host.Camera.Actor < Interpreter.Entities.Length ? (short)(Host.Actor(Host.Camera.Actor).Direction106 + 0x400) * Mathf.Tau / 4096 : null; } // 800742ec..800742f4: +0x106 + 0x400 // 800b21d1 as the frame's draw finds it; the pointer's actor 800b233e
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
@@ -269,19 +296,24 @@ public partial class DiscFieldView : Node3D
         Host.KernelRandom(); // 80078b5c's head (80078b64): one rand() per main-loop frame, its value unused
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
-        State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
+        State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases
+        Host.ScreenWarpFrame(); // 800a4dac's draw: the scene's wave takes this frame's parameters and phases
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
         State.Control.CountParticleResume(); // 8007923c / 800a63b4 -> 800a91f0 after the start frames
         if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.
         // 80078494..80078520: it also waits for the music step (8004f308 == 0) and the fader's frames (800b2118 == 0).
-        if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
+        // The destination is known from the request on (12 / 98): its disc data is decoded on a worker meanwhile (FieldPreload),
+        // while the field waits for its music and fader and then leaves.
+        if (State.Transition.Phase != FieldTransitionPhase.Idle && State.Transition.Destination is { WorldMap: null } next && (next.Field & 0x3fff) != TitleLoop.WorldMapField)
+            FieldPreload.Begin(Discs(TitleLoop.DiscRoot).Disc(1), next.Field & 0x3fff);
+        if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0 && !ArchiveReading(State.Transition.Destination))
         {
             var destination = State.Transition.Destination;
             if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); LeaveMainLoop(); } // 80078530: the field change stores the record (800a30fc), not the whole step
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
-            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
+            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination, archiveRead: _archiveField >= 0);
         }
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
         // 80078558..800786ec (FieldControl.MainLoopExit): on a frame whose draw buffer is 1 with nothing busy (80078bc8: no
