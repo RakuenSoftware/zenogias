@@ -88,7 +88,7 @@ public partial class TitleLoop
             while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
             if (!saved.View.State.BattleHandoff.Return(global::Xeno.BattleReturnMode.Reveal)) throw new InvalidOperationException("The retained field rejected its battle return.");
             // The field main loop starts again (80077fc8..80077fe4): 800adbdc and its lifecycle words are -1 once more.
-            saved.View.Restarted(); // retail initialises the field again after a battle (8004f30c set: 80077fc8.., 800707e8)
+            saved.View.Restarted(BattleReturnMode); // retail initialises the field again after a battle (8004f30c set: 80077fc8.., 800707e8)
             _discSuspendedField = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
@@ -132,7 +132,7 @@ public partial class TitleLoop
             var saved = _discBattlingField ?? throw new InvalidOperationException("The Battling program has no kept field.");
             while (_scenes.IsTransitioning) await ToSignal(_scenes, SceneManager.SignalName.TransitionFinished);
             if (!saved.View.State.Battling.Return(result)) throw new InvalidOperationException("The kept field rejected the Battling result.");
-            saved.View.Restarted();
+            saved.View.Restarted(BattleReturnMode);
             _discBattlingField = null; ActiveBattling = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;

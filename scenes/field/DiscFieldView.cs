@@ -299,11 +299,12 @@ public partial class DiscFieldView : Node3D
     }
 
     /// <summary>The field kept beneath a battle or the Battling program starts its main loop again (8004f30c set: field
-    /// init restores the snapshot 800a3f4c took): the lifecycle words are -1 once more and 800adb88 is clear.</summary>
-    public void Restarted()
+    /// init restores the snapshot 800a3f4c took): the lifecycle words are -1 once more and 800adb88 is clear. The kept field
+    /// is out of the scene tree here (it re-enters after), so the title loop hands in its battle return mode.</summary>
+    public void Restarted(BattleReturnMode returnMode)
     {
         Host.Control.Restart();
-        SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)GetNode<TitleLoop>("/root/TitleLoop").BattleReturnMode)); // 80078d64 .. 8007923c
+        SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)returnMode)); // 80078d64 .. 8007923c
         _leftMode = false;
         Interpreter.RecordFrame(); // 80078d44 -> 80079118: the restarted main loop's record step (publishes the battle's result byte as variable 0x46)
     }
