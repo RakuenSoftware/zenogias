@@ -54,6 +54,7 @@ public partial class ValidateDiscOpening : Node
             // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
+            bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -81,6 +82,7 @@ public partial class ValidateDiscOpening : Node
                 // there (DIR/fFIELD-materials.txt), for the route planning tools (scripts rewrite them with 80).
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
                 else if (arg == "--no-navigate") navigate = false;
+                else if (arg == "--run") run = true;
                 // --dump-windows=F (analysis only): with each window capture in field F, every drawn node (FootageDriver --dump-at).
                 else if (arg.StartsWith("--dump-windows=", StringComparison.Ordinal)) dumpField = int.Parse(arg[15..]);
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
@@ -434,6 +436,29 @@ public partial class ValidateDiscOpening : Node
                     if (signature != lastSignature) { lastSignature = signature; quiet = 0; }
                     else if (++quiet == 300) { GD.Print($"DISC_OPENING waiting tick={tick} field={view.FieldId} window={window} {Waits(view)}"); await Capture("waiting"); }
                 }
+                if (loop.DiscMenuOpen && !loop.MainMenu.IsOpen)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false;
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer();
+                    for (int frame = 0; loop.DiscMenuOpen; frame++)
+                    {
+                        if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");
+                        string? action = menuPlayer.Step(loop);
+                        if (frame == 0) { GD.Print($"DISC_OPENING menu start field={loop.FieldId} {menuPlayer.Description}"); await Capture("disc-menu"); }
+                        if (menuPlayer.Decision != "") throw new InvalidOperationException(menuPlayer.Decision);
+                        if (action != null) Press(action, true);
+                        await Step(loop);
+                        if (action != null) Press(action, false);
+                        if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    }
+                    menuPlayer.Finish(loop);
+                    if (menuPlayer.Decision != "") throw new InvalidOperationException(menuPlayer.Decision);
+                    GD.Print($"DISC_OPENING menu end field={loop.FieldId} {menuPlayer.Description}");
+                    await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                    continue;
+                }
                 // A choice can keep a tutorial in a loop when the first row means "explain again". Select requested answers
                 // with the same pad events as a player, waiting for the newest window's choice cursor to become available.
                 FieldDialogueWindow? choiceWindow = null;
@@ -457,7 +482,8 @@ public partial class ValidateDiscOpening : Node
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
                 bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
-                bool control = !window && (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
+                bool control = !window && !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
+                    (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
                 bool walking = control && walk.Count > 0;
@@ -639,6 +665,13 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
+                                // Cross is the original run button (80082bb8). Release it well before precise points:
+                                // native movement can retain the running stride for one field frame after release.
+                                if (run && view != null && want != null && distance > 128 && !actorTarget &&
+                                    !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) &&
+                                    (!navigate || !NavJump) && aimDx * aimDx + aimDz * aimDz > 128 * 128 &&
+                                    (view.Interpreter.Entities[view.Host.ControlledActor].ObjectFlags & 0xf80) == 0x200)
+                                    want += "+ui_cancel";
                                 jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
                             }
                         }
