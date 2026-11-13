@@ -8,13 +8,20 @@ public sealed partial class RouteBattlePlayer
     /// and use the shared affordable Gear service player. A merchant needs a separate purchase plan.</summary>
     public sealed class DiscMenuPlayer
     {
+        private readonly int _medicineItem, _medicineTarget;
         private int _frames;
         private GearShopPlayer? _gear;
+        private ShopPlayer? _shop;
         private NameEntryState? _name;
         private string _originalName = "";
         private int[]? _party;
         public string Description { get; private set; } = "";
         public string Decision { get; private set; } = "";
+
+        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0)
+        {
+            _medicineItem = medicineItem; _medicineTarget = medicineTarget;
+        }
 
         public string? Step(TitleLoop loop)
         {
@@ -55,7 +62,13 @@ public sealed partial class RouteBattlePlayer
             if (loop.Shop.IsOpen)
             {
                 var state = loop.Shop.State!;
-                Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate purchase plan is required.";
+                if (_medicineItem == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate purchase plan is required.";
+                else
+                {
+                    _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicineItem, _medicineTarget);
+                    Description = $"medicine item={_medicineItem} ({_shop.Name}) target={_medicineTarget} merchant={state.Catalog.Merchant}";
+                    string? action = _shop.Step(state, loop.Shop.Opening); Decision = _shop.Decision; return action;
+                }
             }
             else if (Description == "") Decision = "The field opened a menu without a normal-pad player.";
             return null;
@@ -72,6 +85,8 @@ public sealed partial class RouteBattlePlayer
                         Decision = "The party input did not preserve the displayed order.";
                 if (loop.Campaign == null || slot != loop.Campaign.Roster.Active.Count) Decision = "The party input did not preserve the displayed membership.";
             }
+            if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
+                Decision = "The medicine menu closed below the explicit stock target.";
         }
     }
 }
