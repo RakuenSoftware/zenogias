@@ -261,7 +261,7 @@ def main():
             machine.run(entry=PROGRAM_ENTRY, count=4_000_000_000)
         except AssertionError as error:
             print(f'{name}: {error}')
-        cases['scenarios'].append(dict(name=name, launch=launch, script=script, seed=seed, frames=machine.overlay_frames, sounds=machine.sounds))
+        cases['scenarios'].append(dict(name=name, launch=launch, script=script, seed=seed, queue=True, frames=machine.overlay_frames, sounds=machine.sounds))
         print(f'{name}: frames={len(machine.overlay_frames)} packets={sum(len(f["packets"]) for f in machine.overlay_frames)} sounds={len(machine.sounds)}')
     args.export.write_text(json.dumps(cases, separators=(',', ':')) + '\n')
 

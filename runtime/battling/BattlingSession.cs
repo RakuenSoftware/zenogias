@@ -73,6 +73,9 @@ public sealed class BattlingSession
     /// <summary>The kernel pad driver 80036420 in place of the pad model (a retail oracle's machine stubs it): the frame's
     /// pressed and repeat words of port 1 and both ports' pad types.</summary>
     public Func<ushort,BattlingKernelPad>? PadDriver;
+    /// <summary>The kernel queue 80035cdc gets two samples a frame (vertical blanks); an oracle machine without interrupts may
+    /// have none.</summary>
+    public bool PadSamples=true;
     /// <summary>The kernel's vertical-blank counter 80059488 (two a frame); a retail oracle's machine has no interrupts and
     /// keeps it still.</summary>
     public Func<int,int> VerticalBlanks=static frames => frames*2;
@@ -386,6 +389,7 @@ public sealed class BattlingSession
         else { _pad.Poll(first); _pad.Poll(first); _pad.BeginFrame(); _pressed=_pad.FramePressed; _repeat=_pad.FrameRepeat; }
         Frames++;
         Overlay.BeginFrame(); Overlay.Buffer=FrameCounter&1; ArenaDrawn=false;
+        if (!PadSamples) samples=samples[..0];
         try { StepProgram(first,second,samples); }
         finally { FrameCounter++; }
     }

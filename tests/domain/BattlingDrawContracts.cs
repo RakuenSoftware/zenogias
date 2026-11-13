@@ -42,6 +42,8 @@ public static class BattlingDrawContracts
             // new bits; no pad types are written.
             ushort previous=0;
             session.VerticalBlanks=static _ => 0;
+            // Exports before the oracle fed the pad-sample queue (80035cdc) ran the fight with an empty queue.
+            session.PadSamples=scenario.TryGetProperty("queue",out var queue) && queue.GetBoolean();
             // The oracle reads files at once: the load wait is the loop's one frame.
             session.LoadFrames=static _ => 1;
             session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,0,0); };
