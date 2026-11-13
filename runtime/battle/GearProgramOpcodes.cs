@@ -73,9 +73,10 @@ public static class GearProgramOpcodes
         0x01 or 0x22 or 0x28 or 0x29 or 0x2a or 0x2b or 0x2c or 0x2d => GearFlow.Wait,
         0x16 or 0x17 or 0x74 => GearFlow.End,
         0x32 => GearFlow.Jump,
-        // 34 800ac838 (byte +22 clear), 3e 800acaa0 (target scan), 5c 800ad550 (position equals +88/+8a/+8c),
+        // 34 800ac838 (byte +22 clear), 35 800ac85c / field 801e4dc4 (kernel random >= 4000h),
+        // 3e 800acaa0 (target scan), 5c 800ad550 (position equals +88/+8a/+8c),
         // 70 800addcc (+3a equals 800c3e30; jumps and waits), 75 800ade60 (heading equals +56).
-        0x34 or 0x3e or 0x5c or 0x70 or 0x75 => GearFlow.Branch,
+        0x34 or 0x35 or 0x3e or 0x5c or 0x70 or 0x75 => GearFlow.Branch,
         0x63 => GearFlow.Call,
         _ => GearFlow.Next,
     };
