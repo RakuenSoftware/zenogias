@@ -25,6 +25,7 @@ internal static class Program
             case "cases":
                 using (var disc = Xeno.Disc.XenoDisc.OpenImage(disc1)) RetailCases.Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
                 return RetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldvm-work/retail_cases.json"), disc1);
+            case "particles": return ParticleCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldframe5-work/particles.json"), disc1);
             case "camera-frame": return CameraRegisters.RunFrames(Option("--cases", "/home/virant/dev/wol/xeno-agents/fieldcamera-work/camera_frame.json"));
             case "screen": return ScreenTestCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battling4-work/cases/screen.json"));
             case "entry": return EntryCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battling4-work/entry.json"));

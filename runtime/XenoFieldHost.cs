@@ -18,10 +18,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
         Scene = scene; World = world; Field = field;
-        // 800aa6b4 (a particle born): rand() & 0xfff for the rotation (template +0x2a bit 0), 800a987c(+0x26) for the start
-        // range (unless bit 0x80), 800a987c(0xfff) for the angle and 800a987c(+0x28) for the end range, every draw the
-        // kernel rand() (8003fa38) the scripts share; the engine's emitter takes its draws in that order.
-        scene.ParticleRandomSource = () => KernelRandom() / 32768f;
     }
 
     public FieldScene Scene { get; }
@@ -633,14 +629,22 @@ public sealed partial class XenoFieldHost : IFieldHost
                 bool drawn = (flags & 0x20) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
+        ObjectPassTurns();
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
             var entity = Interpreter.Entities[actor];
             // 80075ee0 / 80075c18: the pass draws a sprite actor only while its object flags (+0x58) lack 0x20 and +4 lacks
-            // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them).
+            // 0x2000000, whatever set them (the field's load, 23 / 25 / 29, fe c3 / fe c4; 22 / 24 clear them); with +4 bit
+            // 0x2000 (80075c64) the pass takes the actor's Gear slot words instead (80076300..80076464) and draws no sprite
+            // (the actor's node stays: a Gear slot's rig bound to it is its child).
             if (Drawings.IsSprite(actor) && Scene.Actors.ContainsKey(actor.ToString()))
             {
+                if (Scene.SpriteStates.TryGetValue(actor.ToString(), out var sprite))
+                {
+                    if ((entity.Flags4 & 0x2000) != 0) { if (_gearSlotSprites.Add(actor)) sprite.Visible = false; }
+                    else if (_gearSlotSprites.Remove(actor)) sprite.Visible = true;
+                }
                 bool drawn = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
                 if (!_drawnSprites.TryGetValue(actor, out bool shown) || shown != drawn) { _drawnSprites[actor] = drawn; ActorVisible(actor, drawn); }
             }
@@ -682,6 +686,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();
+    /// <summary>Sprite actors the draw pass leaves to their Gear slot (+4 bit 0x2000): their sprite is hidden while it is set.</summary>
+    private readonly HashSet<int> _gearSlotSprites = new();
     private int _projectionApplied;
     private float? _unlimitedFar;
     private int _drawnBoundary = -1;

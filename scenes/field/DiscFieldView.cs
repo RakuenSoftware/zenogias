@@ -239,7 +239,6 @@ public partial class DiscFieldView : Node3D
     private void SuspendParticles(int frames)
     {
         State.Control.ParticlesSuspended = frames != 0; State.Control.ParticleResumeFrames = frames > 0 ? frames : -1;
-        Field.ParticlesSuspended = State.Control.ParticlesSuspended;
     }
 
     private void FieldFrame()
@@ -260,6 +259,7 @@ public partial class DiscFieldView : Node3D
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
+        Host.ParticleFrame(DrawBuffer); // 80075614 -> 800a9688: the particle groups after the draw pass, before the mecha slots
         Host.RigFrame(); // 8007554c: after the draw pass 800752c8 (80075b44 hands each rig its actor's place), 8007520c -> 801e7d14 runs the mecha slots
         State.Pictures.Frame(Host); // the draw (800757f0 / 800757f8): texture strips, then the palette upload
         var flushed = Vram.Flush(); if (flushed != Error.Ok) throw new InvalidOperationException($"The field's VRAM pictures did not update: {flushed}.");
@@ -271,7 +271,7 @@ public partial class DiscFieldView : Node3D
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
         State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
-        if (State.Control.CountParticleResume()) Field.ParticlesSuspended = false; // 8007923c / 800a63b4 -> 800a91f0 after the start frames
+        State.Control.CountParticleResume(); // 8007923c / 800a63b4 -> 800a91f0 after the start frames
         if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field
         State.Input.Pressed = 0; // 80074754 builds the pressed word per frame: this frame's edges are spent
         // The field main loop leaves when 800adbec is clear (80079514): the transition owner holds the destination.

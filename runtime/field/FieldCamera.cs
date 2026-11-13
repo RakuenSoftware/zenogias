@@ -82,6 +82,9 @@ public sealed partial class FieldCamera
     /// <summary>800af98e: the view heading of the drawn eye and target (80073a4c: ratan2(target.z - eye.z, target.x - eye.x)
     /// - 0x400 over 800af890 / 800af880); the sprites' drawing direction adds it to their facing (80073d98).</summary>
     public int DrawnViewHeading;
+    /// <summary>800b00b4: the pitch of the drawn eye and target (80073a9c..80073ad0: ratan2 of their xz distance and y
+    /// difference); the particles of space 3 read it (800aa3f8).</summary>
+    public int DrawnPitch;
     /// <summary>800af9fc pitch in degrees (s16) and 800af9f8 distance (s32), written by a0.</summary>
     public int Pitch = 30, Distance = 0x200;
     /// <summary>GTE H (SetGeomScreen 8004a14c), the projection plane distance; a0 sets it to the distance operand.</summary>
