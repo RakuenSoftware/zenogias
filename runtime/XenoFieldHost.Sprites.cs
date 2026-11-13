@@ -120,7 +120,8 @@ public sealed partial class XenoFieldHost
             : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
             : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
-        task.SetOrigin = placement.Origin;
+        task.SetOrigin = placement.Origin; task.SetRecord.Clut = placement.Clut;
+        task.Set32(0x3c, (task.U32(0x3c) & ~0xf00000u) | (uint)(placement.Variant & 0xf) << 20);   // 80024294: gp+0x48, the palette variant
         task.Set16(0x2c, 0x1000); task.SetObject16(6, 0x1000); task.SetObject16(8, 0x1000); task.SetObject16(0xa, 0x1000);   // 80022000
         task.Set32(0x3c, (task.U32(0x3c) & ~3u) | 1u);
         task.Set32(0x40, task.U32(0x40) & 0xfffe1fffu);
@@ -186,7 +187,9 @@ public sealed partial class XenoFieldHost
     public void SpriteBlend(int actor, int mode)
     {
         var task = SpriteTask(actor) ?? new BattleEffectTask(Actor(actor).Model) { Name = $"field actor {actor} (model object)" };
-        if (!BattleEffectVm.Blend(task, mode) || !_spriteActors.ContainsKey(task)) return;
+        if (!BattleEffectVm.Blend(task, mode)) return;
+        SpritePieces.ApplyLook(task);   // 80023290 -> 8001f6b0
+        if (!_spriteActors.ContainsKey(task)) return;
         _spritesDrew.Add(actor);   // the look goes to the drawing in the frame's draw pass (PresentLooks)
     }
 
@@ -271,8 +274,10 @@ public sealed partial class XenoFieldHost
         if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
         // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
+        BuildActorFrames();   // 80075318 -> 8001d468
         if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
         if (_spriteVm != null && (_spriteVm.Tasks.Count > 0 || _childActors.Count > 0)) PresentChildren();
+        DrawSpritePieces();   // 80075340 -> 80075b44: the actors' sprites as their programs left them last frame
         foreach (var (actor, task) in _spriteTasks)
         {
             if ((uint)actor >= (uint)vm.Entities.Length) continue;

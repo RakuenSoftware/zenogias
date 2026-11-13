@@ -25,6 +25,7 @@
     <Compile Include="../../runtime/battle/IGearHost*.cs" />
     <Compile Include="../../runtime/battle/BattleCamera*.cs" />
     <Compile Include="../../runtime/battle/BattleEffectTask.cs" />
+    <Compile Include="../../runtime/battle/SpritePieces.cs" />
     <Compile Include="../../runtime/battle/BattleTerrain.cs" />
     <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
     <Compile Include="../../runtime/battle/BattleArenaTint.cs" />
