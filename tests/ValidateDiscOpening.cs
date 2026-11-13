@@ -42,7 +42,7 @@ public partial class ValidateDiscOpening : Node
             // after its N-th save step.
             // --resume-save=N separates the chronological save mark from the physical Continue slot after an overwrite.
             // --save-slot=N chooses that existing slot on the real File / Save screen; without it, use the first free slot.
-            string saveDir = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
+            string saveDir = "", inputFile = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
             // --frames=N [--frames-from=T] [--frames-to=T]: a capture every N ticks of the run (PATH-NN-tTICK.png), in fields,
@@ -90,6 +90,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
                 else if (arg.StartsWith("--resume-save=", StringComparison.Ordinal)) resumeSave = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--save-slot=", StringComparison.Ordinal)) saveSlot = int.Parse(arg[12..]);
+                else if (arg.StartsWith("--input-file=", StringComparison.Ordinal)) inputFile = arg[13..];
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
                 else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
@@ -226,8 +227,25 @@ public partial class ValidateDiscOpening : Node
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
+            int inputTick = 0; bool inputOwned = false;
+            var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
+                message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
             for (int tick = 0; tick < ticks; tick++)
             {
+                inputTick = tick;
+                // The journal owns only ordinary field/map input. Battle and menu players keep their existing clocks;
+                // queued durations pause during those handoffs. The route planner pauses while manually steering; actual field visits are still observed.
+                bool inputEligible = !inBattle && battlingPlayer == null && !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null && loop.DiscBattle == null &&
+                    !(loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField)) && !loop.MainMenu.IsOpen && !loop.DiscMenuOpen &&
+                    (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView));
+                string? queuedAction = null;
+                bool queued = inputEligible && journal != null && journal.Step(out queuedAction);
+                if (!queued && inputOwned)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    inputOwned = false; learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                    GD.Print($"DISC_OPENING input released tick={tick} field={loop.FieldId} point={routeIndex}");
+                }
                 if (loop.ActiveBattling is { } battlingRequest)
                 {
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
@@ -286,6 +304,16 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING route visited field={entered} point={routeIndex} tick={tick}"); routeIndex++;
                 }
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
+                if (queued)
+                {
+                    if (!inputOwned) GD.Print($"DISC_OPENING input acquired tick={tick} field={loop.FieldId} point={routeIndex}");
+                    inputOwned = true;
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false;
+                    if (queuedAction != held) { if (held != null) Press(held, false); if (queuedAction != null) Press(queuedAction, true); held = queuedAction; }
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue;
+                }
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
                     if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
