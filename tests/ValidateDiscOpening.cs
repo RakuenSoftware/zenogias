@@ -43,7 +43,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
-            bool heals = true, navigate = false; int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -55,6 +55,9 @@ public partial class ValidateDiscOpening : Node
                 // --navigate: route points are walked to over the walkmesh (NavigateAim) instead of straight at them; the
                 // routes written for straight walking (fields 1..21) keep it off.
                 else if (arg == "--navigate") navigate = true;
+                // --dump-materials=DIR: the live walkmesh material words of each field once the player first has control
+                // there (DIR/fFIELD-materials.txt), for the route planning tools (scripts rewrite them with 80).
+                else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
                 else if (arg == "--no-navigate") navigate = false;
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
@@ -312,6 +315,12 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
                     healRetry = leader.Hp * 4 < leader.MaxHp * 3 ? tick + 3600 : 0;
                     continue;
+                }
+                if (control && materialDump != "" && IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.Walkmesh is { } liveMesh && dumpedFields.Add(loop.DiscField.FieldId))
+                {
+                    System.IO.Directory.CreateDirectory(materialDump);
+                    System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{loop.DiscField.FieldId}-materials.txt"), string.Join(" ", System.Linq.Enumerable.Select(liveMesh.Materials, m => m.ToString())));
+                    GD.Print($"DISC_OPENING materials dumped field={loop.DiscField.FieldId} tick={tick}");
                 }
                 if (control && routeIndex < route.Count)
                 {
