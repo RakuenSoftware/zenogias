@@ -122,6 +122,8 @@ public partial class DiscBattleView
 
     /// <summary>One frame of the interface: the command phase (ring, lists) unless an action plays or the battle ended, the
     /// enemy's attack name (queued by the AI's name request), then the status pieces.</summary>
+    /// <summary>The HUD ticks (8008a9c0) of the current frame: one per vertical blank.</summary>
+    private int _hudTicks = 1;
     private void PresentInterface()
     {
         if (_hud == null) return;
@@ -260,8 +262,9 @@ public partial class DiscBattleView
             _hudFrame.Draw(_hudMembers.Select(m => m with { State = 0, Commanding = false }).ToArray(), 2, false);
         }
         var table = _hudFrame.Draw(_hudMembers, mode, Playback.Vm.Flag800c492a);
-        // 8008a9c0(0) and (1) after the frame's draw: the gauge colours run (8008a144) in modes 1 and 2.
-        if (mode != 0) { bool written = _hudFrame.Tick(); written |= _hudFrame.Tick(); if (written) { _hudPresenter.Invalidate(); _hitsStale = true; } }
+        // 8008a9c0(0) and (1) after the frame's draw, once per vertical blank (800be914, the catch-up 800be93c): the gauge
+        // colours run (8008a144) in modes 1 and 2.
+        if (mode != 0) { bool written = false; for (int tick = 0; tick < _hudTicks; tick++) written |= _hudFrame.Tick(); if (written) { _hudPresenter.Invalidate(); _hitsStale = true; } }
         var shown = _hudCanvas.Show(_hudPresenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
         if (shown != Error.Ok) throw new InvalidOperationException($"The battle HUD frame was refused by the canvas: {shown}.");
     }
