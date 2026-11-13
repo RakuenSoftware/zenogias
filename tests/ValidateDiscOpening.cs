@@ -158,6 +158,11 @@ public partial class ValidateDiscOpening : Node
             bool cycle = false;
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
             static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+            static void BattlingPad(ushort pad)
+            {
+                foreach (var (button, action) in new (ushort, string)[] { (0x1000, "ui_up"), (0x2000, "ui_right"), (0x4000, "ui_down"), (0x8000, "ui_left"), (0x10, "battle_medium"), (0x20, "ui_accept"), (0x800, "field_start") })
+                    Press(action, (pad & button) != 0);
+            }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             if (saveDir != "") { System.IO.Directory.CreateDirectory(saveDir); loop.SaveRoot = saveDir; }
             // Analysis only: --skip=NAME,... advances over those unimplemented (other lanes') opcodes and reports each count;
@@ -219,8 +224,45 @@ public partial class ValidateDiscOpening : Node
             routeIndex = routeIndexStart;
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
+            BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
+            Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
+                if (loop.ActiveBattling is { } battlingRequest)
+                {
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (!battles) throw new InvalidOperationException("The route reached Battling without --battles.");
+                    if (held != null) { Press(held, false); held = null; }
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false;
+                    if (battlingPlayer == null)
+                    {
+                        BattlingPad(0);
+                        foreach (var node in GetTree().Root.FindChildren("*", "", true, false))
+                            if (node is BattlingMode candidate && candidate.Session != null) { battlingMode = candidate; break; }
+                        if (battlingMode == null)
+                        {
+                            if (++battlingWait > 600) throw new InvalidOperationException("The requested Battling program did not start.");
+                            await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue;
+                        }
+                        battlingMode.Driven = true; battlingPlayer = new RouteBattlePlayer.BattlingPlayer(); battlingMatch = battlingMode.Match;
+                        GD.Print($"DISC_OPENING battling start launch={battlingRequest.Launch} rule={battlingRequest.Rule} gears={battlingRequest.PlayerGear}:{battlingRequest.OpponentGear} rounds={battlingRequest.Rounds} level={battlingRequest.Level} tick={tick}");
+                    }
+                    // The mode alone advances the native program and reads real held input actions.
+                    // ScriptedPads stays null; the shared player chooses the next normal pad mask.
+                    if (!battlingMode!.Finished) { BattlingPad(battlingPlayer.Step(battlingMode.Session)); battlingMode.Step(); }
+                    else BattlingPad(0);
+                    await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue;
+                }
+                if (battlingPlayer != null)
+                {
+                    BattlingPad(0);
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    if (!IsInstanceValid(loop.DiscField)) { await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); continue; }
+                    if (!battlingMode!.Finished) throw new InvalidOperationException("The field resumed before the Battling program finished.");
+                    GD.Print($"DISC_OPENING battling end frames={battlingMode!.Frames} wins={battlingMatch!.FirstWins}:{battlingMatch.SecondWins} result=0x{battlingMatch.Result:x2} field={loop.FieldId} tick={tick}");
+                    battlingMode = null; battlingPlayer = null; battlingMatch = null; battlingWait = 0; learnField = -1;
+                }
                 int entered = IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId
                     : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null ? TitleLoop.WorldMapField : -1;
                 if (entered >= 0 && entered != routeField)
