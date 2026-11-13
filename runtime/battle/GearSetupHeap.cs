@@ -32,6 +32,12 @@ public sealed class GearSetupHeap
     public readonly List<(string Role, uint Address, uint Size, int Mode, IKernelHeapContents Owner)> Blocks = new();
     public uint Skeleton { get; private set; }
     private readonly List<uint> _live = new();
+    /// <summary>The model (part 1) the objects index, and per object its flags and work buffer (8002c8cc).</summary>
+    public byte[] Model = [];
+    public GearPackets.ObjectState[] Objects = [];
+    /// <summary>Per skeleton record with an object: its two GPU packet buffers (8002cb54: +68 the first half, +6c the
+    /// second, each the object's +34 bytes), as 8002c8cc built them and the Gear draw (<see cref="BattleGears"/>) rewrites them.</summary>
+    public GearPacketMemory?[] Packets = [];
 
     /// <summary>800a9ff0's release frees the set-up's blocks (800320e8, 8009f794, 8009f708); the merged heap after the
     /// frees does not depend on their order.</summary>
@@ -66,7 +72,12 @@ public sealed class GearSetupHeap
     /// <summary>800a8bf0's allocations for <paramref name="rig"/> with <paramref name="skeleton"/>; <paramref name="packetMode"/>
     /// is 8009ec4c's third argument (2 for a battle Gear, 0 with set-up flag 40h), <paramref name="moveModel"/> false with
     /// set-up flag 2.</summary>
-    public static GearSetupHeap SetUp(KernelHeap heap, GearRigData rig, GearSkeleton skeleton, string name, int packetMode = 2, bool moveModel = true)
+    /// <para>With <paramref name="kernel"/> the packets are built (8002c8cc): before each build, when the set-up relocates
+    /// textures (8009ec4c's fourth argument: unless controller +4a bit 2 or set-up flag 40h), 8002cc10 / 8002cc74 set the page
+    /// base GetTPage(0, 0, x, y) &amp; 1fh and the CLUT base GetClut(cx, cy) &amp; fff0h from <paramref name="places"/> (null: the
+    /// set-up's places are not modelled, the bases unknown); then the second half is the first's copy (8003f968).</para>
+    public static GearSetupHeap SetUp(KernelHeap heap, GearRigData rig, GearSkeleton skeleton, string name, int packetMode = 2, bool moveModel = true,
+        GearPacketKernel? kernel = null, bool relocate = false, (int X, int Y, int ClutX, int ClutY)? places = null)
     {
         var setup = new GearSetupHeap();
         var model = rig.ModelParts.Length > 1 ? rig.ModelParts[1] : throw new GearProgramException($"Gear {name}: the model resource has no part 1 (800a8e50).");
@@ -88,16 +99,37 @@ public sealed class GearSetupHeap
         uint copy = Take("model copy", (uint)model.Length, 1, 0x800a8e50, new Opaque(Label("model copy (800a8e50, relocated by 8002c3e8)")));
         uint table = Take("object table", (uint)objects * 4, 0, 0x8009ebe0, new Opaque(Label("object table (8009eba8)")));
         setup.Skeleton = Take("skeleton", (uint)(skeleton.Count * GearSkeleton.RecordSize), 0, 0x8009ecfc, new SkeletonContents(skeleton, Label("skeleton (8009ec4c)")));
-        var given = new bool[objects];
+        setup.Model = model;
+        setup.Objects = new GearPackets.ObjectState[objects];
+        for (int i = 0; i < objects; i++) setup.Objects[i] = new GearPackets.ObjectState { Flags = BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(0x10 + i * 0x38)) };
+        setup.Packets = new GearPacketMemory?[skeleton.Count];
         for (int record = 1; record < skeleton.Count; record++)
         {
             int index = rig.Bones[record - 1].Model; if (index < 0) continue;
-            int at = 0x10 + index * 0x38;
-            uint packets = BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(at + 0x34)), work = BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(at + 0x30));
-            Take($"record {record} packets", packets * 2, 0, 0x8002cb84,
-                new Opaque(Label($"record {record} (object {index}) GPU packet buffers (8002cb54, 2 x {packets:x}h; built by 8002c8cc, their screen words rewritten by the Gear draw 8002c700 each frame)")));
-            bool flagged = (BinaryPrimitives.ReadUInt16LittleEndian(model.AsSpan(at)) & 1) != 0 || given[index];
-            if (packetMode != 0 && !flagged && work != 0) { Take($"object {index} work", work, 0, 0x8002c92c, new Opaque(Label($"object {index} work buffer (8002c8cc)"))); given[index] = true; }
+            var obj = new GearPackets.ModelObject(model, index);
+            uint packets = obj.PacketSize, work = obj.WorkSize;
+            var buffers = new GearPacketMemory(Label($"record {record} (object {index}) GPU packet buffers (8002cb54, 2 x {packets:x}h; built by 8002c8cc, rewritten by the Gear draw 8002c700)"), checked((int)packets * 2));
+            Take($"record {record} packets", packets * 2, 0, 0x8002cb84, buffers);
+            setup.Packets[record] = buffers;
+            var state = setup.Objects[index];
+            GearPacketMemory? TakeWork()
+            {
+                var memory = new GearPacketMemory(Label($"object {index} work buffer (8002c8cc)"), checked((int)work));
+                Take($"object {index} work", work, 0, 0x8002c92c, memory); return memory;
+            }
+            if (kernel == null)
+            {
+                if (packetMode != 0 && (state.Flags & 1) == 0 && work != 0) { state.Work = TakeWork(); state.Flags |= 1; }
+                continue;
+            }
+            if (relocate)
+            {
+                // 8002cc10(x, y): GetTPage(0, 0, x, y) & 1fh, mode 1; 8002cc74(cx, cy): GetClut(cx, cy) & fff0h, relocated.
+                kernel.PageBase = places is { } p ? (uint)(Xeno.Menu.MenuPacket.Page(0, 0, p.X, p.Y) & 0x1f) : null; kernel.PageMode = 1;
+                kernel.ClutBase = places is { } q ? (uint)(Xeno.Menu.MenuPacket.Clut(q.ClutX, q.ClutY) & 0xfff0) : null; kernel.ClutAsIs = 0;
+            }
+            GearPackets.Build(kernel, obj, state, buffers, packetMode, TakeWork, Label($"record {record} (object {index})"));
+            buffers.CopyTo(0, buffers, (int)packets, (int)packets);   // 8009ee9c: 8003f968(+6c, +68, +34)
         }
         if (config[0xe] != 0) Take("emitters", 0x70u * config[0xe], 0, 0x800aa708, new Opaque(Label("emitters (800aa6e0)")));
         if (config[0x10] != 0) Take("screen slots", 0x30u * config[0x10], 0, 0x800a915c, new Opaque(Label("screen slots (800a915c)")));

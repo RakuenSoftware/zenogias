@@ -140,7 +140,7 @@ class Gte:
                 macs = self.times_rgb()
                 if f in (0x13, 0x16): self.depth_cue(macs, shift, lm)
                 elif f in (0x1b, 0x3f): self.finish(macs, shift, lm)
-                else: self.finish_plain(shift, lm)
+                else: self.push_colour()   # NCS / NCT: the colour FIFO takes MAC / 16 of BK + LCM.IR (no RGBC product)
         elif f in (0x1c, 0x14):                       # CC, CDP: colour of IR
             shift = 12 if sf else 0
             self.colour_matrix(shift, lm); macs = self.times_rgb()
@@ -180,12 +180,6 @@ class Gte:
 
     def finish(self, macs, shift, lm, code=None):
         self.set_mac_ir(macs, shift, lm); self.push_colour(code)
-
-    def finish_plain(self, shift, lm):
-        # NCS / NCT: the colour matrix result itself (psx-spx: Color FIFO = [MAC1/16, MAC2/16, MAC3/16, CODE]); unlike
-        # NCCS / NCCT / NCDS / CC they do not multiply by RGBC, whose colour bytes the draw-time records (8002f2e0 and
-        # its column-1 neighbours) never load.
-        self.push_colour()
 
     def push_colour(self, code=None):
         d = self.d
