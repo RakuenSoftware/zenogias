@@ -34,7 +34,6 @@ public sealed partial class XenoFieldHost
     private readonly Dictionary<int, Wol.Engine.World.CharacterAsset> _spriteAssets = new();
     private readonly Dictionary<BattleEffectTask, string> _childActors = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<string> _freeChildActors = new();
-    private readonly Dictionary<string, (Wol.Engine.World.CharacterAsset Asset, string Clip)> _shownChildren = new();
     private readonly HashSet<string> _reported = new();
     private SpriteTaskModels? _childModels;
 
@@ -47,7 +46,8 @@ public sealed partial class XenoFieldHost
     }
 
     /// <summary>Spawned children drawn in the last frame: sprite children, model children.</summary>
-    public (int Sprites, int Models) ChildrenDrawing => (_childActors.Count, _childModels?.Drawing ?? 0);
+    public (int Sprites, int Models) ChildrenDrawing => (ChildTasksDrawn(), _childModels?.Drawing ?? 0);
+    private int ChildTasksDrawn() { var tasks = new HashSet<BattleEffectTask>(ReferenceEqualityComparer.Instance); foreach (var (task, _, _) in ChildPacketsDrawn) tasks.Add(task); return tasks.Count; }
 
     private void Report(string key, string message) { if (_reported.Add(key)) GD.Print($"XENO_FIELD_SPRITES undrawn {message}"); }
 
@@ -55,43 +55,15 @@ public sealed partial class XenoFieldHost
     /// a child starts where its parent's object was set up, 80023b84).</summary>
     private static Vector3 ChildPlace(BattleEffectTask task) => ToScene(new Fixed3(task.S32(0), task.S32(4), task.S32(8)));
 
-    /// <summary>Spawned children on screen: a sprite child (+3c mode 1) shows the frame clip of the set it draws from (its
-    /// root actor's drawing, the same bank) at its place; a model child (mode 2) goes to the one model presenter over the
-    /// field's VRAM. Colour, blend and object scale of sprite children (8001f6b0) are not applied yet (reported).</summary>
+    /// <summary>Spawned model children (mode 2) on screen through the one model presenter over the field's VRAM; the sprite
+    /// children are linked as pieces by the kernel draw list (<see cref="DrawChildPieces"/>).</summary>
     private void PresentChildren()
     {
         var tasks = SpriteVm.Tasks;
         if (_childModels == null && Vram != null) _childModels = new SpriteTaskModels(Scene, Vram.Words, Vram, ChildPlace, Report, ChildModelBase, ChildModelCount);
         _childModels?.Present(tasks);
-        if (_freeChildActors.Count == 0 && _childActors.Count == 0) for (int n = ChildSpriteCount - 1; n >= 0; n--) _freeChildActors.Push((ChildSpriteBase + n).ToString(System.Globalization.CultureInfo.InvariantCulture));
-        var live = new HashSet<BattleEffectTask>(tasks, ReferenceEqualityComparer.Instance);
-        foreach (var (task, actor) in new List<KeyValuePair<BattleEffectTask, string>>(_childActors))
-            if (task.Released || !live.Contains(task) || (task.U32(0x3c) & 3) != 1 || task.Frame == 0) { Scene.SetCharacterVisibility(actor, false); _childActors.Remove(task); _freeChildActors.Push(actor); }
-        foreach (var task in tasks)
-        {
-            if (task.Released || (task.U32(0x3c) & 3) != 1 || task.Frame == 0) continue;
-            var root = task; while (root.Parent is { } parent) root = parent;
-            if (!_spriteActors.TryGetValue(root, out int owner) || !_spriteAssets.TryGetValue(owner, out var asset)) continue;
-            if (!ReferenceEquals(task.FrameSet, root.Primary)) { Report($"set{owner}", $"child_set task={task.Name} reason=\"a child drawing from another set than its actor bank\""); continue; }
-            if (!_childActors.TryGetValue(task, out var actor))
-            {
-                if (!_freeChildActors.TryPop(out actor!)) throw new InvalidOperationException($"Field sprite child {task.Name}: all {ChildSpriteCount} child actors are drawing.");
-                _childActors[task] = actor;
-            }
-            _shownChildren.TryGetValue(actor, out var shown);
-            if (!ReferenceEquals(shown.Asset, asset))
-            {
-                if (Scene.SetCharacter(actor, asset) != Error.Ok) throw new InvalidOperationException($"Child actor {actor} cannot take the drawing of actor {owner}.");
-                shown = (asset, "");
-            }
-            Scene.SetCharacterVisibility(actor, true);
-            string clip = $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
-            ProgramMirror(Scene, actor);
-            if (clip != shown.Clip && Scene.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Field sprite child {task.Name} has no frame {clip}.");
-            _shownChildren[actor] = (asset, clip);
-            Scene.SetActorPosition(actor, ChildPlace(task));
-            if ((task.U32(0x3c) & 0xe0) != 0 || task.U8(0x28) != 0x80 || task.U8(0x29) != 0x80 || task.U8(0x2a) != 0x80) Report("look", $"child_look task={task.Name} reason=\"colour and blend of sprite children (8001f6b0) are not applied\"");
-        }
+        foreach (var actor in _childActors.Values) { Scene.SetCharacterVisibility(actor, false); _freeChildActors.Push(actor); }
+        _childActors.Clear();
     }
 
     /// <summary>The sprite task of an actor's drawn object, or null (no setup yet, or a model object).</summary>
@@ -272,9 +244,12 @@ public sealed partial class XenoFieldHost
     {
         if (Interpreter is not { } vm) return;
         if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
-        // 80075328 -> 8001c964: the kernel task list first: the children the actors' programs spawned (e0) run their own
-        // tick (80022df4: 80023210, then the motion 80022cdc). They are not drawn yet.
-        BuildActorFrames();   // 80075318 -> 8001d468
+        _linkedPieces.Clear();
+        BuildActorFrames();   // 80075318 -> 8001d468 (the children's frames were built at the end of their last pass)
+        // 80075320 -> 8001c9f8: the kernel draw list links the children the actors' programs spawned (e0) as their last pass
+        // left them; 80075328 -> 8001c964: then the kernel task list runs their own tick (80022df4: 80023210, then the motion
+        // 80022cdc).
+        DrawChildPieces();
         if (_spriteVm != null && _spriteVm.Tasks.Count > 0) _spriteVm.Frame();
         if (_spriteVm != null && (_spriteVm.Tasks.Count > 0 || _childActors.Count > 0)) PresentChildren();
         DrawSpritePieces();   // 80075340 -> 80075b44: the actors' sprites as their programs left them last frame

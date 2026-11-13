@@ -113,6 +113,9 @@ public sealed partial class BattleEffectVm
     private static void Register(Handler handler, params int[] opcodes) { foreach (int op in opcodes) Main[op] = handler; }
     private static void RegisterSub(SubHandler handler, params int[] subs) { foreach (int sub in subs) Subs[sub] = handler; }
 
+    /// <summary>[800591a8]: the battle's sprite scale (2000h, written by 80024f40 and 800b8870 and never otherwise).</summary>
+    public const int BattleScale = 0x2000;
+
     /// <summary>80023538: start the program of <paramref name="header"/> (a bank offset) on the task.</summary>
     public void Start(BattleEffectTask task, byte[] bank, int header)
     {
@@ -129,6 +132,18 @@ public sealed partial class BattleEffectVm
         long scaled = (long)g * (square >> 8); if (scaled < 0) scaled += 0xff;
         task.Set32(0x1c, (int)(scaled >> 8));
         if ((flags & 0x800) == 0) { task.Set32(0x14, 0); task.Set32(0x10, 0); task.Set32(0xc, 0); task.Set32(0x18, 0); }
+        // 80023680..8002370c, a task with a drawing object: without header flag bit 12 the object's angles are cleared and its
+        // matrix built (80022090); without bit 13 in a battle (800591ad) the scale becomes [800591a8] (2000h, 80022000); in a
+        // battle the matrix is built again.
+        if (task.HasObject)
+        {
+            if ((flags & 0x1000) == 0) { task.SetObject16(0, 0); task.SetObject16(2, 0); task.SetObject16(4, 0); ObjectRotation(task); }
+            if (OverlayStep)
+            {
+                if ((flags & 0x2000) == 0) SetScale(task, BattleScale);
+                ObjectRotation(task);
+            }
+        }
         task.LocalStack = 0x10; task.Set16(0x30, 0);
         uint word = task.VmWord & 0xfffff801u & 0xf03fffffu & 0xcfffffffu;
         task.VmWord = word | 0x20000000u | 0x1f800u;

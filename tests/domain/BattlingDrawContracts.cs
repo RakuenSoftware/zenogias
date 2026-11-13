@@ -46,7 +46,9 @@ public static class BattlingDrawContracts
             session.PadSamples=scenario.TryGetProperty("queue",out var queue) && queue.GetBoolean();
             // The oracle reads files at once: the load wait is the loop's one frame.
             session.LoadFrames=static _ => 1;
-            session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,0,0); };
+            // Exports that name the pad types (80035734: a digital pad in port 1) carry "pads"; older ones had none in either port.
+            byte type0=(byte)(scenario.TryGetProperty("pads",out var pads)?pads[0].GetInt32():0);
+            session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,type0,0); };
             session.Start(request,scenario.GetProperty("seed").GetUInt32());
             // The program start's loads (text colours, the fire's colours) belong to the first frame.
             var startLoads=session.Overlay.Uploads.ToList();
@@ -120,7 +122,7 @@ public static class BattlingDrawContracts
             }
             Same(scenario,frame,"before the scene",overlay.BeforeScene().Select(static p => p.Words).ToList(),before);
             if (!arena) Same(scenario,frame,"scene table",overlay.Scene().Select(static p => p.Words).ToList(),table);
-            else if (overlay.Scene().Any()) throw new Exception($"Battling draw {scenario} frame {frame}: the port links 2-D packets into the arena's scene table.");
+            // In an arena frame the scene's table is the 3-D (and the effects' lines, which the port also links there): not compared.
             Same(scenario,frame,"after the scene",overlay.AfterScene().Select(static p => p.Words).ToList(),after);
             packets+=before.Count+after.Count+(arena?0:table.Count); words+=before.Sum(static p => p.Length)+after.Sum(static p => p.Length)+(arena?0:table.Sum(static p => p.Length));
         }

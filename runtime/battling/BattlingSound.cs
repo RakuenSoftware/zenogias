@@ -146,7 +146,7 @@ public sealed class BattlingSound
     /// <summary>
     /// 8008e8b0 (the fight draw 80084394): every active positional slot's point (s16 words) minus the listener 80096fa8 (the
     /// camera's reference point, 80089a98) goes through RTPS with the view of <see cref="BattlingListener"/>: volume
-    /// (0x3000 - SZ3) * 127 / 6144 held to 0x28..0x7f, pan SX2 (held to 0..0x140) * 127 / 320. A slot of age 0 starts
+    /// (0x3000 - SZ3) * 127 / 12288 (8008e9f8..8008ea18: * 127, / 6, >> 11) held to 0x28..0x7f, pan SX2 (held to 0..0x140) * 127 / 320. A slot of age 0 starts
     /// playing with them; older ones have their channel's pan and volume set. Then every age + 1.
     /// </summary>
     public void Update(in BattlingListener listener)
@@ -158,7 +158,7 @@ public sealed class BattlingSound
             var point=s.Kind==1 || s.Anchor==null?s.Point:s.Anchor();
             var screen=listener.Project(point);
             int x=Math.Clamp(screen.X,0,0x140);
-            int volume=Math.Clamp((0x3000-screen.Z)*127/6144,0x28,0x7f), pan=x*127/320;
+            int volume=Math.Clamp((0x3000-screen.Z)*127/12288,0x28,0x7f), pan=x*127/320;
             if (s.Age!=0) { _output.PanChannel(s.Channel,pan); _output.SetChannelVolume(s.Channel,volume); }
             else _output.PlayOnChannel(s.Sound,s.Channel,volume,pan);
         }

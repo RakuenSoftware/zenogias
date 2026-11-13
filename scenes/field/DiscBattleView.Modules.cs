@@ -42,14 +42,21 @@ public partial class DiscBattleView
     private static int Shift(int phase, int amplitude) { int v = BattlingMath.Sin(phase) * amplitude; if (v < 0) v += 0xfff; return v >> 12; }
 
     /// <summary>Once per battle frame: every module drawing's polygons, task by task, then the frame's polygons on screen.</summary>
+    private readonly List<BattleEffectTask> _drawOrder = new();
+
     private void PresentModuleDrawings()
     {
         _screenPolygons.Clear(); _partPictures.Clear(); _frameSwatch = null;
         int waves = 0, stretches = 0, trails = 0, fragments = 0, flats = 0; _ribbonQuads = 0;
         var frame = FrameView();
-        foreach (var task in Playback.Vm.Tasks)
+        SpritePacketsDrawn.Clear(); HideEngineSprites();
+        // The kernel's draw list (8001c9f8) from its head: the newest object first.
+        _drawOrder.Clear(); _drawOrder.AddRange(Playback.Vm.Tasks);
+        _drawOrder.Sort(static (a, b) => b.Serial.CompareTo(a.Serial));
+        foreach (var task in _drawOrder)
         {
             if (task.Released) continue;
+            if (SpriteRoutine(task) is var routine and not 0) { PresentSpritePieces(task, routine, frame); continue; }
             if (task.ModuleDrawing == null && PresentFlat(task, frame)) { flats++; continue; }
             switch (task.ModuleDrawing)
             {

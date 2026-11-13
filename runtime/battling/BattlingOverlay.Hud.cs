@@ -48,6 +48,20 @@ public sealed partial class BattlingOverlay
         Link(new([0x60000000u|bottom,Xy(0,horizon),Xy(0x140,0xda-horizon)]));
     }
 
+    /// <summary>8007e3cc(scene table): each line the effects step handed over, its ends less the render origin projected
+    /// (RTPT) with the fight view, a LINE_F2 in its colour linked into the scene's table at the second end's depth / 16.</summary>
+    public void Lines(System.Collections.Generic.IReadOnlyList<BattlingLine> lines, in BattlingListener view)
+    {
+        int entry=Entry;
+        foreach (var line in lines)
+        {
+            var a=view.Project(line.From); var b=view.Project(line.To);
+            Entry=Math.Max(1,b.Z>>4);
+            Link(new([0x40000000u|line.Red|(uint)line.Green<<8|(uint)line.Blue<<16,Xy(a.X,a.Y),Xy(b.X,b.Y)]));
+        }
+        Entry=entry;
+    }
+
     // ---- the HUD 800868e0 / 80085ec8 / 80087068 -------------------------------------------------------------------
 
     /// <summary>800917f4: the HP bar's eight template points (s16 pairs).</summary>

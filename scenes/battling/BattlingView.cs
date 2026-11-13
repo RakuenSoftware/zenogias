@@ -119,6 +119,20 @@ public sealed partial class BattlingView : Node3D
         return words;
     }
 
+    /// <summary>
+    /// The result table's model (80072858's tail): the winner's Gear alone, its root turned by RotMatrix(tilt, turn, 0) and
+    /// placed at (0, height, depth) in the view's own space (the aspect matrix then the GTE at projection 0x400): the camera
+    /// stands at the origin looking along +Z with no arena. Null hides it.
+    /// </summary>
+    public void ShowResultModel(int? player, int tilt, int turn, int y, int z, int scale)
+    {
+        if (player is not { } p) return;
+        Sky.Visible=false; Terrain.Visible=false; _rigs[1-p].Visible=false; _rigs[p].Visible=true;
+        _rigs[p].Quaternion=Rotation(tilt,turn,0);
+        _rigs[p].Scale=Vector3.One*(scale/(float)Installation.Content.Gears[p==0?_firstGear:_secondGear].ModelScale);
+    }
+    int _firstGear, _secondGear;
+
     /// <summary>Whether the 3-D arena (sky, terrain, Gears) draws: the program's own menu loop (80084a64) draws only the fire
     /// and the menu.</summary>
     bool _sceneShown=true;
@@ -134,7 +148,7 @@ public sealed partial class BattlingView : Node3D
     {
         if (Field!=null) throw new InvalidOperationException("The Battling view is already open.");
         if ((uint)firstGear>=(uint)installation.Gears.Length || (uint)secondGear>=(uint)installation.Gears.Length || (uint)palette>=(uint)installation.Palettes.Length) throw new ArgumentOutOfRangeException(nameof(firstGear));
-        Installation=installation; Scene=scene; Palette=installation.Palettes[palette];
+        Installation=installation; Scene=scene; Palette=installation.Palettes[palette]; _firstGear=firstGear; _secondGear=secondGear;
         var objects=new GArray();
         for (int player=0;player<2;player++)
         {

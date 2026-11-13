@@ -133,6 +133,27 @@ class Gpu:
                     continue
                 if 0x40 <= code < 0x60:   # lines: not drawn by the field's title frame; skipped
                     at = len(words); continue
+                if 0x80 <= code < 0xa0 and at + 3 < len(words):
+                    # VRAM-to-VRAM copy (SetDrawMove, 80043e4c: 0x80, source x|y<<16, destination x|y<<16, width|height<<16):
+                    # whole 16-bit words, mask bits kept, neither the drawing area nor the offset applies. The GPU copies line
+                    # by line from the top, so an overlapping copy upwards reads lines before they are overwritten.
+                    src, dst, wh = words[at + 1], words[at + 2], words[at + 3]; at += 4
+                    sx, sy, dx, dy = src & 0x3ff, src >> 16 & 0x1ff, dst & 0x3ff, dst >> 16 & 0x1ff
+                    width, height = ((wh & 0xffff) - 1 & 0x3ff) + 1, ((wh >> 16) - 1 & 0x1ff) + 1
+                    if self.into_vram:
+                        for y in range(height):
+                            row = [self.word(sx + x, sy + y) for x in range(width)]
+                            for x in range(width): struct.pack_into('<H', self.vram, (((dy + y) & 511) * 1024 + ((dx + x) & 1023)) * 2, row[x])
+                    continue
+                if code == 0x02 and at + 2 < len(words):   # fill rectangle (no offset, no area): x|y<<16, width|height<<16
+                    xy, wh = words[at + 1], words[at + 2]; at += 3
+                    if self.into_vram:
+                        c = w & 0xffffff; word = struct.pack('<H', (c & 255) >> 3 | (c >> 8 & 255) >> 3 << 5 | (c >> 16 & 255) >> 3 << 10)
+                        x0, y0 = xy & 0x3f0, xy >> 16 & 0x1ff; width, height = ((wh & 0x3ff) + 15) & ~15, wh >> 16 & 0x1ff
+                        for y in range(height):
+                            for x in range(width):
+                                at2 = ((y0 + y) & 511) * 2048 + ((x0 + x) & 1023) * 2; self.vram[at2:at2 + 2] = word
+                    continue
                 at += 1
         if self.into_vram: self.img = frame_image(self.vram, self.clip)
         return self.img

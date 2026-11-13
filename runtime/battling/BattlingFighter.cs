@@ -575,6 +575,9 @@ public sealed class BattlingMatchState
     public int HitLightLevel;
     /// <summary>[80096fb8 + 20 * player], indexed by the PlayerTwo flag.</summary>
     public readonly BattlingComboReadout[] Readouts=new BattlingComboReadout[2];
+    /// <summary>The line list 80094818 (100 LINE_F2 of 0x20 bytes, 8007e31c): the lines queued this tick, and those the
+    /// effects step 8007bacc handed to the draw (800926b0 -> 800926b4).</summary>
+    public readonly System.Collections.Generic.List<BattlingLine> Lines=new(), DrawnLines=new();
 
     /// <summary>Presentation calls of the current tick in call order; the view plays and clears them.</summary>
     public readonly BattlingPresentationEvent[] Events=new BattlingPresentationEvent[EventCapacity];
@@ -613,3 +616,6 @@ public struct BattlingReplayRecord
     /// blend (0 when no step ran, 80075028 / 8007502c); +0xb bit 0 guarding (80079d08).</summary>
     public byte Animation, Frames, Blend, Guard;
 }
+
+/// <summary>One queued line of 8007e31c: its world end points and colour bytes.</summary>
+public readonly record struct BattlingLine(BattlingVector From, BattlingVector To, byte Red, byte Green, byte Blue);

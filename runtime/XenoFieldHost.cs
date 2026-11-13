@@ -888,13 +888,16 @@ public sealed partial class XenoFieldHost : IFieldHost
                 float Target(int index) => (short)((warp.Values[index] + (long)warp.Steps[index] * warp.Ticks) >> 16);
                 var grid = new Vector2I(20, 14); const float turn = Mathf.Tau / 4096;
                 error = Scene.PrepareScreenDistortion(grid);
-                // 800a4a44..800a4a7c build grid row j (j < 14) on the frame's lines 16 j..16 j + 16, and the draw puts it at line
-                // 16 j + 20h (+ its wave; row 0 at 20h, 800a535c..800a5374, 800a5340..800a5358): the distorted picture stands
-                // 32 lines lower than the frame it copies, the top 32 lines keeping the frame as drawn.
-                if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(new Vector2(0, 0x20 / 224f));
-                // 800a5378..800a5420: a vertex moves by whole pixels ((rcos(phase) * A) >> 12, floored), the frame's left and right
-                // edges (column 0 at x 0, column 19's right at 140h) and the top row (y 20h) take no wave; the tiles sample the
-                // copied frame at whole texels.
+                // The draw links into one ordering-table slot (800a51b4..800a5580), so the GPU runs it last-linked first: the
+                // 15 moves that save frame lines b0h..e0h to the strip at (3c0h, 0) (800aeb24, 800a54a0..800a5520); grid rows
+                // 0..12 (800a4a44..800a4a7c: frame lines 16 j..16 j + 16) drawn in place 20h lower, 16 j + 20h + wave (row 0's
+                // top fixed at 20h, 800a535c..800a5374; row 12's bottom at f0h, 800a52d8); the move (GP0 80h) of lines 20h..e0h up
+                // to 0 (SetDrawMove 80043e4c, [800b20b4]); last rows 14..16 from the strip at 16 j - 30h + wave (bottom fixed at
+                // e0h, 800a50cc..800a5130). The picture ends where the frame was: offset 0.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(Vector2.Zero);
+                // 800a5378..800a5420: a vertex moves by whole pixels ((rcos(phase) * A) >> 12, floored), the outer columns keep x 0 /
+                // 140h (800a50c0, 800a509c) and the top and bottom rows their lines (pinned border); the tiles sample the copied
+                // frame at whole texels.
                 if (error == Error.Ok) error = Scene.SetScreenDistortionQuantum(new Vector2(1 / 320f, 1 / 224f), true);
                 if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
                 if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
