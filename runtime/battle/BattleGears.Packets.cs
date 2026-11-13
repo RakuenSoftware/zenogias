@@ -77,7 +77,11 @@ public sealed partial class BattleGears
         SetMatrix(g, 16, colour);
         for (int slot = 0; slot < 0x1f; slot++)
         {
-            if (Controllers[slot] is not { } c || SetUpBlocks[slot] is not { } blocks) continue;
+            if (Controllers[slot] is not { } c) continue;
+            // A clone (800ab8e0, slots 13h..1eh) copied its owner's skeleton records, +68 / +6c included: it draws into the
+            // owner's packet buffers.
+            if ((SetUpBlocks[slot] ?? (slot >= 0x13 ? SetUpBlocks[c.U8(0x21)] : null)) is not { } blocks)
+                throw new GearProgramException($"Gear {c.Name} (slot {slot}): 8009f844 draws it, and its set-up's blocks (packets, model) are not modelled.");
             int back = ArenaWord(0x474), blue = _arena[0x476];
             g.WriteControl(13, (uint)(back & 0xff) << 4); g.WriteControl(14, (uint)(back >> 8 & 0xff) << 4); g.WriteControl(15, (uint)blue << 4);
             k.Cull = (c.U16(0x4a) & 0x40) != 0 ? 0u : 1u;
@@ -103,9 +107,14 @@ public sealed partial class BattleGears
         RecordMatrices(view, light, c.Skeleton, c.U16(0x1c), (r, block, l, m) =>
         {
             SetMatrix(g, 8, l); SetMatrix(g, 0, m); g.WriteControl(5, (uint)m.Tx); g.WriteControl(6, (uint)m.Ty); g.WriteControl(7, (uint)m.Tz);
-            if (block >= blocks.Objects.Length || blocks.Packets[r] is not { } packets)
-                throw new GearProgramException($"Gear {c.Name}: record {r} draws object {block}, which its set-up's model ({blocks.Objects.Length} objects) has no packets for (8009f6b8).");
+            if (block >= blocks.Objects.Length)
+                throw new GearProgramException($"Gear {c.Name}: record {r} draws object {block}, past its model's {blocks.Objects.Length} objects (8009f6b0 reads the object table past its end).");
             var obj = new GearPackets.ModelObject(blocks.Model, block);
+            // A record set up without an object (8009eeac: +68 = +6c = 0) that has one now draws at address 0 (+c84 * the
+            // size): low kernel memory, which the model does not hold; the GTE runs the same.
+            var packets = blocks.Packets[r] ?? new GearPacketMemory($"Gear {c.Name} record {r}: memory at 00000000 (+68 / +6c are 0, 8009eeac)", checked(2 * (int)obj.PacketSize));
+            if (blocks.Packets[r] != null && (half + 1) * (int)obj.PacketSize > packets.Length)
+                throw new GearProgramException($"Gear {c.Name}: record {r} draws object {block} ({obj.PacketSize:x}h of packets per half) into buffers built for {packets.Length / 2:x}h: retail writes past the block into the next heap block, which is not modelled.");
             GearPackets.DrawObject(k, obj, blocks.Objects[block], packets, half * (int)obj.PacketSize, $"Gear {c.Name} record {r} (object {block})");
         });
     }

@@ -16,7 +16,8 @@ and what it leaves:
 With --orbit=F the Gear draws from frame F on run on inputs the oracle chooses, so that every path of the routines runs
 (the battle's own camera in this sandbox looks past the Gears and its lights are not yet set): 8009f844's view matrix
 (a1) is replaced by one orbiting the drawn Gear's root (yaw 40h per call, pitch 100h, the root 1000h..1800h ahead), its
-light matrix's row 0 (a2) by (900h, -a00h, 600h), and the GTE's colour matrix and back colour by fixed values. The
+light matrix's row 0 (a2) by (900h, -a00h, 600h), the root record's +0c rotation by the identity (this sandbox's roots
+have a zero rotation there), and the GTE's colour matrix and back colour by fixed values. The
 routines themselves are retail's; the comparison is routine against port on the same inputs.
 
 usage: retail_gear_packets.py disc1.bin OUT.json --field=F --formation=N [--party=0,1] [--mounted=1,1] [--frames=N]
@@ -109,6 +110,9 @@ class Packets(rbh.Battle):
         view = struct.pack('<9h2x3i', *[R[i][j] for i in range(3) for j in range(3)], *t)
         self.cpu.mem_write(P(self.a(1)), view)
         light = bytearray(self.rd(self.a(2), 0x20)); struct.pack_into('<3h', light, 0, 0x900, -0xa00, 0x600); self.cpu.mem_write(P(self.a(2)), bytes(light))
+        # The sandbox's roots have a zero rotation at +0c (its Gears are not scaled up: the arena's data the battle reads
+        # for it is not there), which projects every record onto one point; the orbit gives the root the identity.
+        root = bytearray(self.rd(skel + 0x0c, 0x12)); struct.pack_into('<9h', root, 0, 0x1000, 0, 0, 0, 0x1000, 0, 0, 0, 0x1000); self.cpu.mem_write(P(skel + 0x0c), bytes(root))
         g = self.gte.model
         g.c[16:21] = [0x00001000 | 0x200 << 16, 0x00000c00 | 0, 0x0400 << 16 | 0x100, 0x00000800, 0x0300]
         g.c[13:16] = [0x30 << 4, 0x28 << 4, 0x20 << 4]

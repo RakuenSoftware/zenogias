@@ -219,17 +219,20 @@ public static class GearPackets
 
     /// <summary>lwc2 of the 8-byte vector at <paramref name="at"/> (model) into V<paramref name="n"/>.</summary>
     private static void LoadVector(Cursor c, int n, int at) { c.Gte.WriteData(n * 2, c.Object.U32(at)); c.Gte.WriteData(n * 2 + 1, c.Object.U32(at + 4)); }
-    private static void LoadVector(GteRegisters g, GearPacketMemory m, int n, int at, string name)
+    /// <summary>lwc2 of a work buffer's normal; answers whether its six bytes are known (an object whose model flags have
+    /// bit 1 and not bit 0 is built in mode 4 over a fresh work buffer: retail lights it from what the memory held).</summary>
+    private static bool LoadVector(GteRegisters g, GearPacketMemory m, int n, int at)
     {
-        if (!m.Known32(at) || m.State[at + 4] != GearPacketMemory.Known || m.State[at + 5] != GearPacketMemory.Known)
-            throw new GearProgramException($"{name}: the work buffer's normal at +{at:x} is not known ({m.Why(at)}).");
+        if (at < 0 || at + 6 > m.Length) throw new GearProgramException($"{m.Name}: a normal at +{at:x} lies past the {m.Length:x}-byte work buffer.");
         g.WriteData(n * 2, m.U32(at)); g.WriteData(n * 2 + 1, (uint)(m.Bytes[at + 4] | m.Bytes[at + 5] << 8));
+        for (int k = 0; k < 6; k++) if (m.State[at + k] != GearPacketMemory.Known) return false;
+        return true;
     }
 
     /// <summary>Stores RGB<paramref name="fifo"/> (swc2 data 20+n) at <paramref name="at"/>.</summary>
-    private static void StoreColour(Cursor c, int fifo, int at)
+    private static void StoreColour(Cursor c, int fifo, int at, bool inputs = true)
     {
-        uint v = c.Gte.Data[20 + fifo]; byte rgb = c.Kernel.LightsKnown ? GearPacketMemory.Known : GearPacketMemory.Light;
+        uint v = c.Gte.Data[20 + fifo]; byte rgb = c.Kernel.LightsKnown && inputs ? GearPacketMemory.Known : GearPacketMemory.Light;
         c.Packets.Put8(at, (byte)v, rgb); c.Packets.Put8(at + 1, (byte)(v >> 8), rgb); c.Packets.Put8(at + 2, (byte)(v >> 16), rgb);
         c.Packets.Put8(at + 3, (byte)(v >> 24), c.Gte.ColourCodeKnown[fifo] ? GearPacketMemory.Known : GearPacketMemory.ColourCode);
     }
@@ -285,7 +288,7 @@ public static class GearPackets
             if ((s5 & 2) != 0) PutNormal(WorkOf(c), c.WorkAt, n);
             NormalToGte(g, n); g.Command(0x4ac8041e); StoreColour(c, 2, c.Packet + 4);
         }
-        else if ((s5 & 4) != 0) { LoadVector(g, WorkOf(c), 0, c.WorkAt, c.Name); g.Command(0x4ac8041e); StoreColour(c, 2, c.Packet + 4); }
+        else if ((s5 & 4) != 0) { bool known = LoadVector(g, WorkOf(c), 0, c.WorkAt); g.Command(0x4ac8041e); StoreColour(c, 2, c.Packet + 4, known); }
         c.WorkAt += 8;
     }
 
@@ -307,7 +310,7 @@ public static class GearPackets
         }
         else if ((s5 & 4) != 0)
         {
-            c.WorkAt += 4; LoadVector(g, WorkOf(c), 0, c.WorkAt, c.Name); g.WriteData(6, command); g.Command(0x4b08041b); StoreColour(c, 2, at + 4);
+            c.WorkAt += 4; bool known = LoadVector(g, WorkOf(c), 0, c.WorkAt); g.WriteData(6, command); g.Command(0x4b08041b); StoreColour(c, 2, at + 4, known);
             c.WorkAt += 8; p.Put8(at + 7, (byte)(command >> 24));
         }
         else p.Put32(at + 4, command);
@@ -439,22 +442,22 @@ public static class GearPackets
             return x;
         }
         public void Link(int at, int length) { P.Put16(at, 0, GearPacketMemory.OrderLink); P.Put8(at + 2, 0, GearPacketMemory.OrderLink); P.Put8(at + 3, (byte)length); }
-        public void Colour(int at, uint highFrom, bool highKnown, int fifo)
+        public void Colour(int at, uint highFrom, bool highKnown, int fifo, bool inputs = true)
         {
-            uint v = G.Data[20 + fifo]; byte rgb = K.LightsKnown ? GearPacketMemory.Known : GearPacketMemory.Light;
+            uint v = G.Data[20 + fifo]; byte rgb = K.LightsKnown && inputs ? GearPacketMemory.Known : GearPacketMemory.Light;
             P.Put8(at, (byte)v, rgb); P.Put8(at + 1, (byte)(v >> 8), rgb); P.Put8(at + 2, (byte)(v >> 16), rgb);
             P.Put8(at + 3, (byte)(highFrom >> 24), highKnown ? GearPacketMemory.Known : GearPacketMemory.ColourCode);
         }
-        public void WorkVector(int n, int at)
+        public bool WorkVector(int n, int at)
         {
-            var w = Work ?? throw new GearProgramException($"{Name}: object {O.Index} draws from its work buffer (+18) and has none.");
-            LoadVector(G, w, n, at, Name);
+            var w = Work ?? throw new GearProgramException($"{Name}: object {O.Index} draws from its work buffer (+18) and has none (retail reads through the model's placeholder 35353535h).");
+            return LoadVector(G, w, n, at);
         }
-        public uint WorkWord(int at)
+        public uint WorkWord(int at, out bool known)
         {
-            var w = Work ?? throw new GearProgramException($"{Name}: object {O.Index} draws from its work buffer (+18) and has none.");
-            if (!w.Known32(at)) throw new GearProgramException($"{Name}: object {O.Index}'s work word +{at:x} is not known ({w.Why(at)}).");
-            return w.U32(at);
+            var w = Work ?? throw new GearProgramException($"{Name}: object {O.Index} draws from its work buffer (+18) and has none (retail reads through the model's placeholder 35353535h).");
+            if (at < 0 || at + 4 > w.Length) throw new GearProgramException($"{Name}: object {O.Index}'s work word +{at:x} lies past its {w.Length:x}-byte work buffer.");
+            known = w.Known32(at); return w.U32(at);
         }
     }
 
@@ -573,8 +576,8 @@ public static class GearPackets
             g.Command(0x4b58002d); d.P.Put32(s3 + 0x18, t3);
             // f458: OTZ 0 skips (its delay slot's lwc2 of the normal is reloaded at the loop's top).
             if (g.ReadData(7) == 0) continue;
-            d.WorkVector(0, t9 - 8); g.Command(0x4ac8041e);
-            d.Colour(s3 + 4, (uint)d.P.Bytes[s3 + 7] << 24, d.P.State[s3 + 7] == GearPacketMemory.Known, 2);
+            bool known = d.WorkVector(0, t9 - 8); g.Command(0x4ac8041e);
+            d.Colour(s3 + 4, (uint)d.P.Bytes[s3 + 7] << 24, d.P.State[s3 + 7] == GearPacketMemory.Known, 2, known);
             d.Link(s3, 7);
         }
         d.Packet = s3 + 0x20; d.WorkAt = t9;
@@ -599,8 +602,8 @@ public static class GearPackets
             int mac0 = (int)g.ReadData(24);
             d.P.Put32(s3 + 8, t1); g.Command(0x4b58002d); d.P.Put32(s3 + 0xc, t2); d.P.Put32(s3 + 0x10, t3);
             if (mac0 <= 0) continue;
-            uint command = d.WorkWord(a2 - 0xc); d.WorkVector(0, a2 - 8); g.WriteData(6, command); g.Command(0x4b08041b);
-            d.Colour(s3 + 4, command, true, 2);
+            uint command = d.WorkWord(a2 - 0xc, out bool word); bool known = d.WorkVector(0, a2 - 8) && word; g.WriteData(6, command); g.Command(0x4b08041b);
+            d.Colour(s3 + 4, command, word, 2, known);
             d.Link(s3, 4);
         }
         d.Packet = s3 + 0x14; d.WorkAt = a2;
@@ -633,9 +636,9 @@ public static class GearPackets
         d.Packet = s3 + 0x28;
     }
 
-    private static void StoreFifo(Draw d, int fifo, int at)
+    private static void StoreFifo(Draw d, int fifo, int at, bool inputs = true)
     {
-        uint v = d.G.Data[20 + fifo]; byte rgb = d.K.LightsKnown ? GearPacketMemory.Known : GearPacketMemory.Light;
+        uint v = d.G.Data[20 + fifo]; byte rgb = d.K.LightsKnown && inputs ? GearPacketMemory.Known : GearPacketMemory.Light;
         d.P.Put8(at, (byte)v, rgb); d.P.Put8(at + 1, (byte)(v >> 8), rgb); d.P.Put8(at + 2, (byte)(v >> 16), rgb);
         d.P.Put8(at + 3, (byte)(v >> 24), d.G.ColourCodeKnown[fifo] ? GearPacketMemory.Known : GearPacketMemory.ColourCode);
     }
@@ -659,9 +662,9 @@ public static class GearPackets
             if (mac0 <= 0) continue;
             g.Command(0x4b58002d); d.P.Put32(s3 + 0x18, t3);
             if (g.ReadData(7) == 0) continue;
-            d.Normal(0, cur, 0); d.Normal(1, cur, 1); uint command = d.WorkWord(s7 - 4); d.Normal(2, cur, 2);
-            g.WriteData(6, command); g.Command(0x4b18043f);
-            d.Colour(s3 + 4, command, true, 0); StoreFifo(d, 1, s3 + 0xc); StoreFifo(d, 2, s3 + 0x14);
+            d.Normal(0, cur, 0); d.Normal(1, cur, 1); uint command = d.WorkWord(s7 - 4, out bool word); d.Normal(2, cur, 2);
+            g.WriteData(6, command); g.RgbcKnown = word; g.Command(0x4b18043f);
+            d.Colour(s3 + 4, command, word, 0, word); StoreFifo(d, 1, s3 + 0xc, word); StoreFifo(d, 2, s3 + 0x14, word);
             d.Link(s3, 6);
         }
         d.Packet = s3 + 0x1c; d.WorkAt = s7;
@@ -687,9 +690,9 @@ public static class GearPackets
             g.Command(0x4a180001); uint t4 = g.ReadData(14); g.Command(0x4b68002e);
             if (!d.Bounds(t1, t2, t3, t4)) continue;
             if (g.ReadData(7) == 0) continue;
-            uint command = d.WorkWord(a2 - 0xc); d.WorkVector(0, a2 - 8); g.WriteData(6, command); g.Command(0x4b08041b);
+            uint command = d.WorkWord(a2 - 0xc, out bool word); bool known = d.WorkVector(0, a2 - 8) && word; g.WriteData(6, command); g.Command(0x4b08041b);
             d.P.Put32(s3 + 8, t1); d.P.Put32(s3 + 0xc, t2); d.P.Put32(s3 + 0x10, t3); d.P.Put32(s3 + 0x14, t4);
-            d.Colour(s3 + 4, command, true, 2);
+            d.Colour(s3 + 4, command, word, 2, known);
             d.Link(s3, 5);
         }
         d.Packet = s3 + 0x18; d.WorkAt = a2;
@@ -714,9 +717,9 @@ public static class GearPackets
             g.Command(0x4a180001); uint t4 = g.ReadData(14); g.Command(0x4b68002e);
             if (!d.Bounds(t1, t2, t3, t4)) continue;
             if (g.ReadData(7) == 0) continue;
-            d.WorkVector(0, t9 - 8); g.Command(0x4ac8041e);
+            bool known = d.WorkVector(0, t9 - 8); g.Command(0x4ac8041e);
             d.P.Put32(s3 + 8, t1); d.P.Put32(s3 + 0x10, t2); d.P.Put32(s3 + 0x18, t3); d.P.Put32(s3 + 0x20, t4);
-            d.Colour(s3 + 4, (uint)d.P.Bytes[s3 + 7] << 24, d.P.State[s3 + 7] == GearPacketMemory.Known, 2);
+            d.Colour(s3 + 4, (uint)d.P.Bytes[s3 + 7] << 24, d.P.State[s3 + 7] == GearPacketMemory.Known, 2, known);
             d.Link(s3, 9);
         }
         d.Packet = s3 + 0x28; d.WorkAt = t9;

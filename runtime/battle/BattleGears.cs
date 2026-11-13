@@ -184,6 +184,7 @@ public sealed partial class BattleGears : IGearHost
         own.Set8(0x34, 0); copied.Set8(0x34, 1);
         Controllers[actor] = copied; Controllers[source] = own;
         (Rigs[actor], Rigs[source]) = (Rigs[source], Rigs[actor]);   // each controller keeps its rig
+        (SetUpBlocks[actor], SetUpBlocks[source]) = (SetUpBlocks[source], SetUpBlocks[actor]);   // and its heap blocks (its records' +68 / +6c)
     }
 
     /// <summary>800aa320(slot, mask, animation) (battle event OP38): 800c3d40 = slot, 800c3e30 = mask, +35 = 0 and the slot's
