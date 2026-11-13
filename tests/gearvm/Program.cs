@@ -19,6 +19,7 @@ internal static class Program
             "abilities" => AbilityScan.Run(args.Length > 1 ? args[1] : "/home/virant/dev/wol/xeno/disc1.bin"),
             "disasm" => Disassembly.Run("/home/virant/dev/wol/xeno/disc1.bin", args[1], int.Parse(args[2]), args.Length > 3 ? int.Parse(args[3]) : -1),
             "cases" => GearCases.Run(args[1]),
+            "decoder" => DecoderCases.Run(args.Length > 1 ? args[1] : null),
             "arena" => ArenaRun.Run(args[1], int.Parse(args[2]), int.Parse(args[3])),
             "updates" => UpdateCases.Run(args[1]),
             "records" => RecordCases.Run(args[1]),
