@@ -103,6 +103,9 @@ public sealed partial class XenoFieldHost
         var screen = new Rect2(new Vector2((-0x400 - 160) / 160f, (112 - 0x3ff) / 112f), new Vector2((0x3ff + 0x400) / 160f, (0x3ff + 0x400) / 112f));
         var table = new Wol.Engine.World.OrderingTable(perUnit, 0x155 / 4096f, 0x100 / 4096f, 1 / 4f, 4, 16f / perUnit, screen, 0x7fff, CullBackFaces: true);
         if (Scene.OrderingTable != table && Scene.SetOrderingTable(table) != Error.Ok) throw new InvalidOperationException("The field's ordering table was refused.");
+        // The field draws into VRAM's 15-bit frame buffer (the oracle's frame is those words, 5 bits a channel shown as v << 3):
+        // a written colour keeps its top 5 bits a channel (e.g. a texel modulated to 11 shows 8).
+        if (Scene.ColourDepth != 5 && Scene.SetColourDepth(5) != Error.Ok) throw new InvalidOperationException("The field's frame buffer depth was refused.");
         bool cued = Lighting.Fog != 0;
         for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
         {
@@ -119,6 +122,48 @@ public sealed partial class XenoFieldHost
             // An object without a model view (no model, or none drawn yet) or whose model has no primitives keeps none.
             if (result is not (Error.Ok or Error.DoesNotExist or Error.Unavailable)) throw new InvalidOperationException($"Object {actor}: the ordering rule was refused ({result}).");
             if (result == Error.Ok) _objectOrders[actor] = (order, layer);
+        }
+    }
+
+    private readonly Dictionary<int, ModelScreenBound?> _objectBounds = new();
+
+    /// <summary>
+    /// The object pass's screen test 800aaa74 (800750cc): each drawn model object's centre (descriptor +0x18, s16 x3) goes
+    /// through its whole matrix (RotTrans 8004a6dc), and the corners (-r, -r, 0) and (r, r, 0) of r = descriptor +0x20 around
+    /// it, along the view axes (800b00e8's rotation is the identity, its translation that point), are projected (RTPS
+    /// 8004a64c); the object is drawn only while the first corner's SY &lt; 224 + 800c3a60 and SX &lt; 320 + 800c3a5c and the
+    /// second's SY &gt; -800c3a60 and SX &gt; -800c3a5c (800aab64..800aabac), else the pass skips it (800750d4..800750e4) unless
+    /// it is a map object (index past the actor count 800adbfc) while 800b21d2 bit 0x80 is set (80074dd0..80074de8). The column
+    /// setup 800aa9dc makes the centre and r from the block header's least and greatest corner (+0x20, +0x28): centre = least
+    /// + half the extent per axis, r = 2 x the largest extent + 1 stored as s16 (an extent of 4000h or more leaves r
+    /// negative: the corners trade places and the object is drawn only while that square lies within the screen, e.g. field
+    /// 61's object 18, extent 16800, r -31935). The scene makes the test each drawn frame on the model's
+    /// place (FieldScene.SetModelScreenBound): r in view units is r / (64 x world scale / 1000h), the projection's division
+    /// saturates below SZ = H / 2 (8004a64c's RTPS, H / SZ at most 1ffffh / 10000h).
+    /// </summary>
+    private void ObjectPassBounds()
+    {
+        if (SceneData is not { } data || Interpreter is not { } vm) return;
+        float perUnit = 64f * Math.Max(1, Camera.WorldScale) / 4096f;
+        var margin = new Vector2(Control.ScreenMarginX / 160f, Control.ScreenMarginY / 112f);
+        float nearest = Math.Max(1, Camera.Projection) / 2f / perUnit;
+        for (int actor = 0; actor < data.Archive.ObjectsCount; actor++)
+        {
+            var row = data.Archive.Object(actor);
+            if (row.Sprite || (uint)row.Model >= (uint)data.SourceModels.Length || data.SourceModels[row.Model].Blocks.Length == 0) continue;
+            ModelScreenBound? bound = null;
+            if (actor < vm.Entities.Length || (Control.TurnFlags & 0x80) == 0)
+            {
+                var block = data.SourceModels[row.Model].Blocks[0];
+                int dx = block.BoundMax.X - block.BoundMin.X, dy = block.BoundMax.Y - block.BoundMin.Y, dz = block.BoundMax.Z - block.BoundMin.Z;
+                int extent = Math.Max(Math.Max(dx, dy), dz);
+                short cx = (short)(block.BoundMin.X + dx / 2), cy = (short)(block.BoundMin.Y + dy / 2), cz = (short)(block.BoundMin.Z + dz / 2), r = (short)(2 * extent + 1);
+                bound = new ModelScreenBound(new Vector3(cx / 64f, -cy / 64f, cz / 64f), r / perUnit, margin, nearest);
+            }
+            if (_objectBounds.TryGetValue(actor, out var known) && known == bound) continue;
+            var result = Scene.SetModelScreenBound(Id(actor), bound);
+            if (result is not (Error.Ok or Error.DoesNotExist)) throw new InvalidOperationException($"Object {actor}: the screen bound was refused ({result}).");
+            if (result == Error.Ok) _objectBounds[actor] = bound;
         }
     }
 

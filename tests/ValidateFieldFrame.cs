@@ -110,6 +110,23 @@ public partial class ValidateFieldFrame : Node
                             GD.Print($"FIELD_FRAME_SURFACE_POINT actor={traced} at={firstVertex} screen={camNode.UnprojectPosition(firstVertex)} frustum={camNode.IsPositionInFrustum(firstVertex)} cam={camNode.GlobalPosition} fwd={-camNode.GlobalTransform.Basis.Z} far={camNode.Far} near={camNode.Near} fov={camNode.Fov} proj={camNode.Projection} size={camNode.Size} offset={camNode.FrustumOffset} global_mesh={shownMesh.GlobalTransform}");
                             GD.Print($"FIELD_FRAME_SURFACE actor={traced} surface={surface} vertices={arrays[(int)Mesh.ArrayType.Vertex].AsVector3Array().Length} colour0={(colours.Length > 0 ? colours[0] : default)} {texture}");
                         }
+                if (traceObjects)
+                {
+                    // The object pass's screen test (800aaa74) as the ordered shaders make it: the bound's square projected,
+                    // wholly outside the screen and its margins = not drawn this frame.
+                    var culled = new List<string>(); var cam = view.Field.Camera; var proj = cam.GetCameraProjection();
+                    foreach (var (name, node) in view.Field.Actors)
+                    {
+                        if (view.Field.ModelScreenBoundOf(name) is not { } bound) continue;
+                        Node3D shown = node; foreach (var child in node.GetChildren()) if (child is Wol.Engine.World.ModelInstance model) { shown = model; break; }
+                        var v = cam.GlobalTransform.AffineInverse() * (shown.GlobalTransform * bound.Centre); float w = Math.Max(-v.Z, bound.NearestDepth);
+                        // Corners A = (-h, +h) and B = (h, -h) (y up); screen-down y = -NDC y.
+                        float ax = proj.X.X * (v.X - bound.HalfSize) / w, ex = proj.X.X * (v.X + bound.HalfSize) / w, ay = -proj.Y.Y * (v.Y + bound.HalfSize) / w, ey = -proj.Y.Y * (v.Y - bound.HalfSize) / w;
+                        if (!(ax < 1 + bound.Margin.X && ex > -1 - bound.Margin.X && ay < 1 + bound.Margin.Y && ey > -1 - bound.Margin.Y)) culled.Add(name);
+                    }
+                    culled.Sort((a, b) => (int.TryParse(a, out int x) ? x : int.MaxValue).CompareTo(int.TryParse(b, out int y) ? y : int.MaxValue));
+                    GD.Print($"FIELD_FRAME_BOUND_CULLED frame={done} {string.Join(',', culled)}");
+                }
                 if (traceObjects && view.Field.OrderingTable is { } table) foreach (var (name, node) in view.Field.Actors)
                 {
                     var order = view.Field.ModelOrderOf(name); if (order == Wol.Engine.World.ModelOrder.Depth) continue;
@@ -149,6 +166,10 @@ public partial class ValidateFieldFrame : Node
                 foreach (string hidden in hideActors) if (view.Field.Actors.TryGetValue(hidden, out var hiddenNode)) hiddenNode.Visible = false;
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage();
+                // An HDR 2D viewport (Forward+ with viewport/hdr_2d) holds linear values: the display shows them encoded to sRGB.
+                if (GetViewport().UseHdr2D)
+                    for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) image.SetPixel(x, y, image.GetPixel(x, y).LinearToSrgb());
+                if (image.GetFormat() != Image.Format.Rgba8) image.Convert(Image.Format.Rgba8);
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = effectShown;
                 if (hideParticles) view.Host.ParticlesHidden = false;
