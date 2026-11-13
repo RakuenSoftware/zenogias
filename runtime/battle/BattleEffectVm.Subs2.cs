@@ -18,9 +18,9 @@ public sealed partial class BattleEffectVm
     public BattleClearColour Clear = BattleClearColour.Arena, SavedClear = BattleClearColour.Arena;
     /// <summary>800d3638: the battle fader 800b39c0 ignores requests while it is set (subs 5a / 59).</summary>
     public bool FaderHeld;
-    /// <summary>800c3621 (sub 37): at the action's end (800bf9ec, called from 800b8d04) the resident waves are loaded again
-    /// (directory 0x2c file 1 through 8002dde4) and the flag clears.</summary>
-    public bool ResidentWavesDue;
+    /// <summary>800c3621 (sub 37): at the action's end (800bf9ec, called from 800b8d04) the resident pictures are restored
+    /// (directory 0x2c file 1 through 8002dde4's LoadImage list) and the flag clears.</summary>
+    public bool ResidentPicturesDue;
 
     /// <summary>800b5cc0, the tick sub 20 gives a task (kernel +08): the program's countdown (80023210), then its place is the
     /// destination (+a0..+a4) plus RotMatrix(0, +10 &gt;&gt; 13, +14 &gt;&gt; 13) applied to (80022cac(+0c &gt;&gt; 13), 0, 0); at the program's
@@ -215,7 +215,7 @@ public sealed partial class BattleEffectVm
         RegisterSub(static (vm, task, at, o) => vm.FaderHeld = false, 0x59);
         RegisterSub(static (vm, task, at, o) => vm.FaderHeld = true, 0x5a);
         // Sub 37 (800b4558): 800c3621 = 1.
-        RegisterSub(static (vm, task, at, o) => vm.ResidentWavesDue = true, 0x37);
+        RegisterSub(static (vm, task, at, o) => vm.ResidentPicturesDue = true, 0x37);
         // Sub 33 (800b45b8): with a primary set (+48), 800245d8 starts animation u8.
         RegisterSub(static (vm, task, at, o) => { if (task.Primary != null) vm.StartAnimation(task, o[0]); }, 0x33);
         // Sub 4d (800b42dc): the task's sound set (+50) stops its sound u8 (8003a14c).

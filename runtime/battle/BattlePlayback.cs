@@ -450,8 +450,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// set object the tasks name (+50). 800c1140: its release. 800b8b68..800b8c04: the voice bank load. Null when headless.</summary>
     public Func<int, object>? RegisterBundle;
     public Action? ReleaseBundle, LoadVoiceBank;
-    /// <summary>800bf9ec: directory 0x2c file 1's waves are uploaded again (8002dde4); the sound owner's routine.</summary>
-    public Action? ReloadResidentWaves;
+    /// <summary>800bf9ec: directory 0x2c file 1's resident pictures are uploaded again through 8002dde4 / LoadImage,
+    /// on the battle's one VRAM owner.</summary>
+    public Action? ReloadResidentPictures;
     private object? _bundleSet;
 
     /// <summary>800b89fc: the camera's restore mode becomes 0 (800bc3f8), the signal 800c3624 clears; for an actor on foot
@@ -511,8 +512,8 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>800b8d04: the bundle's set is released (800bf3a4) and the bundle freed (800c3618 = 0).</summary>
     private void FreeBundle()
     {
-        // 800b8d14 -> 800bf9ec: with 800c3621 set (sub 37) directory 0x2c file 1 is loaded and its waves uploaded (8002dde4).
-        if (Vm.ResidentWavesDue) { ReloadResidentWaves?.Invoke(); Vm.ResidentWavesDue = false; }
+        // 800b8d14 -> 800bf9ec: sub 37 restores directory 0x2c file 1's pictures through 8002dde4 / LoadImage.
+        if (Vm.ResidentPicturesDue) { ReloadResidentPictures?.Invoke(); Vm.ResidentPicturesDue = false; }
         if (_bundleRegistered) { ReleaseBundle?.Invoke(); _bundleRegistered = false; }
         if (_bundleSet != null) foreach (var task in Vm.Tasks) if (ReferenceEquals(task.SoundSet, _bundleSet)) task.SoundSet = null;
         _bundleSet = null; _bundleSlot = -1;
