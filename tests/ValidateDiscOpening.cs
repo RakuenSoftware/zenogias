@@ -43,7 +43,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
-            bool heals = true, navigate = true; int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
+            bool heals = true, navigate = false; int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -52,6 +52,9 @@ public partial class ValidateDiscOpening : Node
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
                 else if (arg == "--no-menu-heal") heals = false;
+                // --navigate: route points are walked to over the walkmesh (NavigateAim) instead of straight at them; the
+                // routes written for straight walking (fields 1..21) keep it off.
+                else if (arg == "--navigate") navigate = true;
                 else if (arg == "--no-navigate") navigate = false;
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
