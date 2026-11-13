@@ -113,6 +113,63 @@ public static class SpritePieces
         }
     }
 
+    /// <summary>
+    /// The dd forms' part draws (8001e2f8 -> 8001ee88, <paramref name="upper"/>: what lies at or above the lift; 8001e368 ->
+    /// 8001f1d4: what lies at or below it), through <paramref name="sprite"/> (the object matrix 8001e148 set) with no
+    /// subgroup table, no hidden subgroups and no pivot. Each part's rectangle (x, y from +0 / +2, width u8 +6 + s8 +8, height
+    /// u8 +7 + s8 +9, shifted by +40 bits 8..12, negated with +3c bit 3 / bit 4, x swapped by the flag bit 4, y by bit 5) is
+    /// cut at the lift (<paramref name="lift"/> &lt;&lt; shift): a part wholly past it is skipped; the cut rows leave the quad
+    /// and its texels (the cut &gt;&gt; shift). RotTransPers4 (8004a7bc) v0..v3 -> xy0, xy1, xy3, xy2; texels u .. u + w and
+    /// v .. v + h (less the cut), u one less when the quad runs right to left (none below 0: w one less).
+    /// </summary>
+    public static void ProjectClipped(BattleEffectTask task, in GteMatrix sprite, int h, int offsetX, int offsetY, int lift, bool upper, List<SpritePiecePacket> into)
+    {
+        uint word40 = task.U32(0x40), mode = task.U32(0x3c);
+        int shift = (int)((word40 >> 8) & 0x1f), count = (int)((word40 >> 2) & 0x3f);
+        int edge = lift << shift;
+        bool mirror = (mode & 8) != 0, flip = (mode & 0x10) != 0;
+        for (int index = 0; index < count; index++)
+        {
+            var part = task.Parts.AsSpan(index * Xeno.Disc.SpriteBank.PartSize, Xeno.Disc.SpriteBank.PartSize);
+            uint flags = BinaryPrimitives.ReadUInt32LittleEndian(part[0x14..]);
+            int width = (part[6] + (sbyte)part[8]) << shift, height = (part[7] + (sbyte)part[9]) << shift;
+            int x = BinaryPrimitives.ReadInt16LittleEndian(part) << shift, y = BinaryPrimitives.ReadInt16LittleEndian(part[2..]) << shift;
+            if (mirror) { width = -width; x = -x; }
+            if (flip) { height = -height; y = -y; }
+            int left = x, right = x + width;
+            if ((flags & 0x10) != 0) (left, right) = (right, left);
+            int low = height > 0 ? y : y + height, high = height > 0 ? y + height : y, cut;
+            if (upper)
+            {
+                // 8001f008..8001f044
+                if (edge < low) continue;
+                cut = edge < high ? high - edge : 0;
+                height -= cut; if (height < 0) y -= cut;
+            }
+            else
+            {
+                // 8001f354..8001f39c
+                if (high < edge) continue;
+                cut = low < edge ? edge - low : 0;
+                y += cut; height = height > 0 ? height - cut : height + cut;
+            }
+            int top = y, bottom = y + height;
+            if ((flags & 0x20) != 0) (top, bottom) = (bottom, top);
+            var p0 = FieldProjection.Rtps(sprite, ((short)left, (short)top, 0), h, offsetX, offsetY);
+            var p1 = FieldProjection.Rtps(sprite, ((short)right, (short)top, 0), h, offsetX, offsetY);
+            var p3 = FieldProjection.Rtps(sprite, ((short)right, (short)bottom, 0), h, offsetX, offsetY);
+            var p2 = FieldProjection.Rtps(sprite, ((short)left, (short)bottom, 0), h, offsetX, offsetY);
+            int texelCut = cut >> shift, v, dv;
+            if (upper) { v = part[5]; dv = part[7] - texelCut; if (height <= 0) v -= texelCut; }
+            else { dv = part[7] - texelCut; v = height > 0 ? part[5] + texelCut : part[5] - texelCut; }
+            int u = part[4], du = part[6];
+            if (p3.X < p0.X) { u--; if (u < 0) { u = 0; du--; } }
+            into.Add(new SpritePiecePacket((short)p0.X, (short)p0.Y, (short)p1.X, (short)p1.Y, (short)p2.X, (short)p2.Y, (short)p3.X, (short)p3.Y,
+                (byte)u, (byte)v, (byte)(u + du), (byte)v, (byte)u, (byte)(v + dv), (byte)(u + du), (byte)(v + dv),
+                BinaryPrimitives.ReadUInt32LittleEndian(part[0x10..]), BinaryPrimitives.ReadUInt16LittleEndian(part[0xa..]), BinaryPrimitives.ReadUInt16LittleEndian(part[0xc..]), (int)(flags & 7)));
+        }
+    }
+
     /// <summary>8001e8d8..8001e928: with +3c bit 27 each part is linked <see cref="SpritePiecePacket.Subgroup"/> entries nearer
     /// than the entry the object was handed (a1 - subgroup * 4); otherwise at that entry.</summary>
     public static int Entry(BattleEffectTask task, int entry, in SpritePiecePacket packet) => (task.U32(0x3c) & 0x08000000u) != 0 ? entry - packet.Subgroup : entry;

@@ -59,9 +59,9 @@ public sealed partial class XenoFieldHost
             if ((uint)actor >= (uint)vm.Entities.Length) continue;
             var entity = vm.Entities[actor]; var words = Actor(actor); string id = Id(actor);
             if ((entity.Flags4 & 0x2000) != 0 || !Drawings.IsSprite(actor)) continue;
-            bool form = words.Animation is not (0xffde or 0xffdf) && (words.SpriteDrawMode & 3) != 0;
-            ScreenDrawn(id, !form);
-            if (form || (entity.ObjectFlags & 0x20) != 0 || (entity.Flags4 & 0x2000000) != 0) continue;
+            int form = words.Animation is 0xffde or 0xffdf ? 0 : words.SpriteDrawMode & 3;
+            ScreenDrawn(id, true);
+            if ((entity.ObjectFlags & 0x20) != 0 || (entity.Flags4 & 0x2000000) != 0) continue;
             if (Scene.Actors.TryGetValue(id, out var node) && !node.Visible) continue;
             var whole = PsxGte.CompMatrix(view, FieldProjection.ActorMatrix(words, ActorPosition(actor)));
             var anchor = FieldProjection.Rtps(whole, (0, pitch, 0), h, FieldProjection.OffsetX, FieldProjection.OffsetY);
@@ -77,12 +77,15 @@ public sealed partial class XenoFieldHost
             int Scale(short value) { int s = value * 3 >> 2; return scale == 5 ? s * 5 >> 2 : s; }
             var rotation = PsxGte.ScaleMatrix(roll, Scale(words.ScaleX), Scale(words.ScaleY), Scale(words.ScaleZ));
             var sprite = SpritePieces.Place(task, rotation, view);
-            void Link(int at)
+            // clip: 0 the whole object (8001e298 -> 8001e3d8), 1 what lies above the lift (8001e2f8 -> 8001ee88), 2 below it
+            // (8001e368 -> 8001f1d4).
+            void Link(int at, int clip = 0)
             {
                 if (at > Control.DrawBoundary) return;   // 800758b4: the drawn list starts at slot 800b21d4
                 SpritePieces.ApplyLook(task);
                 _spritePackets.Clear();
-                SpritePieces.Project(task, sprite, h, FieldProjection.OffsetX, FieldProjection.OffsetY, _spritePackets);
+                if (clip == 0) SpritePieces.Project(task, sprite, h, FieldProjection.OffsetX, FieldProjection.OffsetY, _spritePackets);
+                else SpritePieces.ProjectClipped(task, sprite, h, FieldProjection.OffsetX, FieldProjection.OffsetY, words.SpriteLift, clip == 1, _spritePackets);
                 int parts = _spritePackets.Count;
                 // 8001e298 -> 8001e9bc: the sprite's own shadow with +3c bit 2, at the entry the object was handed.
                 if ((task.U32(0x3c) & 4) != 0) SpritePieces.Shadow(task, view, h, FieldProjection.OffsetX, FieldProjection.OffsetY, _spritePackets);
@@ -101,9 +104,24 @@ public sealed partial class XenoFieldHost
                 continue;
             }
             task.Set8(0x3d, 0);
-            Link(entry);
+            if (form == 0) { Link(entry); continue; }
+            // 80076234..800762f4, the dd forms: bit 5 the first colour triple (80075b08(+0xfc)) and the part above the lift at
+            // the entry of the local (0, 2 (lift - h / 3), 0) (otz >> [80050100], less 2 when at least 2); bit 6 the second
+            // triple (80075b08(+0xff)) and the part below the lift at the object's entry.
+            if ((form & 1) != 0)
+            {
+                FormTint(task, words, 0);
+                int lifted = FieldProjection.Rtps(whole, (0, (short)((words.SpriteLift - (short)Camera.Pitch / 3) << 1), 0), h, FieldProjection.OffsetX, FieldProjection.OffsetY).Z >> 2 >> 2;
+                if (lifted >= 2) lifted -= 2;
+                Link(lifted, 1);
+            }
+            if ((form & 2) != 0) { FormTint(task, words, 3); Link(entry, 2); }
         }
     }
+
+    /// <summary>80075b08: the colour triple at <paramref name="first"/> of +0xfc (80021b98), unless the depth cue draws the
+    /// colours (800b218e).</summary>
+    private void FormTint(BattleEffectTask task, FieldActor words, int first) { if (Lighting.Fog == 0) Tint(task, words.Colours, first); }
 
     /// <summary>The actor's engine sprite stays hidden while the pass draws its pieces.</summary>
     private void ScreenDrawn(string id, bool drawn)

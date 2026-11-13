@@ -31,7 +31,7 @@ def matrix_bytes(m):
     return struct.pack('<9h2x3i', *m[:9], *m[9:])
 
 
-def run(box, d):
+def run(box, d, battle=True):
     box.reset()
     record = bytearray(bytes.fromhex(d['record']))
     struct.pack_into('<I', record, 0x20, OBJECT); struct.pack_into('<I', record, 0x70, PARENT)
@@ -43,7 +43,7 @@ def run(box, d):
     box.w32(KOBJ + 4, TASK)
     box.w32(0x80059580, PACKETS); box.w32(0x80059534, PACKETS + 0x40000); box.w32(0x8005956c, OT); box.w32(0x80050100, 2)
     box.write(OT, struct.pack('<I', 0x00ffffff) * ENTRIES)
-    box.w8(0x800591ad, 1); box.w8(0x800591ae, 0); box.w8(0x800c3664, 1 if d['frozen'] else 0)
+    box.w8(0x800591ad, 1 if battle else 0); box.w8(0x800591ae, 0); box.w8(0x800c3664, 1 if d['frozen'] else 0)
     view = matrix_bytes(d['view']); box.write(0x8004fbb8, view); box.write(0x800d30bc, view)
     g = box.gte; g.ofx, g.ofy, g.h, g.dqa, g.dqb = d['offset'][0] << 16, d['offset'][1] << 16, 0x200, -0x1062, 0x1400000
     routine = int(d['routine'], 16)
@@ -124,6 +124,15 @@ def main():
                 for r, m in list(zip(retail['packets'], mine))[:3]: print('  retail', r, '\n  port  ', m)
         out.append(dict(tick=d['tick'], name=d['name'], routine=d['routine'], retail=retail, same=same))
     if len(sys.argv) > 2 and not sys.argv[2].startswith('--'): json.dump(out, open(sys.argv[2], 'w'))
+    # Outside a battle (800591ad clear) 8001e148 does not build the object matrix (80022038): the kernel draw list's sprite
+    # draw 80025258 of the field's children is the same code. Every effect draw whose matrix needs no building (+3c bit 28
+    # clear) runs again that way and must give the same packets.
+    fe = fsame = 0
+    for d in draws:
+        if d['routine'] != '80025258' or struct.unpack_from('<I', bytes.fromhex(d['record']), 0x3c)[0] & 0x10000000: continue
+        retail = run(box, d, battle=False); fe += 1
+        if retail['error'] is None and len(retail['packets']) == len(d['packets']) and all(r['entry'] == m['entry'] and r['xy'] == m['xy'] and r['uv'] == m['uv'] and int(r['colour'], 16) == int(m['colour'], 16) and r['page'] == m['page'] and r['clut'] == m['clut'] for r, m in zip(retail['packets'], d['packets'])): fsame += 1
+    print(f"FIELD_CHILD_DRAWS draws={fe} equal={fsame} differ={fe - fsame} (80025258 with 800591ad clear)")
     for arg in sys.argv[2:]:
         if arg.startswith('--creation='): creation(box, arg[11:])
     print(f"BATTLE_SPRITE_DRAWS draws={total} equal={equal} differ={differ} packets={packets} shadow_packets={shadows} effect_draws={routines_eff} errors={errors}")

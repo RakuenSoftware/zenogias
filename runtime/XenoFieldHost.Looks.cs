@@ -54,11 +54,7 @@ public sealed partial class XenoFieldHost
             int second = words.Colours[3] | words.Colours[4] << 8 | words.Colours[5] << 16;
             var key = (look, form, words.SpriteLift, second);
             if (_shownLooks.TryGetValue(actor, out var shown) && shown == key) continue;
-            if (form == 3)
-            {
-                Report($"forms{actor}", $"forms actor={actor} lift={words.SpriteLift} reason=\"both dd parts (+0x134 bits 5 and 6: above the lift in the first colours, below it in the second) need two drawings of one sprite\"");
-                continue;
-            }
+            if (form == 3) continue;   // both dd parts: the sprite step draws them as pieces (no engine drawing)
             string id = Id(actor);
             var style = new SpriteStyle();
             if (form == 2)
