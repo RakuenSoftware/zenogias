@@ -44,7 +44,7 @@ public partial class ValidateFieldFrame : Node
                         var parts = pad.Split('@'); var span = parts[1].Split('-'); int first = int.Parse(span[0]), lastFrame = span.Length > 1 ? int.Parse(span[1]) : first;
                         pads.Add((Convert.ToInt32(parts[0], 16), first, lastFrame));
                     }
-                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : int.Parse(arg[14..]);
+                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : arg[14..] == "all" ? -3 : int.Parse(arg[14..]);
                 else if (arg == "--trace-random") traceRandom = true;
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
@@ -71,7 +71,13 @@ public partial class ValidateFieldFrame : Node
                 int buttons = 0; foreach (var pad in pads) if (done + 1 >= pad.First && done + 1 <= pad.Last) buttons |= pad.Word;
                 view.Tick(buttons); done++;
                 if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM frame={done} draws={Draws(seedBefore, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
-                if (traceActor != -1)
+                if (traceActor == -3 && frames.Contains(done))
+                    foreach (var (name, node) in view.Field.Actors) foreach (var child in node.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D shown && shown.IsVisibleInTree())
+                    {
+                        var at = view.Field.Camera.UnprojectPosition(shown.GlobalPosition);
+                        GD.Print($"FIELD_FRAME_SPRITES frame={done} actor={name} anim={shown.Animation} screen={at / 3} opaque={(shown.SpriteFrames?.GetFrameTexture(shown.Animation, shown.Frame)?.GetImage() is { } img ? CountOpaque(img) : "-")}");
+                    }
+                if (traceActor >= 0 || traceActor == -2)
                 {
                     int id = traceActor == -2 ? view.Host.ControlledActor : traceActor; var actor = view.Host.Actor(id); var model = actor.Model;
                     int S32(int at) => BitConverter.ToInt32(model, at); int U16(int at) => BitConverter.ToUInt16(model, at);

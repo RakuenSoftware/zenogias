@@ -124,9 +124,11 @@ public static class FieldSceneSource
     {
         var archive = FieldArchive.Load(disc, field);
         var vram = shared.SharedVram.Clone();
+        // The load uploads the sprite pages (80070f80) before the texture stream's sectors land (the CD callback 8002bbd8 writes
+        // them after the archive is in): where the stream covers a page's rows, its pictures stay.
+        FieldVram.UploadSpritePages(vram, archive.Raw, archive.SpritePages);
         FieldVram.UploadStream(vram, archive.TextureStream);
         int archiveImages = FieldVram.UploadArchiveImages(vram, archive.Images);
-        FieldVram.UploadSpritePages(vram, archive.Raw, archive.SpritePages);
         var textures = new VramPictureSet(vram);
         var sourceModels = FieldModelDecoder.DecodeSet(archive.Models);
         var view = FieldViewSetup.Read(archive.View); var lighting = new FieldLighting(view);

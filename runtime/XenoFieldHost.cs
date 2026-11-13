@@ -782,7 +782,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (_shownModelLight == key && _modelLightSet) return;
         _shownModelLight = key; _modelLightSet = true;
         VertexLight? light = key is { } k2 ? new VertexLight(k2.Item7, [k2.Item1, k2.Item2, k2.Item3], [k2.Item4, k2.Item5, k2.Item6], GteColourSteps.Normal, GteColourSteps.Shade, GteColourSteps.Limit) : null;
-        var error = Scene.SetVertexLight(light);
+        var error = Scene.SetVertexLight(light, FieldDiscDocument.ObjectLightSet);
         if (error != Error.Ok) throw new InvalidOperationException($"Field model light: the engine refused {key} ({error}).");
         if (light != null && !_lightShown) { _lightShown = true; GD.Print($"XENO_MODEL_LIGHT {key}"); }
     }

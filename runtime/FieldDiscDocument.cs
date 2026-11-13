@@ -15,6 +15,8 @@ namespace Xeno;
 public static class FieldDiscDocument
 {
     /// <summary>The disc field's background layers and the panorama's picture name.</summary>
+    /// <summary>The light set of the field objects' column-1 records (FieldScene.SetVertexLight).</summary>
+    public const string ObjectLightSet = "field-objects";
     public const string PanoramaLayer = "field.panorama", GradientLayer = "field.gradient", PanoramaTexture = "field-panorama";
     public static (GDictionary Document, GDictionary Textures) Build(FieldSceneData data)
     {
@@ -117,6 +119,8 @@ public static class FieldDiscDocument
                     };
                     if (group.Unshaded) item["unshaded"] = true;
                     else if (group.EnvironmentNormals == null && group.LightNormals.Count == group.Vertices.Count) item["light_normals"] = Floats(group.LightNormals);
+                    // Column 1's relit records take the field objects' light (XenoFieldHost.ModelLightFrame), not a Gear's.
+                    if (group.MatrixLit) item["light_set"] = ObjectLightSet;
                     if (group.DepthCued) item["depth_cue"] = true;
                     if (billboards != null) item["billboard"] = billboards[index];
                     if (group.Morphs.Count != 0)
