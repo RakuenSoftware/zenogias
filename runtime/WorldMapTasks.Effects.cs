@@ -91,8 +91,8 @@ public sealed partial class WorldMapTasks
     private ScreenPolygon QuadPolygon(in WorldMapQuad k, int centreY)
     {
         var texture = QuadPage(k.Page, k.Clut); float width = texture.GetWidth(), height = texture.GetHeight();
-        // A vertex takes its texel's centre: the GPU samples the texel a vertex names, never its neighbour across the edge.
-        Vector2 Texel(ushort uv) => new(((uv & 0xff) + .5f) / width, ((uv >> 8) + .5f) / height);
+        // The packet's own texel coordinates (texel u at u / width): the scene addresses them as the GPU does (SetAffineTextures).
+        Vector2 Texel(ushort uv) => new((uv & 0xff) / width, (uv >> 8) / height);
         var tint = new Color(k.R / 128f, k.G / 128f, k.B / 128f);
         var blend = CanvasItemMaterial.BlendModeEnum.Mix;
         if (k.SemiTransparent)

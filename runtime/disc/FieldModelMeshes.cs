@@ -136,7 +136,7 @@ public static class FieldModelMeshes
                     group.EnvironmentNormals!.Add(block.Normals[vertex * 3] / 4096.0); group.EnvironmentNormals.Add(-block.Normals[vertex * 3 + 1] / 4096.0); group.EnvironmentNormals.Add(block.Normals[vertex * 3 + 2] / 4096.0);
                     // A zero view normal samples texel (0x40, 0x40) of the 128-texel map.
                     group.LightNormals.AddRange([0, 0, 0]);
-                    group.Uv.Add(64.5 / 128); group.Uv.Add(64.5 / 128);
+                    group.Uv.Add(64.0 / 128); group.Uv.Add(64.0 / 128);
                     group.Colors.AddRange([1, 1, 1, 1]);
                 }
                 continue;
@@ -184,7 +184,8 @@ public static class FieldModelMeshes
                 if (gouraud) target.LightNormals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
                 else target.LightNormals.AddRange([face.X / 4096.0, -face.Y / 4096.0, face.Z / 4096.0]);
                 if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
-                if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((u - left + 0.5) / width); target.Uv.Add((v - top + 0.5) / height); }
+                // The packet's own texel coordinates (texel u at u / width): the scenes address them as the GPU does (FieldScene.SetAffineTextures).
+                if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((double)(u - left) / width); target.Uv.Add((double)(v - top) / height); }
                 else { target.Uv.Add(0); target.Uv.Add(0); }
                 if (lighting != null && (primitive.MeshType & 2) != 0 && !raw && !matrixLit)
                 {

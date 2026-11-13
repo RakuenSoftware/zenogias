@@ -52,6 +52,9 @@ public partial class DiscFieldView : Node3D
             // Retail's views are proper rotations of its y-down coordinates (look-at 80073750): draw mirrored.
             // The player is held by the scripts' own rule (a7: a choice waits or 800b2176), not by an open window.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView, DialoguesHoldPlayer = false }; AddChild(Field);
+            // The GPU textures every polygon affinely on the 320 x 224 frame (no perspective correction), sampling each pixel
+            // once at its integer point; the frame spans the picture.
+            if (Field.SetAffineTextures(new Vector2I(320, 224)) != Error.Ok) throw new InvalidOperationException("The field's texture addressing was refused.");
             var loaded = Field.LoadField(document, textures); LoadTimings.Lap("load_field");
             if (loaded != Error.Ok) throw new InvalidOperationException($"Field {FieldId} from the disc did not load: {loaded}");
             // The VRAM the loader built stays the field's one live word store (scripts, strips, palettes, movies write it).
