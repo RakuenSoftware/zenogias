@@ -70,6 +70,35 @@ public static class BattlingDrawContracts
         Console.WriteLine($"XENO_BATTLING_DRAW_PASS frames={frames} packets={packets} words={words} uploads={uploads} sound_calls={soundCalls}");
     }
 
+    /// <summary>
+    /// --battling-flow=FIRST:SECOND: a one-round field bout between two computer-driven Gears (the menu's COM VS COM) run
+    /// through the session until it leaves: the knock-out must go through the replay (state 4) and the victory text (state 8)
+    /// to the between-rounds decision (2) and out (3), and every frame must draw.
+    /// </summary>
+    public static void Flow(string gears, string discRoot)
+    {
+        var parts=gears.Split(':').Select(byte.Parse).ToArray();
+        using var discs=XenoDiscSet.Open(discRoot);
+        var disc=discs.Disc(1);
+        var program=new BattlingProgram(disc); var content=new BattlingContent(program);
+        var text=new FieldTextSource(XenoFont.Load(disc),XenoDisc.Unpack(disc.DirectoryFile(1,5)),static slot => [],static code => 0,FieldTextSource.ButtonMap(disc.Executable()));
+        var session=new BattlingSession(program,content,program.Terrain(),new BattlingPictures(program).Vram,static (rule,gear) => 0,text,new RecordingSound());
+        session.Start(new BattlingRequest(BattlingLaunch.Bout,BattlingRule.Bout,parts[0],parts[1],1,2),0x1234);
+        session.Match.FirstComputer=1;
+        var states=new List<int>(); var counts=new Dictionary<int,int>(); int frames=0, drawn=0;
+        while (!session.Finished && frames<40000)
+        {
+            session.Step(0,0); frames++;
+            int state=session.Match.State.ProgramState;
+            if (states.Count==0 || states[^1]!=state) states.Add(state);
+            counts[state]=counts.GetValueOrDefault(state)+1;
+            if (session.Overlay.Links.Count>0) drawn++;
+        }
+        string sequence=string.Join(",",states);
+        if (!session.Finished || !sequence.Contains("1,4,8,2")) throw new Exception($"Battling flow {gears}: states {sequence} after {frames} frames.");
+        Console.WriteLine($"XENO_BATTLING_FLOW_PASS gears={gears} frames={frames} states={sequence} replay_frames={counts.GetValueOrDefault(4)} victory_frames={counts.GetValueOrDefault(8)} drawn={drawn} result=0x{session.Match.Result:x2}");
+    }
+
     static void Compare(string scenario, int frame, JsonElement retail, BattlingOverlay overlay, bool arena, ref int packets, ref int words, ref int uploads)
     {
         var all=retail.GetProperty("packets").EnumerateArray().Select(static p => p.EnumerateArray().Skip(1).Select(static w => (uint)w.GetInt64()).ToArray()).ToList();

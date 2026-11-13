@@ -267,7 +267,9 @@ public sealed class BattlingSession
             switch (e.Kind)
             {
                 case BattlingPresentationKind.Sound: Sounds.Effect(e.Parameter,VerticalBlanks(Frames)); break;
-                case BattlingPresentationKind.GearSound: Sounds.GearSound(fighter!,e.Parameter,e.Flag,point,anchor); break;
+                // 8008ec00: event 0 (an unguarded hit's volume sound, which nothing writes) picks event rand % 6 + 1; the draw is
+                // served from the cosmetic stream, as the port keeps presentation draws apart from the rules.
+                case BattlingPresentationKind.GearSound: Sounds.GearSound(fighter!,e.Parameter!=0?e.Parameter:state.CosmeticRandom.Next()%6+1,e.Flag,point,anchor); break;
                 case BattlingPresentationKind.GearCue: Sounds.Cue(fighter!,e.Parameter,e.Flag,point,anchor); break;
                 case BattlingPresentationKind.StopGearSound: Sounds.StopGearSound(fighter!,e.Parameter); break;
                 // 80071f8c(0): the program's music (never started: 800917f0 is 0) and every sound stop.

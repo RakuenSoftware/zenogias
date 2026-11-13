@@ -18,7 +18,7 @@ namespace Xeno;
 /// once at its integer corner, as the GPU does at 320 x 224, so a scaled or squashed quad reads the texels retail reads. Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
 /// <item>POLY_GT4 as POLY_FT4 with one colour per corner (texel × the corner's colour / 128).</item>
-/// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
+/// <item>POLY_F3 / POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
 /// <item>SPRT (64h..67h; 74h..77h 8 x 8 and 7Ch..7Fh 16 x 16) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
 /// ((offset &amp; mask)*8) per axis) at its CLUT; semi-transparent texels (STP bit) blend at the page's rate, the others
@@ -90,6 +90,13 @@ public sealed class MenuFramePresenter : IDisposable
                     if (split) polygons.Add(new(Sprite(page, 0, clut, u0, v0, width, height, false), corners, uv, raw ? tints : Unblended(tints, blend)));
                     polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += shaded ? 12 : 9;
+                }
+                else if (code is >= 0x20 and <= 0x23)
+                {
+                    // POLY_F3: the colour over one triangle (its last corner repeated as the quad's fourth).
+                    var colour = Flat(w[at], (code & 2) != 0, mode);
+                    polygons.Add(new(null, [P(at + 1), P(at + 2), P(at + 3), P(at + 3)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour, colour], (code & 2) != 0 ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += 4;
                 }
                 else if (code is >= 0x28 and <= 0x2b)
                 {
