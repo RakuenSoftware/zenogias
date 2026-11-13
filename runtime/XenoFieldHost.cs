@@ -18,10 +18,6 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
         Scene = scene; World = world; Field = field;
-        // 800aa6b4 (a particle born): rand() & 0xfff for the rotation (template +0x2a bit 0), 800a987c(+0x26) for the start
-        // range (unless bit 0x80), 800a987c(0xfff) for the angle and 800a987c(+0x28) for the end range, every draw the
-        // kernel rand() (8003fa38) the scripts share; the engine's emitter takes its draws in that order.
-        scene.ParticleRandomSource = () => KernelRandom() / 32768f;
     }
 
     public FieldScene Scene { get; }

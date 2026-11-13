@@ -47,7 +47,7 @@ internal static class ParticleWords
     private static short H(ReadOnlySpan<byte> b, int o) => BinaryPrimitives.ReadInt16LittleEndian(b[o..]);
     private static void H(Span<byte> b, int o, short v) => BinaryPrimitives.WriteInt16LittleEndian(b[o..], v);
 
-    private static void Read(FieldParticleBank k, ReadOnlySpan<byte> b)
+    internal static void Read(FieldParticleBank k, ReadOnlySpan<byte> b)
     {
         k.Word00 = H(b, 0); k.Delay = H(b, 2); k.EmissionTicks = H(b, 4); k.Count = H(b, 6); k.Speed = BinaryPrimitives.ReadInt32LittleEndian(b[8..]);
         k.StartX = H(b, 0xc); k.StartY = H(b, 0xe); k.StartZ = H(b, 0x10); k.EndX = H(b, 0x14); k.EndY = H(b, 0x16); k.EndZ = H(b, 0x18);
@@ -60,7 +60,7 @@ internal static class ParticleWords
         k.Rig = H(b, 0x72); k.Bone = H(b, 0x74); k.Angle = H(b, 0x76);
     }
 
-    private static void Write(FieldParticleBank k, Span<byte> b)
+    internal static void Write(FieldParticleBank k, Span<byte> b)
     {
         H(b, 0, k.Word00); H(b, 2, k.Delay); H(b, 4, k.EmissionTicks); H(b, 6, k.Count); BinaryPrimitives.WriteInt32LittleEndian(b[8..], k.Speed);
         H(b, 0xc, k.StartX); H(b, 0xe, k.StartY); H(b, 0x10, k.StartZ); H(b, 0x14, k.EndX); H(b, 0x16, k.EndY); H(b, 0x18, k.EndZ);
