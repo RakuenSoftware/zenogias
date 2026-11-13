@@ -21,15 +21,7 @@ public static class FieldDiscDocument
     public static (GDictionary Document, GDictionary Textures) Build(FieldSceneData data)
     {
         var document = new GDictionary { ["schema"] = 1, ["field"] = data.Field };
-        // The object pass (80074f3c..80074f6c): an object with (flags & 3) == 1 is drawn through 800afa84 (the matrix
-        // 80074418 builds from the view each frame) instead of the full view; matched against retail frames (field 22's
-        // light shafts, 0x291 rows) it turns about the vertical only: a model only such objects draw is a fixed-y billboard.
-        // Partial: 800afa84's construction (80074344..8007441c) is not traced term by term.
-        var billboards = new List<string>(); for (int m = 0; m < data.Models.Count; m++) billboards.Add("none");
-        var turned = new Dictionary<int, bool>();
-        foreach (var row in data.Objects) if (!row.Sprite && (uint)row.Model < (uint)data.Models.Count) turned[row.Model] = turned.GetValueOrDefault(row.Model, true) && (row.Flags & 3) == 1;
-        foreach (var (model, all) in turned) if (all) billboards[model] = "y";
-        var models = Models(data.Models, billboards);
+        var models = Models(data.Models, null);
         document["models"] = models;
         var objects = new GArray();
         foreach (var row in data.Objects)
