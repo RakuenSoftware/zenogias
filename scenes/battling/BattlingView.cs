@@ -128,6 +128,8 @@ public sealed partial class BattlingView : Node3D
         // The Gears' three scene lights (8008a3e0) are not drawn yet; their textures show unshaded.
         if (Field.SetAmbientLight(Colors.White)!=Error.Ok) throw new InvalidOperationException("Cannot light the Battling scene.");
         Field.SetCameraScriptMode(true);
+        // The 2-D layer and the interface frame's fit live on the field scene's screen layer.
+        if (Field.ScreenLayer==null) Field.CreateScreenLayer();
         BuildSky(); BuildTerrain();
         BuildGear(0,installation.Gears[firstGear]); BuildGear(1,installation.Gears[secondGear]);
         Fit(); Present(true);
