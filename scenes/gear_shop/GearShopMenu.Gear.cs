@@ -104,13 +104,11 @@ public partial class GearShopMenu
     }
 
     /// <summary>
-    /// 801d5d38's light on the Gear (<see cref="GearShopGear.LightDirection"/>): the back colour as the scene's ambient and
-    /// light 0 as a directional light toward (546h, e39h, 546h) in the converted world (retail y flipped). Retail lights by
-    /// NCS / NCT in the texture's own (gamma) space: texel x (BK + LCM max(0, L.n)) / 800h (<see cref="GearShopGear"/>; RGBC is
-    /// not read, menudraw12-work/gear3d/nclight.py: RGBC 0 at every call, colours 3ch..9ch); the engine lights in linear space,
-    /// so the ambient is (BK/800h)^2.2 and the light ((BK + LCM)/800h)^2.2 - (BK/800h)^2.2, which gives retail's colour on the
-    /// faces facing away and on those facing the light. Between them the engine's curve is brighter than retail's straight line
-    /// in gamma space (nclight.py over gear-main's 554 lit vertices: mean 6, max 19 per 80h).
+    /// 801d5d38's light on the Gear (<see cref="GearShopGear.LightDirection"/>): BK 3c0h and light 0 (600h) toward (546h, e39h,
+    /// 546h), lit as retail lights it by NCS / NCT (RGBC not read: menudraw12-work/gear3d/nclight.py) through the one GTE light
+    /// (<see cref="GteLight"/>): per vertex in the texture's own (gamma) space over the rig's light normals (Gouraud records'
+    /// vertex normals, the others' 8002db84 face normals), with the GTE's steps. The domain contract XENO_GEAR_SHOP_LIGHT_PASS
+    /// checks every NCS / NCT of the oracle's last frame (normal and colour) against it.
     /// </summary>
     private static void LightGear(FieldScene scene)
     {

@@ -196,11 +196,12 @@ public sealed partial class FieldInterpreter
 
     /// <summary>fe 3d / fe 3e: the row operand (flag 0x80), then three values (0x40, 0x20, 0x10) into
     /// <see cref="FieldLighting.Matrices"/>: fe 3d at 3*row, +1, +2 (800b221c + row*6), fe 3e at 16+row, +3, +6
-    /// (800b223c + row*2, +6, +12). Retail writes any row; the runtime rejects rows outside the two matrices. Nothing in
-    /// the field overlay, the boot executable or the mecha module reads 800b221c..800b225b (their only other writer is
-    /// field init 80071618..80071674; the overlay forms neither address elsewhere, the executable and the mecha module
-    /// hold no pointer to them): the field's models stay lit by the view setup's lights (Xeno.Disc.FieldLighting, 8006fdec),
-    /// so the engine's lights do not change.</summary>
+    /// (800b223c + row*2, +6, +12). Retail writes any row; the runtime rejects rows outside the two matrices. Their one
+    /// reader is a Gear field's mecha draw: 8007520c, only while 800b2264 is set, hands 800b221c to 801e7d14 (the mecha
+    /// module), which lights the Gears with it and the back colour 800b225c (fe 3f); the colour matrix reaches the GTE
+    /// through 801f8644, which only 80077b34 (behind the same flag) points at 800b223c. The field's own models are lit by
+    /// the view setup's lights (Xeno.Disc.FieldLighting, 8006fdec; XenoFieldHost.ModelLightFrame), so the engine's model
+    /// light does not change.</summary>
     private void LightMatrix(int first, int rowStep)
     {
         int flags = U8(10), row = Operand(2, flags, 0x80);

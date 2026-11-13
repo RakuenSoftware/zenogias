@@ -736,11 +736,12 @@ public sealed partial class FieldInterpreter
             bool gears = Host.PartyGearGraphics;                              // 800b2268
             if (gears)
             {
-                // 800a09a4..800a09fc: 80076ac0(actor, s, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with s the
-                // character's VRAM slot (overlay bytes 800ae294 + character) and mode 800b2268: the field's own sprite member
-                // s + mode, CLUT bank 0.
-                int at = unchecked((int)0x800ae294u) + character, vramSlot = Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff, member = vramSlot + Host.PartyGearMode;
-                var setup = new FieldSpriteSetup(vramSlot, member, 0, 0, member | 0x80, 1);
+                // 800a09a4..800a09fc: 80076ac0(actor, s + mode, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with
+                // s the character's slot (overlay bytes 800ae294 + character) and mode 800b2268 (a1 is s + mode at 800a09d0):
+                // the field's own sprite member s + mode in VRAM slot s + mode (its page origin 800b1f78 + 8 * slot, CLUT row
+                // 0x1e0 + slot), CLUT bank 0.
+                int at = unchecked((int)0x800ae294u) + character, member = (Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff) + Host.PartyGearMode;
+                var setup = new FieldSpriteSetup(member, member, 0, 0, member | 0x80, 1);
                 Host.ActorSprite(Actor, setup); DrawingsMade++;
                 actor.Drawing = setup;
             }
@@ -778,12 +779,10 @@ public sealed partial class FieldInterpreter
     private void EnterAtEntry(int entry)
     {
         if (Host.PlaceAtEntry(Actor, entry) is not { } row) return;
-        int sector = row.Camera == 0xff ? Get(8) : row.Camera;
-        int heading = ((sector + 4) & 7) << 9;
+        int heading = FieldEntranceView.Heading((byte)row.Camera, Get);
         var camera = Host.Camera;
         camera.Heading = (short)heading; camera.HeadingGoal = (short)heading; camera.HeadingFixed = heading << 16;
-        int facing = row.Facing == 0xff ? Get(6) : row.Facing;
-        ushort direction = (ushort)((((facing - 2) & 7) << 9) | 0x8000);
+        ushort direction = FieldEntranceView.Facing((byte)row.Facing, Get);
         var actor = Host.Actor(Actor); actor.Direction = direction; actor.Direction106 = direction; actor.Direction108 = direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
     }

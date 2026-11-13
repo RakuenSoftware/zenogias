@@ -292,8 +292,13 @@ public sealed partial class XenoFieldHost
     /// </summary>
     public void DrawnViewHeading()
     {
-        if (Arctangent != null)
-            Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        if (Arctangent == null) return;
+        Camera.DrawnViewHeading = (short)(Arctangent.Atan2(Camera.TargetDrawn.Z - Camera.EyeDrawn.Z, Camera.TargetDrawn.X - Camera.EyeDrawn.X) - 0x400);
+        // 80073a9c..80073ad0: 800b00b4 = ratan2(80099a4c(target.x - eye.x, target.z - eye.z), target.y - eye.y) of the same
+        // drawn points (integer parts), the pitch the particles of space 3 stand upright to (800aa3f8).
+        int dx = (Camera.TargetDrawn.X - Camera.EyeDrawn.X) >> 16, dz = (Camera.TargetDrawn.Z - Camera.EyeDrawn.Z) >> 16;
+        int distance = Xeno.Battling.BattlingMath.SquareRoot0(unchecked((short)dx * (short)dx + (short)dz * (short)dz));
+        Camera.DrawnPitch = Arctangent.Atan2(distance, (Camera.TargetDrawn.Y - Camera.EyeDrawn.Y) >> 16);
     }
 
     /// <summary>The facing pass's object step (<see cref="IFieldHost.ObjectFacing"/>): a sprite takes its drawing direction
@@ -316,6 +321,14 @@ public sealed partial class XenoFieldHost
     /// <summary>Each sprite that drew shows its frame clip (frame +0x34, mirrored with +0x3c bit 3); frame 0 draws nothing.</summary>
     private void PresentSprites()
     {
+        // The draw pass (80075b44) draws a sprite actor's frame +0x34 every frame; frame 0 draws nothing, so a drawing whose
+        // program has shown no frame yet (or shows 0) is not seen, whatever clip the scene bound it at.
+        foreach (var (actor, task) in _spriteTasks)
+        {
+            bool framed = task.Frame != 0;
+            if (_framedSprites.GetValueOrDefault(actor, true) == framed) continue;
+            _framedSprites[actor] = framed; Scene.SetCharacterVisibility(Id(actor), framed);
+        }
         foreach (int actor in _spritesDrew)
         {
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
@@ -328,6 +341,7 @@ public sealed partial class XenoFieldHost
         }
         _spritesDrew.Clear();
     }
+    private readonly Dictionary<int, bool> _framedSprites = new();
 
     /// <summary>What the sprite interpreter asks of the field: the drawings that changed; nothing of a battle.</summary>
     private sealed class SpriteObjects(XenoFieldHost host) : IBattleEffectHost

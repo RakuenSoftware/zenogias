@@ -241,7 +241,8 @@ public partial class MainMenu
         _presenter.Invalidate();
         var table = new MenuOrderTable();
         DrawEntry((top, frame) => MenuFileScreen.Entering(_program, top, view, frame, table, _font!, _entryMatrix), () => MenuFileScreen.Draw(_program, view, table, _font), table);
-        _lastClose = null;
+        // Cancel on File's options closes it as retail does (MenuFileScreen.Closing); a save's end leaves it without.
+        _lastClose = _save == null ? (top, frame, t, drawTop) => MenuFileScreen.Closing(_program, top, view, frame, t, _font!, drawTop) : null;
         Show(table);
     }
 

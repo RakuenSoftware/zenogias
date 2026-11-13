@@ -1,4 +1,5 @@
 using System;
+using System.Buffers.Binary;
 using Xeno.Combat;
 using Xeno.Disc;
 
@@ -17,6 +18,17 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>800d3368[20h]: the combatants' controllers (slots below 11), their clones (13h..1eh) and effect slots.</summary>
     public readonly GearController?[] Controllers = new GearController?[0x20];
     public readonly GearRigData?[] Rigs = new GearRigData?[0x20];
+    /// <summary>
+    /// The battle heap (80031bdc) as far as it is modelled: from the module switch the heap starts after the battle's BSS
+    /// (80019bdc: 80031b10(800d39f0 + 4)) and reaches the boot's end block (801fc000). The battle start's allocations before
+    /// the Gear set-ups (80070f40's buffers, the loader module 801e4000's, the event module's: retail/retail_battle_heap.py
+    /// lists them) are not modelled: they are all taken from the bottom before the first set-up and none is freed before
+    /// it (the temporaries come from the top), so each set-up lays its blocks out at the free tail exactly as here, while
+    /// absolute addresses (the headers' next words) are not known (<see cref="KernelHeap.AddressesNominal"/>).
+    /// </summary>
+    public readonly KernelHeap Heap = new(0x800d39f4, 0x801fc000) { AddressesNominal = true };
+    /// <summary>Each slot's set-up blocks on <see cref="Heap"/>.</summary>
+    public readonly GearSetupHeap?[] SetUpBlocks = new GearSetupHeap?[0x20];
     private readonly BattleEncounter _encounter;
     private readonly BattleTerrain _terrain;
     private readonly Func<int> _random;
@@ -43,7 +55,15 @@ public sealed partial class BattleGears : IGearHost
         var state = encounter.State;
         _disc = disc;
         _enemySet = enemySet;
-        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        ReadPacketBounds();
+        // Retail's order (oracle retail_battle_heap.py): the enemies first (the event module, 801e65d0), then the party from
+        // the highest slot down (800bb540 per boarding).
+        for (int slot = 3; slot < BattleState.SlotCount; slot++)
+        {
+            var participant = state[slot]; if (!participant.Filled || !participant.Mounted) continue;
+            SetUp(slot);
+        }
+        for (int slot = 2; slot >= 0; slot--)
         {
             var participant = state[slot]; if (!participant.Filled || !participant.Mounted) continue;
             SetUp(slot);
@@ -75,6 +95,14 @@ public sealed partial class BattleGears : IGearHost
     {
         Rigs[slot] = rig;
         var skeleton = GearSkeleton.FromRig(rig);
+        // 800a8bf0's heap blocks, in its order (GearSetupHeap): what a retail read past the skeleton finds.
+        SetUpBlocks[slot]?.Release(Heap);
+        // 800a8f00: textures relocate (8009ec4c's fourth argument) unless the configuration's +c bit 2 (controller +4a);
+        // a party Gear's places are 800bb540's, an enemy's (the event module's 801e6534..801e65cc) are not modelled.
+        bool relocate = (BinaryPrimitives.ReadUInt16LittleEndian(rig.Configuration.AsSpan(0xc)) & 4) == 0;
+        // The ability Gear's: 800b6324 -> 800a979c(0bh, 300h, 100h, 0, 1dbh).
+        (int, int, int, int)? places = slot < 3 ? PartyPlace(slot) : slot == AbilitySlot ? (0x300, 0x100, 0, 0x1db) : null;
+        SetUpBlocks[slot] = GearSetupHeap.SetUp(Heap, rig, skeleton, $"slot {slot}", kernel: PacketKernel, relocate: relocate, places: places);
         var controller = new GearController { Skeleton = skeleton, Name = $"slot {slot}", Slot = slot };
         controller.Programs = animation => animation < 0x50 ? rig.Program(animation) : BundleProgram(controller, animation);
         // 800a8bf0 from 800bb540 -> 800a979c (setup flags 0): the configuration record, the motion scale times the
@@ -156,6 +184,7 @@ public sealed partial class BattleGears : IGearHost
         own.Set8(0x34, 0); copied.Set8(0x34, 1);
         Controllers[actor] = copied; Controllers[source] = own;
         (Rigs[actor], Rigs[source]) = (Rigs[source], Rigs[actor]);   // each controller keeps its rig
+        (SetUpBlocks[actor], SetUpBlocks[source]) = (SetUpBlocks[source], SetUpBlocks[actor]);   // and its heap blocks (its records' +68 / +6c)
     }
 
     /// <summary>800aa320(slot, mask, animation) (battle event OP38): 800c3d40 = slot, 800c3e30 = mask, +35 = 0 and the slot's
@@ -207,6 +236,7 @@ public sealed partial class BattleGears : IGearHost
     /// <summary>One battle frame: every controller (800a9d88, 800aaa20 with one update).</summary>
     public void Frame()
     {
+        var view = DrawView();
         // 800a9d88: slots 0..1fh in order (a controller released or cloned during the loop is seen as the table holds it).
         for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } controller) Vm.Frame(controller, 1, 0);
         _buffer = 1 - _buffer;
@@ -214,6 +244,8 @@ public sealed partial class BattleGears : IGearHost
         if (Camera.TracksRunning) Camera.UpdateTracks(Vm.TrackPool, 1, _buffer, this, _terrain);
         // 800a9df4..800a9e30: the attached Gears (+5c below ffh) follow their bones (800aab34).
         for (int slot = 0; slot < Controllers.Length; slot++) if (Controllers[slot] is { } attached && attached.U8(0x5c) < 0xff) Vm.Attach(attached);
+        // 800a9e70: the Gears' packets into the frame's buffer half.
+        DrawGears(view, _buffer);
         Publish();
     }
 

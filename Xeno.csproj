@@ -18,6 +18,9 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs" />
+    <!-- The engine's vertex light contract, run in this project by tests/validate_vertex_light.tscn. -->
+    <Compile Include="addons/wol_engine/scripts/VertexLightContracts.cs" />
+    <Compile Include="addons/wol_engine/scripts/ScreenPolygonContracts.cs" />
     <Using Include="System.Collections.Generic" />
   </ItemGroup>
   <Import Project="addons/wol_engine/GodotApi.props" />

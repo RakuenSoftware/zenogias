@@ -67,16 +67,44 @@ public sealed partial class BattleGears
         };
     }
 
-    /// <summary>The drawing matrix of a skeleton record: record 0's +0c, else it composed with the record's +2c (8004931c).</summary>
-    private static BattlingMatrix Frame(GearController c, int record)
+    /// <summary>The drawing matrix of a skeleton record: record 0's +0c, else it composed with the record's +2c (8004931c).
+    /// Retail (800ae42c / 800afc9c) indexes the skeleton block (8009ec4c, count*7ch) without a bound: a record past it reads
+    /// the 20h bytes the battle heap holds there (<see cref="Heap"/>), within the Gear's own set-up blocks.</summary>
+    private BattlingMatrix Frame(GearController c, int record)
     {
         var s = c.Skeleton; var root = s.Matrix(0, 0x0c);
         if (record == 0) return root;
-        // Retail (800ae42c / 800afc9c) indexes the skeleton block (80031bdc, count*7ch) without a bound: a record past it reads
-        // the battle heap after the block, which is not modelled.
-        if (record >= s.Count) throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads {(record - s.Count) * GearSkeleton.RecordSize:x}h bytes past the skeleton's heap block (80031bdc), the battle heap is not modelled.");
-        BattlingMath.Compose(root, s.Matrix(record, 0x2c), out var composed);
+        var local = record < s.Count ? s.Matrix(record, 0x2c) : PastSkeleton(c, record);
+        BattlingMath.Compose(root, local, out var composed);
         return composed;
+    }
+
+    /// <summary>The MATRIX retail reads at skeleton + record*7ch + 2ch past the skeleton's block.</summary>
+    private BattlingMatrix PastSkeleton(GearController c, int record)
+    {
+        var s = c.Skeleton;
+        var blocks = Array.IndexOf(Controllers, c) is int slot && slot >= 0 ? SetUpBlocks[slot] : null;
+        if (blocks == null) throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads past the skeleton's heap block (8009ec4c), and this Gear's set-up blocks are not on the battle heap.");
+        uint at = blocks.Skeleton + (uint)(record * GearSkeleton.RecordSize + 0x2c);
+        var bytes = new byte[0x20];
+        for (int k = 0; k < bytes.Length; k++)
+        {
+            // CompMatrix 8004931c reads the rotation (+0..+11) and the low half-words of the translation (+14, +18, +1c:
+            // its MVMVA takes them as an SVECTOR); the pad +12 and the translation's high halves are not read.
+            if (k is 0x12 or 0x13 or 0x16 or 0x17 or 0x1a or 0x1b or 0x1e or 0x1f) continue;
+            var b = Heap.ByteAt(at + (uint)k, out string writer);
+            if (b == null || !blocks.Owns(writer))
+            {
+                string why = b != null ? "past the Gear's own set-up blocks, where the battle's other allocations are not modelled in retail order."
+                    : blocks.Blocks.Find(x => x.Owner.Name == writer) is { Owner: GearPacketMemory memory } block ? $"{memory.Why((int)(at + (uint)k - block.Address))} (block +{at + (uint)k - block.Address:x})."
+                    : "those bytes are not modelled.";
+                throw new GearProgramException($"Gear {c.Name}: skeleton record {record} of {s.Count}: retail reads the matrix at skeleton +{at - blocks.Skeleton:x}h ({at - blocks.Skeleton - (uint)(s.Count * GearSkeleton.RecordSize):x}h past its block, 800ae42c / 800afc9c), byte +{k:x} in {writer}: {why}");
+            }
+            bytes[k] = b.Value;
+        }
+        short H(int o) => (short)(bytes[o] | bytes[o + 1] << 8);
+        int W(int o) => bytes[o] | bytes[o + 1] << 8 | bytes[o + 2] << 16 | bytes[o + 3] << 24;
+        return new BattlingMatrix { M00 = H(0), M01 = H(2), M02 = H(4), M10 = H(6), M11 = H(8), M12 = H(10), M20 = H(12), M21 = H(14), M22 = H(16), Tx = W(20), Ty = W(24), Tz = W(28) };
     }
 
     private int FirstTarget() { int first = 0; while (first < 13 && ((Targets >> first) & 1) == 0) first++; return first; }

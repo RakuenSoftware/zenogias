@@ -94,6 +94,7 @@ public sealed partial class FieldInterpreter
 
     /// <summary>Field entity +0x2c: the draw pass's whole matrix of an actor (80074a88 copies +0xc; a linked actor's is the
     /// linked actor's whole matrix times its own, 80074d20).</summary>
+    public GteMatrix ActorWholeMatrix(int index) => WholeMatrix(index, 0);
     private GteMatrix WholeMatrix(int index, int depth)
     {
         if ((uint)index >= (uint)Entities.Length) throw Error($"80083288: a model surface is linked (+0x75) to actor {index}, not one of the field's {Entities.Length}");

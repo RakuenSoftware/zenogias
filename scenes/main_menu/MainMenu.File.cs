@@ -110,7 +110,7 @@ public partial class MainMenu
         if(FileOperation is not { } operation)
         {
             var result=screen.Press(code);
-            if(result==FileScreenResult.Closed){LeaveFile("");return MainMenuResult.Moved;}
+            if(result==FileScreenResult.Closed){BeginClose();LeaveFile("");return MainMenuResult.Moved;}
             if(result==FileScreenResult.Chosen)
             {
                 FileOperation=screen.Option;SlotCursor=0;CopySource=-1;
@@ -125,8 +125,8 @@ public partial class MainMenu
             if(step==FileSaveResult.Write)
             {
                 string error=WriteChosen();
+                // The port's save code has written the card; the write's frames (FileSaveChoice.Frame) then show as retail's.
                 if(error!=""){LeaveFile(error);return MainMenuResult.Moved;}
-                save.Written();
             }
             if(save.Stage==FileSaveStage.Done){LeaveFile(step==FileSaveResult.Closed?"Saved.":"");return MainMenuResult.Moved;}
             DrawFile();return MainMenuResult.Moved;

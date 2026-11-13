@@ -12,7 +12,7 @@ namespace Xeno.Tests;
 /// passes, 800782d4) it saves the drawn frame (PNG at the window's size) and prints the camera words: the drawn eye and
 /// target (800af880 / 800af890) and the projection distance (800af9f8).
 /// Args: --disc-root=PATH --field=F [--entry=E] --frames=N1,N2,.. --capture=PREFIX (PREFIX-fNNNN.png) [--trace-camera]
-/// (the drawn eye and target after every frame) [--trace-random] (the kernel rand() draws of every frame) [--hide-screen-effect] [--hide-particles] (captures without the screen colour layer / the particles).
+/// (the drawn eye and target after every frame) [--trace-random] (the kernel rand() draws of every frame) [--trace-particles] (the particle packets linked on each captured frame) [--hide-screen-effect] [--hide-particles] (captures without the screen colour layer / the particles).
 /// </summary>
 public partial class ValidateFieldFrame : Node
 {
@@ -30,7 +30,7 @@ public partial class ValidateFieldFrame : Node
         int code = 1;
         try
         {
-            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
+            int field = 4, entry = 0; string capture = "user://field-frame"; var frames = new SortedSet<int> { 60 }; bool trace = false, traceRandom = false, traceParticles = false, hideEffect = false, hideParticles = false; var pads = new List<(int Word, int First, int Last)>(); int traceActor = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--field=", StringComparison.Ordinal)) field = int.Parse(arg[8..]);
@@ -44,8 +44,9 @@ public partial class ValidateFieldFrame : Node
                         var parts = pad.Split('@'); var span = parts[1].Split('-'); int first = int.Parse(span[0]), lastFrame = span.Length > 1 ? int.Parse(span[1]) : first;
                         pads.Add((Convert.ToInt32(parts[0], 16), first, lastFrame));
                     }
-                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : int.Parse(arg[14..]);
+                else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = arg[14..] == "c" ? -2 : arg[14..] == "all" ? -3 : int.Parse(arg[14..]);
                 else if (arg == "--trace-random") traceRandom = true;
+                else if (arg == "--trace-particles") traceParticles = true;
                 else if (arg == "--hide-screen-effect") hideEffect = true;
                 else if (arg == "--hide-particles") hideParticles = true;
             }
@@ -71,33 +72,48 @@ public partial class ValidateFieldFrame : Node
                 int buttons = 0; foreach (var pad in pads) if (done + 1 >= pad.First && done + 1 <= pad.Last) buttons |= pad.Word;
                 view.Tick(buttons); done++;
                 if (traceRandom) GD.Print($"FIELD_FRAME_RANDOM frame={done} draws={Draws(seedBefore, view.Host.World.RandomSeed)} seed={view.Host.World.RandomSeed:x8}");
-                if (traceActor != -1)
+                if (traceActor == -3 && frames.Contains(done))
+                    foreach (var (name, node) in view.Field.Actors) foreach (var child in node.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D shown && shown.IsVisibleInTree())
+                    {
+                        var at = view.Field.Camera.UnprojectPosition(shown.GlobalPosition);
+                        GD.Print($"FIELD_FRAME_SPRITES frame={done} actor={name} anim={shown.Animation} screen={at / 3} opaque={(shown.SpriteFrames?.GetFrameTexture(shown.Animation, shown.Frame)?.GetImage() is { } img ? CountOpaque(img) : "-")}");
+                    }
+                if (traceActor >= 0 || traceActor == -2)
                 {
                     int id = traceActor == -2 ? view.Host.ControlledActor : traceActor; var actor = view.Host.Actor(id); var model = actor.Model;
                     int S32(int at) => BitConverter.ToInt32(model, at); int U16(int at) => BitConverter.ToUInt16(model, at);
-                    GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
+                    if (view.Field.Actors.TryGetValue(id.ToString(), out var traced)) foreach (var child in traced.FindChildren("*", "AnimatedSprite3D", true, false)) if (child is AnimatedSprite3D sprite3) { var tex = sprite3.SpriteFrames?.GetFrameTexture(sprite3.Animation, sprite3.Frame); GD.Print($"FIELD_FRAME_SPRITE actor={id} visible={sprite3.IsVisibleInTree()} anim={sprite3.Animation} frame={sprite3.Frame} tex={tex?.GetSize()} pixel={sprite3.PixelSize} scale={sprite3.GlobalTransform.Basis.Scale} at={sprite3.GlobalPosition} offset={sprite3.Offset} centered={sprite3.Centered} mod={sprite3.Modulate} mat={sprite3.MaterialOverride?.GetType().Name} opaque={(tex?.GetImage() is { } img ? CountOpaque(img) : -1)}"); }
+                    GD.Print($"FIELD_FRAME_ACTOR frame={done} pad={buttons:x} actor={id} pos={S32(0) >> 16},{S32(4) >> 16},{S32(8) >> 16} frame34={U16(0x34)} mirror={(BitConverter.ToUInt32(model, 0x3c) >> 3) & 1} m30={U16(0x30)} m32={U16(0x32)} dir={actor.Direction:x}/{actor.Direction106:x}/{actor.Direction108:x} view={view.Host.Camera.DrawnViewHeading:x} anim={actor.Animation:x} visible={(view.Field.Actors.TryGetValue(id.ToString(), out var node) ? node.Visible : false)} engine_mirror={(view.Field.SpriteStates.TryGetValue(id.ToString(), out var drawn) ? drawn.DirectionMirror ? "1" : "0" : "-")}");
                 }
                 var eased = view.Host.Camera;
                 if (trace) GD.Print($"FIELD_FRAME_CAMERA frame={done} eye={eased.EyeDrawn.X},{eased.EyeDrawn.Y},{eased.EyeDrawn.Z} target={eased.TargetDrawn.X},{eased.TargetDrawn.Y},{eased.TargetDrawn.Z} heading={eased.Heading:x} goal={eased.HeadingGoal:x} angles={eased.AngleX:x},{eased.AngleZ:x} mode={eased.Mode:x} bank={view.Host.Sound.MusicBankLoading} pending={view.Host.Sound.PendingMusic} fx1={view.State.Screen.Effects[1].Red >> 8}");
                 if (!frames.Contains(done)) continue;
+                if (traceParticles && view.Host.Vram?.Texture(Xeno.Disc.FieldScenePictures.ParticlePicture) is { } particlePage) particlePage.GetImage().SavePng($"{capture}-particles-f{done:d4}.png");
+                if (traceParticles) foreach (var d in view.Host.ParticleGroups.Drawn)
+                    GD.Print($"FIELD_FRAME_PARTICLE frame={done} group={d.Group} bank={d.Bank} index={d.Index} entry={d.Entry} rgb={d.Packet.R},{d.Packet.G},{d.Packet.B} xy0={d.Packet.X0},{d.Packet.Y0} xy3={d.Packet.X3},{d.Packet.Y3} xy1={d.Packet.X1},{d.Packet.Y1} xy2={d.Packet.X2},{d.Packet.Y2} uv={string.Join(",", d.Particle.Texels)} blend={d.Blend}");
                 // One engine frame passes (the screen layer's controls run their _Process, as between any two ticks of a
                 // played field), then the drawn frame is read.
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                 bool effectShown = view.Field.ScreenEffect?.Visible ?? false;
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = false;
-                bool particlesSuspended = view.Field.ParticlesSuspended;
-                if (hideParticles) view.Field.ParticlesSuspended = true;
+                if (hideParticles) view.Host.ParticlesHidden = true;
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 using var image = GetViewport().GetTexture().GetImage();
                 string path = $"{capture}-f{done:d4}.png"; image.SavePng(path);
                 if (hideEffect && view.Field.ScreenEffect != null) view.Field.ScreenEffect.Visible = effectShown;
-                if (hideParticles) view.Field.ParticlesSuspended = particlesSuspended;
+                if (hideParticles) view.Host.ParticlesHidden = false;
                 var camera = view.Host.Camera;
-                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} fx0={view.State.Screen.Effects[0].Red >> 8},{view.State.Screen.Effects[0].Green >> 8},{view.State.Screen.Effects[0].Blue >> 8}/{view.State.Screen.Effects[0].Mode}/{view.State.Screen.Effects[0].Ticks} fx1={view.State.Screen.Effects[1].Red >> 8},{view.State.Screen.Effects[1].Green >> 8},{view.State.Screen.Effects[1].Blue >> 8}/{view.State.Screen.Effects[1].Mode}/{view.State.Screen.Effects[1].Ticks} shown_fx={(view.Field.ScreenEffect == null ? "none" : $"{view.Field.ScreenEffect.Color.R8},{view.Field.ScreenEffect.Color.G8},{view.Field.ScreenEffect.Color.B8},{view.Field.ScreenEffect.Color.A8}/{view.Field.ScreenEffect.Visible}")} particle_banks={view.Field.ActiveParticleBanks} fog={view.Host.Lighting.Fog}:{view.Host.Lighting.FogNear}-{view.Host.Lighting.FogFar}:{view.Host.Lighting.FogRed},{view.Host.Lighting.FogGreen},{view.Host.Lighting.FogBlue} cue={view.Host.Lighting.CueRed},{view.Host.Lighting.CueGreen},{view.Host.Lighting.CueBlue} ambient={view.Host.Lighting.AmbientRed} warp={view.State.Screen.Warp.Active}/{view.Field.ScreenWarp?.Visible} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
+                GD.Print($"FIELD_FRAME field={field} frame={done} eye={camera.EyeDrawn.X},{camera.EyeDrawn.Y},{camera.EyeDrawn.Z} target={camera.TargetDrawn.X},{camera.TargetDrawn.Y},{camera.TargetDrawn.Z} distance={camera.Distance} projection={camera.Projection} godot_eye={view.Field.Camera.GlobalPosition} scene_eye={view.Field.CameraEye} expected={XenoFieldHost.ToScene(camera.EyeDrawn)} fx0={view.State.Screen.Effects[0].Red >> 8},{view.State.Screen.Effects[0].Green >> 8},{view.State.Screen.Effects[0].Blue >> 8}/{view.State.Screen.Effects[0].Mode}/{view.State.Screen.Effects[0].Ticks} fx1={view.State.Screen.Effects[1].Red >> 8},{view.State.Screen.Effects[1].Green >> 8},{view.State.Screen.Effects[1].Blue >> 8}/{view.State.Screen.Effects[1].Mode}/{view.State.Screen.Effects[1].Ticks} shown_fx={(view.Field.ScreenEffect == null ? "none" : $"{view.Field.ScreenEffect.Color.R8},{view.Field.ScreenEffect.Color.G8},{view.Field.ScreenEffect.Color.B8},{view.Field.ScreenEffect.Color.A8}/{view.Field.ScreenEffect.Visible}")} particle_packets={view.Host.ParticleGroups.Drawn.Count} fog={view.Host.Lighting.Fog}:{view.Host.Lighting.FogNear}-{view.Host.Lighting.FogFar}:{view.Host.Lighting.FogRed},{view.Host.Lighting.FogGreen},{view.Host.Lighting.FogBlue} cue={view.Host.Lighting.CueRed},{view.Host.Lighting.CueGreen},{view.Host.Lighting.CueBlue} ambient={view.Host.Lighting.AmbientRed} warp={view.State.Screen.Warp.Active}/{view.Field.ScreenWarp?.Visible} compass={(view.Compass == null ? "none" : $"{view.Compass.Visible}/{view.Compass.Shown}")} hidden={view.State.CompassHidden} size={image.GetWidth()}x{image.GetHeight()} png={path}");
             }
             code = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_FRAME error " + error); }
         GetTree().Quit(code);
+    }
+    private static string CountOpaque(Image image)
+    {
+        int count = 0; long r = 0, g = 0, b = 0;
+        for (int y = 0; y < image.GetHeight(); y++) for (int x = 0; x < image.GetWidth(); x++) { var c = image.GetPixel(x, y); if (c.A > 0.5f) { count++; r += c.R8; g += c.G8; b += c.B8; } }
+        return count == 0 ? "0" : $"{count}:{r / count},{g / count},{b / count}";
     }
 }
