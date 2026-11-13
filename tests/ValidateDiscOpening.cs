@@ -56,7 +56,7 @@ public partial class ValidateDiscOpening : Node
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
-            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0;
+            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -86,6 +86,18 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
                 else if (arg == "--no-navigate") navigate = false;
                 else if (arg == "--run") run = true;
+                else if (arg.StartsWith("--sell-surplus=", StringComparison.Ordinal))
+                {
+                    var plan = arg[15..].Split(':');
+                    if (plan.Length != 2 || !int.TryParse(plan[0], out sellItem) || !int.TryParse(plan[1], out sellKeep) || sellItem is < 1 or > 255 || sellKeep is < 0 or > 99)
+                        throw new ArgumentException("--sell-surplus=ITEM:KEEP_STOCK requires bag item1..255 and stock0..99.");
+                }
+                else if(arg.StartsWith("--gear-armor=",StringComparison.Ordinal))
+                {
+                    var plan=arg[13..].Split(':');
+                    if(plan.Length!=2 || !int.TryParse(plan[0],out armorPilot) || !int.TryParse(plan[1],out armorTarget) || armorPilot is <0 or >10 || armorTarget is <1 or >149)
+                        throw new ArgumentException("--gear-armor=PILOT:ARMOR requires pilot0..10 and armor1..149.");
+                }
                 else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal))
                 {
                     var plan=arg[14..].Split(':');
@@ -333,6 +345,20 @@ public partial class ValidateDiscOpening : Node
                 }
                 if (inputWaitPoint >= 0 && inputWaitPoint != routeIndex) inputWaitPoint = -1;
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
+                // Observe real field movement even while the journal owns the pad. This must precede its
+                // early continue so held input, control holds and material changes remain visible.
+                if (IsInstanceValid(loop.DiscField))
+                {
+                    var view = loop.DiscField!;
+                    if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
+                        foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
+                        {
+                            if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
+                            var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
+                            view.Host.TryActorPosition(traced, out var tp);
+                            GD.Print($"DISC_OPENING trace tick={tick} hold={view.State.Control.PlayerHold} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                        }
+                }
                 if (queued)
                 {
                     if (!inputOwned) GD.Print($"DISC_OPENING input acquired tick={tick} field={loop.FieldId} point={routeIndex}");
@@ -423,14 +449,6 @@ public partial class ValidateDiscOpening : Node
                         lastView = view; shown = ""; quiet = 0;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
-                    if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
-                        foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
-                        {
-                            if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
-                            var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
-                            view.Host.TryActorPosition(traced, out var tp);
-                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
-                        }
                     if (tick % 600 == 0)
                     {
                         var at = new List<string>();
@@ -505,7 +523,7 @@ public partial class ValidateDiscOpening : Node
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget);
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");
@@ -740,11 +758,14 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
-                                // Cross is the original run button (80082bb8). Release it well before precise points:
-                                // native movement can retain the running stride for one field frame after release.
-                                if (run && view != null && want != null && distance > 128 && !actorTarget &&
+                                // Cross is the original run button (80082bb8). Keep the opted-in stride on a push
+                                // surface: walking may lose ground to its current even beside a navigation portal.
+                                // On flat ground release before precision points; a stride can persist one field frame.
+                                if (run && view != null && want != null && !actorTarget &&
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) &&
-                                    (!navigate || !NavJump) && aimDx * aimDx + aimDz * aimDz > 128 * 128 &&
+                                    (!navigate || !NavJump) &&
+                                    ((view.Host.Actor(view.Host.ControlledActor).Material & 0xc000) != 0 ||
+                                        distance > 128 && aimDx * aimDx + aimDz * aimDz > 128 * 128) &&
                                     (view.Interpreter.Entities[view.Host.ControlledActor].ObjectFlags & 0xf80) == 0x200)
                                     want += "+ui_cancel";
                                 jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
