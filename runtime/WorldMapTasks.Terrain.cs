@@ -49,6 +49,12 @@ public sealed partial class WorldMapTasks
             _terrain = new WorldMapTerrainDraw(_map);
             _terrainVram = WorldMapScene.LoadVram(_music.Sound.Disc, _map); WorldMapTerrainDraw.FogCluts(_map.Program, _terrainVram);
             _terrainPhase = new WorldMapSurfaceClock(_map.Program).Phase;
+            // 80072bb0 (the set-up's frame start): both draw environments clear the frame (isbg 1) to (0, 0, 0x70), or to black
+            // when the record's exit code 8009d7cc is 2 (80072c74..80072ce4); where no triangle is drawn, that colour shows.
+            foreach (var (address, code) in new (long, uint)[] { (0x80072c50, 0x24020001), (0x80072c74, 0x24020002), (0x80072c7c, 0x24020070) })
+                if (_map.Program.Code(address) != code) throw new System.IO.InvalidDataException($"Unverified map clear colour: {address:x8} holds {_map.Program.Code(address):x8}, expected {code:x8}.");
+            int blue = _map.Program.MapRecords[_map.Configuration].ExitMode == 2 ? 0 : 0x70;
+            if (_scene.SetScreenBackground(new Color(0, 0, blue / 255f)) != Error.Ok) throw new InvalidOperationException("The map's clear colour was refused.");
         }
         _terrain.Visibility(view, targetX, targetZ);
         // 800980d4 kept the window at the target's chunk earlier in the same draw task.
