@@ -43,7 +43,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
-            bool heals = true; int healRetry = 0, saveTries = 0, confirmTicks = 4;
+            bool heals = true, navigate = true; int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -52,6 +52,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
                 else if (arg == "--no-menu-heal") heals = false;
+                else if (arg == "--no-navigate") navigate = false;
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
@@ -75,6 +76,9 @@ public partial class ValidateDiscOpening : Node
                         }
                         if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
                         // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
+                        // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
+                        // scene's floor area), as a player walks into a doorway.
+                        if (parts[1].StartsWith('q')) { route.Add((int.Parse(parts[0]), QuadTarget + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t")); continue; }
                         if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
@@ -330,6 +334,11 @@ public partial class ValidateDiscOpening : Node
                     else if (route[routeIndex].Field == field && located)
                     {
                         walking = false; confirmAge = 0;
+                        // In a field the player reads the camera on the screen: each direction button walks the way the pad
+                        // table names (800adf68 / 800adf88) less the view heading (800af98c), as a7 turns it (8009f6a4..);
+                        // the world map's buttons are learned by walking.
+                        if (view != null && learnField != field) { learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING route field={field} buttons from the camera tick={tick}"); }
+                        if (view != null) CameraWays(view, learned);
                         if (learnField != field)
                         {
                             if (learnTick == 0) { learned.Clear(); GD.Print($"DISC_OPENING route learn field={field} tick={tick}"); }
@@ -366,8 +375,24 @@ public partial class ValidateDiscOpening : Node
                                 var words = view.Host.Actor(gx0 - int.MinValue);
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
+                            if (gx0 >= QuadTarget && gx0 < QuadTarget + 256 && view != null)
+                            {
+                                var block = view.Host.TriggerBlock; int at = (gx0 - QuadTarget) * Xeno.Field.FieldInterpreter.TriggerQuadSize;
+                                if (at + Xeno.Field.FieldInterpreter.TriggerQuadSize > block.Length) throw new ArgumentException($"Field {field} has no trigger quad {gx0 - QuadTarget}.");
+                                int sx = 0, sz = 0;
+                                for (int corner = 0; corner < 4; corner++) { sx += BitConverter.ToInt16(block, at + corner * 6); sz += BitConverter.ToInt16(block, at + corner * 6 + 4); }
+                                gx0 = sx / 4; gz0 = sz / 4;
+                            }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
-                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) distance={distance:0} tick={tick}"); await Capture("stuck"); }
+                            // The way there over the walkmesh (a player knows the room): the aim is the farthest point of the
+                            // triangle path in a straight walkable line; the distance stays the goal's.
+                            double aimDx = gx, aimDz = gz;
+                            if (view != null && navigate)
+                            {
+                                if (tick >= navTick || navGoal != (gx0, gz0)) { navAim = NavigateAim(view, me, gx0, gz0); navTick = tick + 6; navGoal = (gx0, gz0); }
+                                if (navAim is { } aim) { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
+                            }
+                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
@@ -381,8 +406,8 @@ public partial class ValidateDiscOpening : Node
                             {
                                 // Held against something for 4 s (an actor standing in the way), the player steps aside for a
                                 // moment, one side then the other on later stalls, before heading for the point again.
-                                double aimX = gx, aimZ = gz;
-                                if (stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -gz * side + gx * 0.2; aimZ = gx * side + gz * 0.2; }
+                                double aimX = aimDx, aimZ = aimDz;
+                                if (stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
                                 double best = double.MinValue;
                                 foreach (var (button, way) in learned)
                                 {
@@ -390,7 +415,7 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
-                                jumpWant = jumps.Contains(routeIndex) && distance < 130 && tick % 6 < 3;
+                                jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
                             }
                         }
                     }
@@ -423,7 +448,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
@@ -507,6 +532,208 @@ public partial class ValidateDiscOpening : Node
         for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
         for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
         return outcome;
+    }
+
+    /// <summary>The walk of each direction button and pair as the screen shows it: a7's direction (the pad table entry less the
+    /// view heading, 8009f6a4..), as the vector the learning formula reads a heading with.</summary>
+    private static void CameraWays(DiscFieldView view, Dictionary<string, (double X, double Z)> ways)
+    {
+        ways.Clear();
+        var host = view.Host; int table = host.AlternatePadDirections ? Xeno.Field.FieldInterpreter.AlternatePadDirections : Xeno.Field.FieldInterpreter.PadDirections;
+        foreach (var (name, pad) in new[] { ("ui_up", 0x1000), ("ui_right", 0x2000), ("ui_down", 0x4000), ("ui_left", 0x8000), ("ui_up+ui_right", 0x3000), ("ui_right+ui_down", 0x6000), ("ui_down+ui_left", 0xc000), ("ui_left+ui_up", 0x9000) })
+        {
+            int direction = host.OverlayHalf(table + 2 * ((pad >> 12) ^ 0xf));
+            if ((direction & 0x8000) != 0) continue;
+            int heading = (direction - host.Camera.ViewHeading) & 0xfff;
+            ways[name] = (10 * Math.Cos(heading * Math.PI / 2048), -10 * Math.Sin(heading * Math.PI / 2048));
+        }
+    }
+
+    /// <summary>
+    /// The way to (gx, gz) over the controlled actor's walkmesh layer: A* over the walkable triangles' neighbours (centroid
+    /// distances), then the farthest of the next twelve edge midpoints of the path reachable in a straight line inside the
+    /// path's triangles. Null when the goal shares the actor's triangle or no path is known (the walk then heads straight).
+    /// </summary>
+    private static string NavNote = "";
+    /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
+    private static bool NavJump;
+    private static Xeno.Disc.FieldWalkmesh? _navMesh;
+    private static Dictionary<int, List<int>> _navCross = new();
+
+    /// <summary>
+    /// The way to (gx, gz) as a player who knows the room walks it: A* over the walkmesh's body layers (all but the last,
+    /// the camera's) as one graph of (layer, triangle) nodes. A triangle leads to its neighbours on its layer and to the
+    /// triangles of the other layers over its centre within 12 units of its height (the move takes the layer whose surface
+    /// meets the feet, 80084f18..). The walk's stops are kept: the body's movement classes (+0 bits 8..10) against the
+    /// material's bits 5..7 and 0x800000 (the move refuses both on any layer, 80084eb0), and a steep triangle (0x400000) more than 10 units above (the slide
+    /// 80082620 takes the body back down). The aim is the farthest of the next points (edge midpoints on the actor's layer,
+    /// up to the first change of layer) in a straight line inside the path's triangles, the body's width either side.
+    /// Null when the goal is under the actor or no path is known (the walk then heads straight).
+    /// </summary>
+    private static (double X, double Z)? NavigateAim(DiscFieldView view, Fixed3 me, int gx, int gz)
+    {
+        NavNote = "no walkmesh"; NavJump = false;
+        var mesh = view.Host.Walkmesh; int controlled = view.Host.ControlledActor, layer = view.Host.ActorLayer(controlled);
+        if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return null;
+        int bodies = mesh.Layers.Length - 1;
+        (double X, double Y, double Z) Vertex(int l, int index) { var v = mesh.Layers[l].Vertices; return (v[index * 3], v[index * 3 + 1], v[index * 3 + 2]); }
+        Xeno.Disc.WalkmeshTriangle Tri(int node) => mesh.Layers[node >> 16].Triangles[node & 0xffff];
+        (double X, double Y, double Z) Centroid(int node)
+        {
+            var w = Tri(node); int l = node >> 16; var a = Vertex(l, w.A); var b = Vertex(l, w.B); var c = Vertex(l, w.C);
+            return ((a.X + b.X + c.X) / 3, (a.Y + b.Y + c.Y) / 3, (a.Z + b.Z + c.Z) / 3);
+        }
+        bool Inside(int node, double px, double pz)
+        {
+            var w = Tri(node); int l = node >> 16;
+            double Side(int i, int j) { var p = Vertex(l, i); var q = Vertex(l, j); return (q.X - p.X) * (pz - p.Z) - (q.Z - p.Z) * (px - p.X); }
+            double s1 = Side(w.A, w.B), s2 = Side(w.B, w.C), s3 = Side(w.C, w.A);
+            return (s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0);
+        }
+        double HeightAt(int node, double px, double pz) => mesh.Layers[node >> 16].Height(node & 0xffff, (int)px, (int)pz);
+        if (_navMesh != mesh)
+        {
+            _navMesh = mesh; _navCross = new();
+            for (int l = 0; l < bodies; l++)
+                for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++)
+                {
+                    int node = l << 16 | t; var c = Centroid(node); var list = new List<int>();
+                    for (int l2 = 0; l2 < bodies; l2++)
+                        if (l2 != l)
+                            for (int t2 = 0; t2 < mesh.Layers[l2].Triangles.Length; t2++)
+                            {
+                                int other = l2 << 16 | t2;
+                                if (Inside(other, c.X, c.Z) && Math.Abs(HeightAt(other, c.X, c.Z) - c.Y) <= 12) list.Add(other);
+                            }
+                    if (list.Count > 0) _navCross[node] = list;
+                }
+        }
+        double x = me.X >> 16, z = me.Z >> 16;
+        var held = view.Host.Actor(controlled).Triangles;
+        int startTri = layer < held.Length ? held[layer] : -1, start = layer << 16 | (startTri & 0xffff);
+        if ((uint)startTri >= (uint)mesh.Layers[layer].Triangles.Length || !Inside(start, x, z))
+        {
+            startTri = mesh.Layers[layer].Surface((int)x, (int)z, out _);
+            if (startTri < 0) return null;
+            start = layer << 16 | startTri;
+        }
+        var goals = new HashSet<int>();
+        for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
+        NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
+        if (goals.Count == 0 || goals.Contains(start)) return null;
+        var body = view.Interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
+        uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
+        bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
+        bool Blocked(int node) { if (Free(node >> 16)) return false; uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0; }
+        bool Steep(int from, int to) => !Free(to >> 16) && (Word(to) & 0x400000) != 0 && Centroid(to).Y < Centroid(from).Y - 10;
+        // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
+        // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
+        // above its feet in the air (a jump, 0x80). 0 free, 1 a jump (up to 48 units), -1 not taken.
+        int Climb(int from, int to)
+        {
+            if (from >> 16 == to >> 16) return Steep(from, to) ? 1 : 0;
+            double rise = Centroid(from).Y - Centroid(to).Y;
+            if (rise <= 2 || (Word(from) & 4) != 0) return 0;
+            return rise <= 48 ? 1 : -1;
+        }
+        IEnumerable<int> Next(int node)
+        {
+            var w = Tri(node); int l = node >> 16, count = mesh.Layers[l].Triangles.Length;
+            foreach (int n in new int[] { w.AB, w.BC, w.CA }) if (n >= 0 && n < count) yield return l << 16 | n;
+            if (_navCross.TryGetValue(node, out var cross)) foreach (int other in cross) yield return other;
+        }
+        var cost = new Dictionary<int, double> { [start] = 0 }; var from = new Dictionary<int, int>(); var open = new PriorityQueue<int, double>();
+        open.Enqueue(start, 0); int reached = -1;
+        while (open.TryDequeue(out int node, out _))
+        {
+            if (goals.Contains(node)) { reached = node; break; }
+            var c = Centroid(node);
+            foreach (int n in Next(node))
+            {
+                if (Blocked(n)) continue;
+                int climb = Climb(node, n); if (climb < 0) continue;
+                if (Steep(node, n)) climb++;
+                var cn = Centroid(n); double step = cost[node] + Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z)) + 1 + climb * 60;
+                if (cost.TryGetValue(n, out double known) && known <= step) continue;
+                cost[n] = step; from[n] = node;
+                open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
+            }
+        }
+        NavNote += $" searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
+        if (reached < 0) return null;
+        var path = new List<int> { reached };
+        while (path[^1] != start) path.Add(from[path[^1]]);
+        path.Reverse();
+        // The points: each shared edge's midpoint on the actor's layer; a change of layer ends them with the centre of the
+        // triangle it starts from; the goal when it is reached first.
+        for (int k = 0; k + 1 < path.Count && k < 3; k++) if (path[k] >> 16 == path[k + 1] >> 16 && Steep(path[k], path[k + 1])) NavJump = true;
+        var points = new List<(double X, double Z)>(); var onPath = new HashSet<int>(); bool changes = false;
+        // Layer changes under the actor (it already stands where the other surface meets its feet): the path goes on from
+        // the last of them, on that layer.
+        int first = 0;
+        while (first + 1 < path.Count && path[first + 1] >> 16 != path[first] >> 16 && Inside(path[first + 1], x, z))
+        {
+            if (Climb(path[first], path[first + 1]) == 1)
+            {
+                // Under the surface it jumps to: jump while walking on toward the far side of that triangle.
+                NavJump = true; var onto = Centroid(path[Math.Min(first + 2, path.Count - 1)]);
+                NavNote += $" path={path.Count} jump-onto={path[first + 1] >> 16}:{path[first + 1] & 0xffff}";
+                return (onto.X, onto.Z);
+            }
+            first++;
+        }
+        start = path[first]; layer = start >> 16;
+        for (int k = first; k + 1 < path.Count && points.Count < 12; k++)
+        {
+            onPath.Add(path[k]);
+            if (path[k + 1] >> 16 != path[k] >> 16)
+            {
+                var c = Centroid(path[k]); points.Add((c.X, c.Z)); changes = true;
+                // A jump up to the other surface: pressed once the actor is near the triangle it jumps from.
+                if (Climb(path[k], path[k + 1]) == 1 && Math.Sqrt((c.X - x) * (c.X - x) + (c.Z - z) * (c.Z - z)) < 48) NavJump = true;
+                break;
+            }
+            var w = Tri(path[k]); int next = path[k + 1] & 0xffff, l = path[k] >> 16;
+            (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : (w.C, w.A);
+            var pa = Vertex(l, a); var pb = Vertex(l, b);
+            points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
+        }
+        if (!changes && points.Count < 12) { onPath.Add(path[^1]); points.Add((gx, gz)); }
+        NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
+        bool Line(double fx, double fz, (double X, double Z) to)
+        {
+            int t = start, previous = -1;
+            if (!Inside(t, fx, fz)) { t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n; if (t < 0) return false; }
+            for (int steps = 0; steps < 256; steps++)
+            {
+                if (Inside(t, to.X, to.Z)) return true;
+                var w = Tri(t); int next = -2;
+                foreach (var (i, j, n) in new[] { (w.A, w.B, (int)w.AB), (w.B, w.C, (int)w.BC), (w.C, w.A, (int)w.CA) })
+                {
+                    int node = n < 0 ? -1 : layer << 16 | n;
+                    if (node == previous) continue;
+                    var p = Vertex(layer, i); var q = Vertex(layer, j);
+                    double d1 = (q.X - p.X) * (fz - p.Z) - (q.Z - p.Z) * (fx - p.X), d2 = (q.X - p.X) * (to.Z - p.Z) - (q.Z - p.Z) * (to.X - p.X);
+                    double d3 = (to.X - fx) * (p.Z - fz) - (to.Z - fz) * (p.X - fx), d4 = (to.X - fx) * (q.Z - fz) - (to.Z - fz) * (q.X - fx);
+                    if ((d1 >= 0) != (d2 >= 0) && (d3 >= 0) != (d4 >= 0)) { next = node; break; }
+                }
+                if (next < 0 || !onPath.Contains(next)) return false;
+                previous = t; t = next;
+            }
+            return false;
+        }
+        bool Clear((double X, double Z) to)
+        {
+            double dx = to.X - x, dz = to.Z - z, length = Math.Sqrt(dx * dx + dz * dz);
+            if (length < 1) return true;
+            double ox = -dz / length * 12, oz = dx / length * 12;
+            return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
+        }
+        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        var into = Centroid(path[Math.Min(1, path.Count - 1)]);
+        NavNote += $" centroid=({into.X:0},{into.Z:0})";
+        return (into.X, into.Z);
     }
 
     private static long Signature(DiscFieldView view)
