@@ -127,4 +127,9 @@ public sealed partial class XenoWorld
 {
     /// <summary>Travel state shared by field scripts (fe b9..bc, fe d5..d7) and the world map.</summary>
     public WorldMapTravelState WorldMap { get; } = new();
+    /// <summary>The scratch half-word 1f8000aa (the y of the scratch place 1f8000a8) as the last module left it, or null while
+    /// unknown (boot, a load: the modules before the first field were not traced). The field's model-surface collision writes it
+    /// (8004a564, IFieldHost.SurfaceScratch); the map's draw task writes 0 every frame (800983a0) and its object tasks after it
+    /// leave it unknown; the runner, loader, decompressor and a battle write none. Not saved.</summary>
+    public int? ScratchPlaceY;
 }

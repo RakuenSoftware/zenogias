@@ -18,6 +18,10 @@ public sealed partial class WorldMapEncounters
     public bool Enabled;
     /// <summary>Frames until the fader clears its busy flag 8009c178: it starts at 0xf8 and loses 4 per frame.</summary>
     public int FadeFrames;
+    /// <summary>The level slot 0's fader 800925a0 draws this frame: it starts at 0xf8 (800923dc) and each update draws the level,
+    /// then lowers it by the step 8009d3cc (4, 80072324) until it falls below 0 (800928e0..80092904, the busy flag cleared),
+    /// so the level drawn is the frames left times the step; 0 once the fade is done.</summary>
+    public int FadeLevel => System.Math.Min(FadeFrames * Package.Program.FadeStep, Package.Program.FadeTop);
     /// <summary>The region and formation the last check chose; Formation is -1 while no battle is requested.</summary>
     public int Region = -1, Formation = -1, Source = -1;
     /// <summary>Whether every formation this map can select is installed. A map that is not armed draws nothing
@@ -139,6 +143,7 @@ public sealed partial class WorldMapEncounters
             BindTaskEmitters(world);
             stepped = leader.Frame(held, pressed, camera, TravelMode, FootCylinders, LeaderParty(world));
             if (leader.State != 2) { _partyX = leader.X; _partyZ = leader.Z; _partyY = leader.Y; }   // 8008ab24 / 8008adc0: 8009d55c
+            WalkerShadow(leader.Hidden, leader.X, leader.Z);   // 8008b274..8008b288
             // 8008b240..8008b270: the update stores its place and heading as the saved place (+0x1820/22/24).
             world.WorldMap.Saved[0] = unchecked((ushort)(leader.X >> 12)); world.WorldMap.Saved[1] = unchecked((ushort)(leader.Z >> 12)); world.WorldMap.Saved[2] = unchecked((ushort)leader.Heading);
             // 8008a854..8008a868: circle in a shown exit (or a shown contact exit) ends the walk and the map's encounters.

@@ -186,6 +186,8 @@ public sealed partial class WorldMapShip
     }
     /// <summary>Frames the runner still holds the task in status 2 (80097888, +2) after the type-3 boarding (8008ea7c).</summary>
     public int Wait { get; private set; }
+    /// <summary>Whether the last frame ran the update (false while the runner's wait counted down, status 2).</summary>
+    public bool Ran { get; private set; } = true;
     /// <summary>The travel mode 8009be10 the boarding wrote (8008e87c: 4, 8008e930: 5, 8008ea88: 7), or 0.</summary>
     public int TravelMode { get; private set; }
     /// <summary>The emitter group the type-3 boarding started at the hull (8008ea30..8008ea44), or 0.</summary>
@@ -228,7 +230,8 @@ public sealed partial class WorldMapShip
     {
         bool boarded = false; int wait = 0; Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
         // 80097888: status 2 counts +2 down; the update does not run (its message waits).
-        if (Wait > 0) { Wait--; return false; }
+        if (Wait > 0) { Wait--; Ran = false; return false; }
+        Ran = true;
         if (_message == 4)
         {
             _message = 0;
@@ -407,7 +410,7 @@ public sealed partial class WorldMapShip
     /// surface reads; <paramref name="travel"/> the campaign cells.</summary>
     public WorldMapShipEvent Frame(int held, int pressed, int camera, WorldMapSurfaceClock surface, WorldMapTravelState travel)
     {
-        var result = WorldMapShipEvent.None; Frames++; Stepped = false; Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
+        var result = WorldMapShipEvent.None; Frames++; Stepped = false; Ran = true; Calls.Clear(); Refused.Clear(); Messages.Clear(); MusicCalls.Clear();
         // A boarded hull that does not drive: type 3 waiting (status 2) and lifting (phase 8), or a type without a branch still
         // parked (phase 1, 8008eb30, registering its cylinder every frame with nobody emptying the list).
         if (Wait > 0 || State is 8 or 0 or 1) { ParkedFrame(travel, -1); return result; }
