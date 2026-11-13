@@ -23,6 +23,9 @@ public sealed partial class BattlePlayback
         gears.Effects = Vm; gears.CommonSet = Vm.CommonBank; gears.EntryMode = (int)EntryMode;
         // 1a (800abc08): the Gears' MoveImage on the battle's one VRAM.
         gears.VramMove = MoveImage;
+        // 800c3b7c counts from the battle's start (800a8b48), each battle frame's 800a9a50 (800be89c) whether or not a Gear
+        // exists yet.
+        gears.StartPulse(_gearFrames);
         Gears = gears;
     }
 
