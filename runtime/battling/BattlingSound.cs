@@ -196,6 +196,45 @@ public readonly struct BattlingListener
         View=new(view.M00,view.M01,view.M02,view.M10,view.M11,view.M12,view.M20,view.M21,view.M22,-t.X,-t.Y,-t.Z);
     }
 
+    BattlingListener(Xeno.Field.GteMatrix view, BattlingVector reference) { View=view; Reference=reference; }
+
+    static BattlingMatrix ToMatrix(in Xeno.Field.GteMatrix m)=>new() { M00=m.M11,M01=m.M12,M02=m.M13,M10=m.M21,M11=m.M22,M12=m.M23,M20=m.M31,M21=m.M32,M22=m.M33,Tx=m.TX,Ty=m.TY,Tz=m.TZ };
+    static Xeno.Field.GteMatrix ToGte(in BattlingMatrix m)=>new(m.M00,m.M01,m.M02,m.M10,m.M11,m.M12,m.M20,m.M21,m.M22,m.Tx,m.Ty,m.Tz);
+
+    /// <summary>
+    /// The GTE state the sound update 8008e8b0 projects with: the draw (800840cc) calls it right after the traversal
+    /// 8008a7e0 of player 2's model (8008434c), which loads each drawn node's screen matrix (node +0xc: the scene's view
+    /// composed with the root's rotation, scale and position less the render origin, then each bone's local matrix,
+    /// 8004931c) into the GTE before drawing it (8008aa30..8008aa6c). The last node drawn in the depth-first order (children
+    /// in the order they were linked, 80089c88) whose part is modelled and not hidden leaves its matrix.
+    /// </summary>
+    public static BattlingListener AfterTraversal(in BattlingVector eye, in BattlingVector reference, BattlingFighter fighter)
+    {
+        var view=new BattlingListener(eye,reference);
+        var body=fighter.Body; var pose=body.Pose; var bones=pose.Bones; var gear=body.Gear;
+        var root=pose.Root;
+        root.Tx=(short)(fighter.Position.X-reference.X); root.Ty=(short)(fighter.Position.Y-reference.Y); root.Tz=(short)(fighter.Position.Z-reference.Z);
+        BattlingMath.Compose(ToMatrix(view.View),in root,out var rootScreen);
+        var screen=new BattlingMatrix[bones.Length];
+        BattlingMatrix? last=null;
+        void Visit(int parent, in BattlingMatrix parentScreen)
+        {
+            for (int index=0;index<bones.Length;index++)
+            {
+                if (bones[index].Parent!=parent) continue;
+                ref readonly var bone=ref bones[index];
+                BattlingMatrix local=default;
+                BattlingMath.RotMatrix(bone.RotationX,bone.RotationY,bone.RotationZ,ref local);
+                local.Tx=bone.TranslationX; local.Ty=bone.TranslationY; local.Tz=bone.TranslationZ;
+                BattlingMath.Compose(in parentScreen,in local,out screen[index]);
+                if (gear.Modelled[index] && !body.Hidden[index]) last=screen[index];
+                Visit(index,screen[index]);
+            }
+        }
+        Visit(-1,rootScreen);
+        return last is { } m?new BattlingListener(ToGte(m),reference):view;
+    }
+
     /// <summary>VectorNormal 80048d7c: VectorNormalS's arithmetic (s16 inputs) into long components.</summary>
     static BattlingVector Normal(in BattlingVector v)
     {

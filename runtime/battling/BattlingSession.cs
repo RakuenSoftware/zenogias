@@ -314,8 +314,13 @@ public sealed class BattlingSession
     {
         ArenaDrawn=true;
         var state=Match.State;
-        if (state.ProgramState!=4 && state.ProgramState!=8 && state.GameKind!=4) Overlay.Hud(Match.First,Match.Second,Match.FirstWins,Match.SecondWins,VerticalBlanks(Frames));
+        // 80084110..800841a4: practice shows player 1's combo read-out (8007661c; player 2's only with 800911d4, never set)
+        // instead of the HUD; the replay and the victory text show neither.
+        if (state.GameKind==4) Menu.Readout(state.Readouts[0],false,true);
+        else if (state.ProgramState!=4 && state.ProgramState!=8) Overlay.Hud(Match.First,Match.Second,Match.FirstWins,Match.SecondWins,VerticalBlanks(Frames));
         Overlay.MenuDraw(Menu); Menu.ClearGlyphs();
+        // The effects' lines (the rubber band) in the scene's table by depth (8007e3cc).
+        if (state.DrawnLines.Count!=0) Overlay.Lines(state.DrawnLines,new BattlingListener(Match.Camera.Eye,Match.Camera.Reference));
         Overlay.Splice();
         _colours??=Program.ArenaColours(); if (_horizon==0) _horizon=Program.Horizon();
         Overlay.FrameStart(_colours[_palette],_horizon);
@@ -371,7 +376,7 @@ public sealed class BattlingSession
                 case BattlingPresentationKind.StopSounds: SoundOutput!.StopAllSounds(); break;
             }
         }
-        if (Match.Program is 1 or 7) Sounds.Update(new BattlingListener(Match.Camera.Eye,Match.Camera.Reference));
+        if (Match.Program is 1 or 7) Sounds.Update(BattlingListener.AfterTraversal(Match.Camera.Eye,Match.Camera.Reference,Match.Second));
         Sounds.Refresh();
     }
 
@@ -498,6 +503,32 @@ public sealed class BattlingSession
         Match.Program=6;
         _resultWinner=Match.FirstWins<Match.SecondWins?Match.Second:Match.First;
         _resultText=1; WideScreen=true;
+        // 800725b0: the winner's record reset (80078f00), its model's turn and placement from its parameter words.
+        var gear=_resultWinner.Body.Gear; Match.ResetFighter(_resultWinner);
+        ResultTilt=gear.ResultTilt; ResultSpin=gear.ResultSpin; ResultY=gear.ResultY; ResultZ=gear.ResultZ; ResultScale=gear.ResultScale; ResultTurn=(ushort)gear.ResultTurn;
+    }
+
+    /// <summary>[80092614] the result table's winner; [8009261c] its tilt, [80092620] its spin a frame (held left / right
+    /// change it within ±0x80, not for SIEBZEHN, Gear 7), [80092624] / [80092628] its height and depth, [8009262c] its
+    /// scale, u16 [80092632] its turn.</summary>
+    public BattlingFighter? ResultWinner=>_resultWinner;
+    public int ResultTilt, ResultSpin, ResultY, ResultZ, ResultScale;
+    public ushort ResultTurn;
+
+    /// <summary>The winner's model each result frame (80072858's tail): the turn advances by the spin; animation 0 at rate 0x10
+    /// and motion speed 0x100 (8007b210), its clock and events; the model at the origin, unturned, at the result scale, then
+    /// traversed.</summary>
+    void ResultModel(ushort held)
+    {
+        var winner=_resultWinner!;
+        if (winner.Body.Gear.Id!=7) { if ((held&0x2000)!=0) ResultSpin--; if ((held&0x8000)!=0) ResultSpin++; }
+        ResultSpin=Math.Clamp(ResultSpin,-0x80,0x80);
+        ResultTurn=(ushort)(ResultTurn+ResultSpin);
+        winner.Current=winner.Next=0; winner.AnimationRate=0x10; winner.Animation=0; winner.WalkRate=0; Match.State.MotionSpeed=0x100;
+        BattlingAttackRules.AnimationClock(winner,Content,Match.State.AnimationTypes);
+        BattlingAttackRules.Events(winner,Match.State,Content,winner.AnimationFrame,winner.FramesAdvanced);
+        var pose=winner.Body.Pose; pose.ScaleX=pose.ScaleY=pose.ScaleZ=(short)ResultScale;
+        winner.Body.Traverse(0);
     }
 
     /// <summary>
@@ -517,6 +548,8 @@ public sealed class BattlingSession
             return;
         }
         if ((pressed&1)!=0) _resultText++;
+        // 80072874..: the spin reads port 1's held word (80059570) whoever won.
+        ResultModel(samples[0].First.Held);
         if ((_resultText&1)!=0)
         {
             int kind=Match.State.GameKind; bool pair=kind is 2 or 3; short y=(short)(pair?0x9a:0x86);

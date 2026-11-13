@@ -14,6 +14,7 @@ import argparse
 import json
 import struct
 import sys
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -81,6 +82,7 @@ class Battling(Machine):
         c.hook_add(UC_HOOK_MEM_UNMAPPED, self.bad)
         from psx_gte import Gte
         self.cop2 = Gte()
+        self.partial = None
         # Only code goes to the GTE model: a data word that looks like a COP2 instruction (the menu's text "BATTLING" has
         # one) must stay. The executable's code ends at 8004ea84, the program's runs 800707a8..80090f38.
         self.cop2.patch(c, 0x80010000, 0x8004ea84)
@@ -120,6 +122,12 @@ class Battling(Machine):
         # BIOS table calls (a0h / b0h / c0h): the pad and card drivers' set-up; nothing the 2-D layer reads.
         for address in (0xa0, 0xb0, 0xc0):
             S[address] = ret()
+        # 8008e8b0 (the positional sound update): the GTE rotation and translation it projects with, for diagnosis.
+        self.sound_gte = None
+        def sound_gte(uc, address, size, user):
+            m = self.cop2.model
+            self.sound_gte = [m.read_control(i) for i in range(8)]
+        c.hook_add(UC_HOOK_CODE, sound_gte, begin=0x8008e8b0, end=0x8008e8b0)
         hooked = set(S) | set(self.cop2.ops) | {address - 4 for address in self.cop2.ops}
         for address in sorted(hooked):
             c.hook_add(UC_HOOK_CODE, self.code, begin=address, end=address)
@@ -223,11 +231,14 @@ class Battling(Machine):
         # (8009867c), each fighter's position (+0) and body top (+0x93c), retail units.
         words = lambda address, n: list(struct.unpack(f'<{n}i', m.mem_read(P(address), 4 * n)))
         probe = dict(eye=words(0x8009871c, 3), reference=words(0x8009867c, 3), first=words(0x8009872c, 3), second=words(0x80097010, 3),
-                     first_top=words(0x8009872c + 0x93c, 3), second_top=words(0x80097010 + 0x93c, 3))
+                     first_top=words(0x8009872c + 0x93c, 3), second_top=words(0x80097010 + 0x93c, 3), sound_gte=self.sound_gte)
+        self.sound_gte = None
         self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads, probe=probe))
         self.uploads = []
         self.frames.append(None)
         n = len(self.frames)
+        if self.partial and n % 10 == 0:
+            self.partial(self)
         word = self.script[n] if n < len(self.script) else 0
         previous = self.script[n - 1] if n - 1 < len(self.script) else 0
         self.queue = [(word, word & ~previous), (word, 0)]
@@ -250,13 +261,25 @@ def main():
     parser.add_argument('disc', type=Path)
     parser.add_argument('--export', type=Path, required=True)
     parser.add_argument('--scenario', default=','.join(SCENARIOS))
+    parser.add_argument('--frames', type=int, default=0, help='only the first N frames of each script')
     args = parser.parse_args()
     cases = dict(schema=1, scenarios=[])
     for name in args.scenario.split(','):
         launch, script = SCENARIOS[name]
+        if args.frames:
+            script = script[:args.frames]
         machine = Battling(str(args.disc), launch, script)
+        started = time.time()
+
+        def partial(m, name=name, launch=launch, script=script):
+            # Every ten frames the export so far is written (a long run that is stopped keeps its frames).
+            print(f'{name}: frame {len(m.frames)} after {time.time() - started:.0f} s', file=sys.stderr, flush=True)
+            doc = dict(schema=1, scenarios=cases['scenarios'] + [dict(name=name, launch=launch, script=script, seed=seed, queue=True, frames=m.overlay_frames, sounds=m.sounds)])
+            args.export.write_text(json.dumps(doc, separators=(',', ':')) + '\n')
+        machine.partial = partial
         # The kernel generator's seed 8005a1fc when the program starts (the boot leaves it; Battling never reseeds it).
         seed = struct.unpack('<I', machine.cpu.mem_read(P(0x8005a1fc), 4))[0]
+        machine.partial = partial
         try:
             machine.run(entry=PROGRAM_ENTRY, count=4_000_000_000)
         except AssertionError as error:

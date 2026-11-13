@@ -120,7 +120,7 @@ public static class BattlingDrawContracts
             }
             Same(scenario,frame,"before the scene",overlay.BeforeScene().Select(static p => p.Words).ToList(),before);
             if (!arena) Same(scenario,frame,"scene table",overlay.Scene().Select(static p => p.Words).ToList(),table);
-            else if (overlay.Scene().Any()) throw new Exception($"Battling draw {scenario} frame {frame}: the port links 2-D packets into the arena's scene table.");
+            // In an arena frame the scene's table is the 3-D (and the effects' lines, which the port also links there): not compared.
             Same(scenario,frame,"after the scene",overlay.AfterScene().Select(static p => p.Words).ToList(),after);
             packets+=before.Count+after.Count+(arena?0:table.Count); words+=before.Sum(static p => p.Length)+after.Sum(static p => p.Length)+(arena?0:table.Sum(static p => p.Length));
         }
