@@ -270,7 +270,8 @@ public partial class DiscFieldView : Node3D
         Host.KernelRandom(); // 80078b5c's head (80078b64): one rand() per main-loop frame, its value unused
         _sound.FieldFrame(); // field main loop 80078aac -> 80078b5c: the music step
         Host.Control.CountStartFrame(); // 80078b5c's tail: 800adc18
-        State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases (the engine draws it)
+        State.Screen.Warp.Frame(); // 80075638 -> 800a4dac: the distortion's parameters and phases
+        Host.ScreenWarpFrame(); // 800a4dac's draw: the scene's wave takes this frame's parameters and phases
         Field.AdvancePresentation(); // the frame's draw (800756f0): the scene's jobs (camera moves, fader, windows) step once
         State.Control.CountParticleResume(); // 8007923c / 800a63b4 -> 800a91f0 after the start frames
         if (State.Control.DrawHeld && Field.Visible) Field.Visible = false; // 800adb05: 800752c8 draws nothing more of this field

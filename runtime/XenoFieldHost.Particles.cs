@@ -87,7 +87,8 @@ public sealed partial class XenoFieldHost
         if (drawn.Count == 0) { HideParticles(); return; }
         var texture = Vram?.Texture(Xeno.Disc.FieldScenePictures.ParticlePicture) ?? throw new InvalidOperationException("The field has no particle page picture.");
         _particleOrder.Clear();
-        for (int index = 0; index < drawn.Count; index++) _particleOrder.Add(index);
+        // 800758b4: the drawn list starts at slot 800b21d4; a packet filed past it is never drawn.
+        for (int index = 0; index < drawn.Count; index++) if (drawn[index].Entry <= Control.DrawBoundary) _particleOrder.Add(index);
         _particleOrder.Sort((a, b) => drawn[a].Entry != drawn[b].Entry ? drawn[b].Entry.CompareTo(drawn[a].Entry) : b.CompareTo(a));
         float depthPerEntry = 16f * 4096f / (64f * Math.Max(1, Camera.WorldScale));
         foreach (int index in _particleOrder)

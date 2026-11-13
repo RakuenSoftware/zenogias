@@ -632,6 +632,21 @@ public sealed partial class BattleEffectVm
         foreach (var task in Tasks.Where(t => (t.U32(0x40) & 0x20000u) != 0).OrderBy(t => t.BuildOrder).ToArray()) Compose(task);
     }
 
+    /// <summary>8001d468 for one queued sprite (+40 bit 17), as the field's sprite step runs it for its actors' objects
+    /// (800752c8 -> 80075318 before the draw pass); the pictures it queues for VRAM are written at once.</summary>
+    public void BuildFrame(BattleEffectTask task)
+    {
+        if ((task.U32(0x40) & 0x20000u) == 0) return;
+        Compose(task);
+        foreach (var write in _queuedVram)
+        {
+            FrameVramWrites++;
+            if (write.Words is { } words) UploadVram?.Invoke(write.X, write.Y, write.Width, write.Height, words);
+            else ClearVram?.Invoke(write.X, write.Y, write.Width, write.Height);
+        }
+        _queuedVram.Clear();
+    }
+
     /// <summary>8001d468 for a queued sprite (+40 bit 17): frame 0 clears the part count (+40 bits 2..7); otherwise 8001dae8
     /// clears bits 17 and 19 and, for a frame of its set, builds the parts (object +30) through the set record +24 (picture
     /// origin, CLUT), +36 = the frame's header byte 3 and +38 = byte 1 scaled by +2c, the part count, and with +3c bit 30
@@ -643,7 +658,14 @@ public sealed partial class BattleEffectVm
         if (frame == 0 || (task.U32(0x3c) & 3) != 1) { task.Set32(0x40, word40 & ~0xfcu); return; }
         task.Set32(0x40, word40 & ~0x80000u);
         if (task.FrameSet is not { } set) return;
-        if (task.Travelling) throw new BattleEffectException($"Sprite task {task.Name} builds frame {frame} with a travel record (+a8 bit 0), whose actor page table (+7c +18) the battle build does not keep.");
+        // 8001d8b8: a travelling object (+a8 bit 0) takes a sheet piece's page from its travel record's page table (+7c +18:
+        // entry 0 the picture origin, then the table's pages), when it has one.
+        Dictionary<int, (int X, int Y)>? pages = null;
+        if (task.Travelling && task.Pages is { } table)
+        {
+            pages = new() { [0] = task.Place.Origin };
+            for (int entry = 0; entry < table.Length; entry++) pages[entry + 1] = table[entry];
+        }
         uint mode = task.U32(0x3c); bool palettes = frame <= set.FrameCount && (mode & 0x40000000u) != 0;
         if (frame > (set.U16(set.FrameTable) & 0x1ff)) return;
         if ((mode & 0x40000000u) != 0) task.Set32(0x3c, mode & ~0x40000000u);
@@ -652,7 +674,7 @@ public sealed partial class BattleEffectVm
         if (((word40 >> 13) & 0xf) == 0xe && !set.SheetPictures && frame <= (set.U16(set.FrameTable) & 0x1ff))
             origin = PictureSlots.Take(set.U8(set.FrameTable + set.U16(set.FrameTable + frame * 2) + 4));
         int count = set.BuildParts(frame, task.Parts, new Xeno.Disc.SpritePlace(origin, place.Clut), task.U8(0x3c) >> 5, task.U32(0x28), task.S16(0x2c),
-            palettes, (int)((mode >> 20) & 0xf), null, _queuedVram, out int height, out int extent);
+            palettes, (int)((mode >> 20) & 0xf), pages, _queuedVram, out int height, out int extent, task.MakeSubgroupTable);
         task.Set16(0x36, height); task.Set16(0x38, extent);
         task.PartsBuilt = true;
         task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);

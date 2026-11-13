@@ -891,6 +891,10 @@ public sealed partial class XenoFieldHost : IFieldHost
                 // 16 j + 20h (+ its wave; row 0 at 20h, 800a535c..800a5374, 800a5340..800a5358): the distorted picture stands
                 // 32 lines lower than the frame it copies, the top 32 lines keeping the frame as drawn.
                 if (error == Error.Ok) error = Scene.SetScreenDistortionOffset(new Vector2(0, 0x20 / 224f));
+                // 800a5378..800a5420: a vertex moves by whole pixels ((rcos(phase) * A) >> 12, floored), the frame's left and right
+                // edges (column 0 at x 0, column 19's right at 140h) and the top row (y 20h) take no wave; the tiles sample the
+                // copied frame at whole texels.
+                if (error == Error.Ok) error = Scene.SetScreenDistortionQuantum(new Vector2(1 / 320f, 1 / 224f), true);
                 if (error == Error.Ok && !Scene.ScreenWarp.Visible) error = Scene.SetScreenDistortionPhase(new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
                 if (error == Error.Ok) error = Scene.SetScreenDistortion(grid, new(Target(0) / 320f, Target(1) / 224f), new(Target(2) * 20 * turn, Target(3) * 14 * turn), new(Target(4) * turn, Target(5) * turn), warp.Ticks);
                 break;
@@ -900,6 +904,28 @@ public sealed partial class XenoFieldHost : IFieldHost
             case ScreenWarpChange.Freed: error = Scene.StopScreenDistortion(0, release: true); break;
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion ({change}): the engine refused it ({error}).");
+    }
+
+    private bool _warpDriven;
+    /// <summary>
+    /// 800a4dac's draw after its state step (<see cref="FieldScreenWarp.Frame"/>, from the draw pass 80075638): column i of
+    /// the grid moves by (rcos(800b20b0 + C i) A) &gt;&gt; 12 and row j by (rcos(800b20b2 + D j) B) &gt;&gt; 12 with this frame's
+    /// parameters (high halves) and phases; the scene's wave takes exactly these every frame (whole pixels, the engine's own
+    /// speed stopped). When the distortion has ended (800b2078 clear) the scene's stops.
+    /// </summary>
+    public void ScreenWarpFrame()
+    {
+        var warp = Screen.Warp;
+        if (warp.Active == 0)
+        {
+            if (_warpDriven && Scene.StopScreenDistortion(0) != Error.Ok) throw new InvalidOperationException("Screen distortion: the engine refused to stop it.");
+            _warpDriven = false; return;
+        }
+        const float turn = Mathf.Tau / 4096;
+        var error = Scene.SetScreenDistortionWave(new Vector2I(20, 14), new(warp.High(0) / 320f, warp.High(1) / 224f), new(warp.High(2) * 20 * turn, warp.High(3) * 14 * turn),
+            new(warp.PhaseX * turn + Mathf.Pi / 2, warp.PhaseY * turn + Mathf.Pi / 2));
+        if (error != Error.Ok) throw new InvalidOperationException($"Screen distortion: the engine refused this frame's wave ({error}).");
+        _warpDriven = true;
     }
 
     public void BackgroundChanged()
@@ -934,6 +960,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         var placed = Scene.SetActorPosition(Id(actor), ToScene(position));
         if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot move: {placed}.");
         if (Scene.Actors.TryGetValue(Id(actor), out var node)) _positions[actor] = (position, node.Position);
+        Actor(actor).ModelPosition = position;   // the drawn object (field entity +4) +0..+8 takes it too (800990e8..80099174)
     }
     /// <summary>80081f80: the model faces the walk direction (as rotation y, 4096 per turn).</summary>
     public void FaceDirection(int actor, int direction)
