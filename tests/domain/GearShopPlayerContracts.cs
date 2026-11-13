@@ -52,5 +52,49 @@ internal static class GearShopPlayerContracts
             checks++;
         }
         Console.WriteLine($"XENO_GEAR_SERVICE_PLAYER checks={checks} failed=0");
+        RunEnginePlans(disc,catalogs);
     }
+    private static void RunEnginePlans(XenoDisc disc,DiscMenuCatalogs catalogs)
+    {
+        int checks=0;
+        foreach(string scenario in new[]{"upgrade","exact_price","net_only","poor","already","missing","other_pilot"})
+        {
+            var world=XenoNewGame.Create(disc);world.Gold=scenario=="exact_price"?1200u:scenario=="net_only"?800u:scenario=="poor"?1199u:2000u;
+            foreach(var member in world.Roster.Active.Concat(world.Roster.Inactive))member.Available=member.Id==0 || scenario=="other_pilot" && member.Id==2;
+            var state=new XenoFieldState(4,0,catalogs).GearShop!;var receipt=new PresentationReceipt(602,0,1);
+            int targetPilot=scenario=="other_pilot"?2:0;int target=scenario=="missing"?6:5;
+            if(scenario=="already")world.Roster.Get(0).Gear.EngineId=5;
+            if(scenario=="other_pilot")world.Roster.Get(2).Gear.EngineId=3;
+            if(!state.Request(world,receipt,2))throw new Exception("Engine plan could not open native merchant.");
+            foreach(var member in state.Listed()){member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
+            int[] party=world.Roster.Active.Select(p=>p.Id).ToArray();var before=state.Listed().ToDictionary(p=>p.Id,p=>p.Gear.EngineId);uint gold=world.Gold;
+            var player=new RouteBattlePlayer.GearShopPlayer(targetPilot,target);
+            for(int frame=0;state.IsOpen && player.Decision=="" && frame<1600;frame++)
+            {
+                string? action=player.Step(state,false);if(action==null)continue;
+                int code=action switch{"ui_right"=>0,"ui_down"=>1,"ui_left"=>2,"ui_up"=>3,"ui_accept"=>4,"ui_cancel"=>5,"ui_page_down"=>9,_=>throw new Exception(action)};
+                if(state.Question!=null)state.QuestionPress(code);
+                else if(state.List!=null)state.ListPress(code);
+                else if(code==9)state.CyclePilot(code);
+                else if(code==4 && !state.Options){if(state.Selection==0)state.Cancel(receipt);else state.OpenOptions(state.Selection==3?4:2);}
+                else if(code==4){if(state.Selection==3 && state.Option==3)state.OpenFuel();else state.OpenList();}
+                else state.Move(code);
+            }
+            bool refused=scenario is "net_only" or "poor" or "missing";
+            if(refused)
+            {
+                if(player.Decision=="" || !state.IsOpen || world.Gold!=gold || before.Any(p=>world.Roster.Get(p.Key).Gear.EngineId!=p.Value))throw new Exception("Engine plan failed to preserve an unavailable transaction: "+scenario);
+            }
+            else
+            {
+                uint expected=gold-(scenario=="already"?0u:800u);
+                if(state.IsOpen || player.Decision!="" || world.Gold!=expected || world.Roster.Get(targetPilot).Gear.EngineId!=5)throw new Exception($"Engine plan {scenario} did not complete its exact native trade-in: gold={world.Gold} expected={expected}, decision={player.Decision}");
+                if(before.Any(p=>p.Key!=targetPilot && world.Roster.Get(p.Key).Gear.EngineId!=p.Value))throw new Exception("Engine plan changed another pilot.");
+            }
+            if(!party.SequenceEqual(world.Roster.Active.Select(p=>p.Id)))throw new Exception("Engine plan changed party membership.");
+            checks++;
+        }
+        Console.WriteLine($"XENO_GEAR_ENGINE_PLAYER checks={checks} full_price=1200 net_cost=800 failed=0");
+    }
+
 }
