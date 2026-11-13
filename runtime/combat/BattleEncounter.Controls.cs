@@ -29,6 +29,7 @@ public sealed partial class BattleEncounter
         var priority=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PrioritizeTargets,actor,Targets:_opponents[cycle.Slot]));if (!priority.Succeeded) return priority;
         State.Selection.Stage=BattleSelectionStage.Idle;State.Navigation.Order=State.Priority.Entries;
         controls.TurnSeen=cycle.Requested;controls.Ready=true;controls.NavigationArmed=0;controls.CommandCounts=true; // 80080184: +2ea = 1
+        State.Records.BeginCommandPhase();   // 80080194: +2e9 = 0, the phase's approach record (800819a4) not yet built
         // Retail 80080508..800805f8: a mounted actor opens on Attack (10h), or Ether (13h) when Attack is disabled;
         // only the on-foot branch moves a confused actor to Item.
         controls.Menu=actor.Mounted?((actor.CommandTable&0x40)!=0?0x13:0x10):(actor.Status7c&2)!=0?2:(actor.CommandTable&0x40)!=0?4:1;
