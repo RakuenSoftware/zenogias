@@ -4,7 +4,8 @@ each region's boundary triangles the retail jump (retail_mover_cases' JumpSandbo
 is tried toward each of 8 headings, holding the direction; where it lands outside the known region, the new region is added.
 usage: retail_jump_explore.py disc1.bin FIELD start_x,start_z goal_x,goal_z [goal...] > out.txt
 Environment: HOPS=1|3 (jumps pressed at field frames 4 / 4, 26, 48 of 90, the direction held), STEP=0x200 (headings
-tried), MATS=file (the live material words, ValidateDiscOpening --dump-materials). Route steps: FIELD:X:Z:hAAA."""
+tried), NEAR=units (start from every region triangle that near unknown firm ground, four points each), MATS=file (the
+live material words, ValidateDiscOpening --dump-materials). Route steps: FIELD:X:Z:hAAA."""
 import sys, math, json, collections
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parent))
 sys.path.insert(0, str(__import__('pathlib').Path(__file__).resolve().parents[2]))
@@ -56,8 +57,8 @@ def walk_region(seeds):
             seen.add(v); q.append(v)
     return seen
 def locate_all(x, z): return [n for n in tri if inside(n, x, z)]
-def jump(n, aim):
-    x, _, z = cen(n); x, z = int(x), int(z)
+def jump(n, aim, at=None):
+    x, _, z = at if at else cen(n); x, z = int(x), int(z)
     triangles, heights = [], []
     for l in range(NL):
         f, h = box.locate(x, z, l); triangles.append(f); heights.append(h)
@@ -71,7 +72,15 @@ def jump(n, aim):
         normal=[0, -4096, 0], height=0x30, radius=16, view=view, alternate=0, launch=[0, 0, 0, 3], walk_animation=0xff, still=0, trail=0, keep_up=0), pads=pads)
     case['_mesh'] = meshes[field]
     frames = M.run_jump_case(box, case)
-    # where the body stands at the end, holding the direction (a steep landing slides back: only a firm stand counts)
+    # where the body first stands after the jump when that is firm ground; otherwise where it stands at the end, holding the
+    # direction (a steep landing slides back)
+    air = False
+    for f in frames:
+        if f['flags0'] & 0x800: air = True
+        elif air:
+            n2 = (f['layer'], f['triangles'][f['layer']])
+            if n2 in tri and not steep(n2): return n2, (f['position'][0] >> 16, f['position'][1] >> 16, f['position'][2] >> 16)
+            break
     f = frames[-1]; return (f['layer'], f['triangles'][f['layer']]), (f['position'][0] >> 16, f['position'][1] >> 16, f['position'][2] >> 16)
 s0 = [n for n in locate_all(*start) if n[0] == 0][:1] or locate_all(*start)[:1]
 region = walk_region(s0); regions = [region]; known = set(region); edges = []
@@ -80,17 +89,27 @@ print('start region', len(region), flush=True)
 frontier = [region]; tried = 0
 while frontier:
     r = frontier.pop(0)
-    boundary = [u for u in r if any(((u[0], k) not in known) for k in tri[u]['n'] if k >= 0)]
+    NEAR = int(os.environ.get('NEAR', '0'))
+    if NEAR:
+        # every region triangle near an unknown firm triangle (a stump, a ledge across a slope), from its centre and
+        # half way to each corner
+        firm = [cen(n) for n in tri if n not in known and not bad(n) and not steep(n)]
+        boundary = [u for u in r if any((c[0] - cen(u)[0]) ** 2 + (c[2] - cen(u)[2]) ** 2 < NEAR * NEAR for c in firm)]
+    else:
+        boundary = [u for u in r if any(((u[0], k) not in known) for k in tri[u]['n'] if k >= 0)]
+    print('boundary', len(boundary), flush=True)
     for u in boundary:
+        c0 = cen(u); points = [c0] + ([((c0[0] + p[0]) / 2, 0, (c0[2] + p[2]) / 2) for p in verts(u)] if NEAR else [])
         for aim in range(0, 0x1000, int(os.environ.get('STEP', '0x200'), 16)):
+          for point in points:
             tried += 1
-            try: landed, at = jump(u, aim)
+            try: landed, at = jump(u, aim, point)
             except Exception as e: continue
             if landed in known or landed not in tri or bad(landed) or steep(landed): continue
             new = walk_region([landed]) - known
             if not new: continue
             known |= new; frontier.append(new)
-            c = cen(u); edges.append((u, aim, landed, at))
+            c = point; edges.append((u, aim, landed, at))
             print(f'jump from {u} at ({c[0]:.0f},{c[2]:.0f}) aim {aim:#x} -> {landed} at {at}: +{len(new)} triangles', flush=True)
             for g, ts in goal_tris.items():
                 if any(t in known for t in ts): print('goal', g, 'reached', flush=True)
