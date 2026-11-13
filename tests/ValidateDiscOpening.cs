@@ -299,7 +299,7 @@ public partial class ValidateDiscOpening : Node
                             if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
                             var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
                             view.Host.TryActorPosition(traced, out var tp);
-                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
                         }
                     if (tick % 600 == 0)
                     {
@@ -499,9 +499,16 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            if (actorTarget && distance < 56 && facing < 8) { facing++; distance = 56; }
+                            bool facingActor = actorTarget && distance < 56 && facing < 8;
+                            if (facingActor)
+                            {
+                                facing++; distance = 56;
+                                // Once in talk range, face the original interaction point. The navigation path may
+                                // point away while skirting a wall around a hotspot inside the actor's geometry.
+                                aimDx = gx; aimDz = gz;
+                            }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200)
+                            if (distance < (actorTarget ? 56 : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
                             {
                                 if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
@@ -520,7 +527,7 @@ public partial class ValidateDiscOpening : Node
                                 // Held against something for 4 s (an actor standing in the way), the player steps aside for a
                                 // moment, one side then the other on later stalls, before heading for the point again.
                                 double aimX = aimDx, aimZ = aimDz;
-                                if (stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
+                                if (!facingActor && stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
                                 double best = double.MinValue;
                                 foreach (var (button, way) in learned)
                                 {
