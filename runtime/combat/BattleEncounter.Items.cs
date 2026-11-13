@@ -7,11 +7,13 @@ public sealed partial class BattleEncounter
 {
     public bool OpenItems()
     {
-        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || State.Controls.Menu!=2 || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x10)!=0) return false;
+        if (!PlayerCanAct || !State.Controls.ItemsEnabled || !State.Controls.Ready || !State.Controls.ItemCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x10)!=0) return false;
         var result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BuildItemInventory));if (!result.Succeeded) throw new InvalidOperationException(result.Error);
         var selection=State.Selection;selection.Kind=BattleSelectionKind.Items;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;
         State.Controls.Ready=false;return true;
     }
+    /// <summary>The consumable's definition (item 1..47; 0 and out of range: none).</summary>
+    public BattleItem ItemDefinition(int item)=>(uint)item<48?_items[item]:default;
     public ReadOnlySpan<BattleTechnique?> Techniques => State.Cycle.Slot is >=0 and <3?_techniques[State.Cycle.Slot][State[State.Cycle.Slot].Mounted?1:0]:[];
     public bool TechniqueAvailable(int ability)
     {
@@ -21,7 +23,7 @@ public sealed partial class BattleEncounter
     }
     public bool OpenTechniques()
     {
-        if(!PlayerCanAct || !State.Controls.Ready || State.Controls.Menu!=4 || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].Character.CommandsEnabled&0x20)!=0)return false;
+        if(!PlayerCanAct || !State.Controls.Ready || !State.Controls.TechniqueCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x20)!=0)return false;
         var selection=State.Selection;selection.Kind=BattleSelectionKind.Techniques;selection.Stage=BattleSelectionStage.List;selection.Cursor=selection.Scroll=selection.Counter=0;selection.Pointer=4;selection.Target=-1;selection.Revision++;State.Controls.Ready=false;return true;
     }
     private bool SetSelectionButtons(int pressed)
@@ -31,6 +33,7 @@ public sealed partial class BattleEncounter
         bool cancel=(pressed&0x40)!=0 && (pressed&0xf020)==0,confirm=(pressed&0x20)!=0 && (pressed&0xf000)==0;
         if (selection.Stage==BattleSelectionStage.List)
         {
+            if(selection.Kind==BattleSelectionKind.SpecialOptions)return SpecialOptionListButtons(direction,confirm,cancel);
             int index=selection.Scroll*2+selection.Cursor;bool techniques=selection.Kind==BattleSelectionKind.Techniques;int count=techniques?16:48,cells=techniques?12:16;
             if (direction>=0)
             {
@@ -76,6 +79,7 @@ public sealed partial class BattleEncounter
             {
                 int mask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
                 if(mask==0 || (mask&State.AbilityTargets.Mask)!=mask)return false;
+                if(selection.Kind==BattleSelectionKind.SpecialOptions)return CommitSpecialOption(mask);
                 if(selection.Kind==BattleSelectionKind.Techniques)
                 {
                     if(!TechniqueAvailable(selection.Technique))return false;

@@ -5,6 +5,13 @@ config/name="Xeno"
 config/description="Xenogears reconstruction on the shared WoL engine."
 run/main_scene="res://scenes/startup.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
+config/icon="res://assets/branding/wol_icon.png"
+boot_splash/show_image=true
+boot_splash/image="res://assets/branding/wol_splash.png"
+boot_splash/bg_color=Color(0, 0, 0, 1)
+boot_splash/stretch_mode=1
+boot_splash/use_filter=true
+boot_splash/minimum_display_time=0
 
 [autoload]
 DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
@@ -75,6 +82,24 @@ field_camera_left={
 field_camera_right={
 "deadzone": 0.5,
 "events": [Object(InputEventKey,"physical_keycode":69), Object(InputEventJoypadButton,"button_index":10)]
+}
+
+field_l2={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":49), Object(InputEventJoypadButton,"button_index":11)]
+}
+field_r2={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":51), Object(InputEventJoypadButton,"button_index":12)]
+}
+
+field_start={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":80), Object(InputEventJoypadButton,"button_index":6)]
+}
+field_select={
+"deadzone": 0.5,
+"events": [Object(InputEventKey,"physical_keycode":4194308), Object(InputEventJoypadButton,"button_index":4)]
 }
 
 battle_medium={

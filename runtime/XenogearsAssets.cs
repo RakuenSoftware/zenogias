@@ -2,41 +2,32 @@ using Godot;
 using System;
 using System.Linq;
 using System.Collections.Generic;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Wol.Engine.Display;
-using Wol.Engine.World;
-using GDictionary = Godot.Collections.Dictionary;
+using Wol.Engine.Install;
+using Xeno.Disc;
 using GArray = Godot.Collections.Array;
 
 namespace Xeno;
 
-/// <summary>Installed disc formats and audiovisual overrides belong to the game.</summary>
+/// <summary>
+/// The game's content owner over the copy install: the discs (<see cref="Discs"/>), the decoders' scaled pictures, the one
+/// sound service, and the community audiovisual packs that replace a disc movie or music piece by its logical name
+/// (<see cref="Replacement"/>). Nothing converted is read.
+/// </summary>
 public partial class XenogearsAssets : Node
 {
-    private static readonly StringName NativeFiles = "FileAccess", NativeJson = "JSON";
-    public string RootPath = "res://assets/local/xenogears/", Failure = "", PackRoot = "user://packs/";
-    public readonly Dictionary<string, Texture2D> MenuTextures = new(StringComparer.Ordinal);
-    public readonly Dictionary<string, Vector2> MenuSizes = new(StringComparer.Ordinal);
-    public readonly Dictionary<string, string> ResolvedAssets = new(StringComparer.Ordinal);
-    public readonly Dictionary<string, AssetAudioSettings> AssetMetadata = new(StringComparer.Ordinal);
-    public VideoStream? BootMovie, OpeningMovie, StarsMovie;
-    public Texture2D? TitleTexture;
+    public string Failure = "", PackRoot = "user://packs/";
     public readonly List<ContentPack> Packs = new();
     public readonly List<string> EnabledPacks = new(), PackErrors = new();
-    private readonly Dictionary<(string Path, TextureScaling Scaling, int Width, int Height), Texture2D> _characterImages = new();
-    private readonly Dictionary<(int Character, bool Right), Texture2D> _portraitImages = new();
     /// <summary>Shared display preferences; the autoload in the running game.</summary>
     public DisplaySettings? Display { get; set; }
     /// <summary>Enhanced 2D art (sprites, portraits, menus, interface tiles); original pixels when disabled.</summary>
     public TextureScaling SpriteScaling => Display?.SpriteScaling ?? new(DisplaySettings.DefaultSpriteScale, false);
     /// <summary>Enhanced text (dialogue font and pre-rendered labels); original pixels when disabled.</summary>
     public TextureScaling TextScaling => Display?.FontScaling ?? new(DisplaySettings.DefaultFontScale, true);
-    /// <summary>Installed interface textures: pre-rendered text labels follow the text setting, all other tiles the 2D art setting.</summary>
-    public TextureScaling InterfaceScaling(string key) => key.Contains(".names.", StringComparison.Ordinal) ? TextScaling : SpriteScaling;
     public override void _Ready()
     {
-        if (FileAccess.FileExists("user://xenogears/manifest.json")) RootPath = "user://xenogears/";
         var display = GetNode<DisplaySettings>("/root/DisplaySettings"); Display = display;
         using var config = new ConfigFile();
         if (config.Load(DisplaySettings.Preferences) == Error.Ok)
@@ -52,75 +43,88 @@ public partial class XenogearsAssets : Node
         display.AssetScalingChanged += OnAssetScalingChanged;
     }
     public override void _ExitTree() { if (Display is { } display && IsInstanceValid(display)) display.AssetScalingChanged -= OnAssetScalingChanged; }
-    private void OnAssetScalingChanged()
-    {
-        _characterImages.Clear(); _portraitImages.Clear(); Revision = unchecked(Revision + 1);
-        if (Failure == "") try { LoadTitleTextures(); } catch (FormatException error) { Failure = error.Message; }
-    }
-    private void LoadTitleTextures()
-    {
-        foreach (string key in new[] { "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected" })
-        {
-            using var image = new Image();
-            if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets[key])) != Error.Ok || image.IsEmpty()) throw new FormatException("Cannot decode installed image: " + key);
-            var texture = ScaledTexture(image, SpriteScaling); if (key == "title") TitleTexture = texture; else MenuTextures[key[5..]] = texture;
-        }
-    }
-    /// <summary>Texture at the requested enlargement; draw sizes stay in original pixels.</summary>
-    private static ImageTexture ScaledTexture(Image image, TextureScaling scaling)
-    {
-        if (!scaling.Enlarges) return ImageTexture.CreateFromImage(image);
-        using var enlarged = scaling.Apply(image); return ImageTexture.CreateFromImage(enlarged);
-    }
+    private void OnAssetScalingChanged() => Revision = unchecked(Revision + 1);
+    /// <summary>Whether the copy install (disc1/, disc2/ with disc.json) is at <see cref="TitleLoop.DiscRoot"/>.</summary>
+    public static bool CopiedDiscsInstalled => Xeno.Disc.XenoDiscSet.IsInstalled(ProjectSettings.GlobalizePath(TitleLoop.DiscRoot));
     public long Revision { get; private set; }
+    /// <summary>Checks the copy install and binds the enabled packs. The discs are read on demand (each read checks its file's
+    /// size; install verified every hash), so the start reads only the two disc.json indexes.</summary>
     public void ReloadAssets()
     {
-        Revision=unchecked(Revision+1);
-        if (RootPath.Length > 0 && !RootPath.EndsWith('/')) RootPath += "/";
-        _characterImages.Clear(); _portraitImages.Clear(); Failure = "";
-        if (!FileAccess.FileExists(RootPath + "manifest.json")) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
-        try
-        {
-            using var manifestSource = JsonDocument.Parse(FileAccess.GetFileAsBytes(RootPath + "manifest.json"));
-            var manifest = manifestSource.RootElement;
-            if (manifest.GetProperty("schema").GetInt32() != 4) throw new FormatException("The installation is invalid or needs updating. Reinstall your discs.");
-            string content = manifest.TryGetProperty("content_dir", out var directory) ? directory.GetString() ?? "" : "";
-            if (content != "" && (content.GetBaseDir() != "content" || content.GetFile().Length != 32 || !content.GetFile().All(Uri.IsHexDigit))) throw new FormatException("The installation content directory is invalid.");
-            string sourceRoot = RootPath + (content == "" ? "" : content + "/"); var assets = manifest.GetProperty("assets");
-            foreach (string key in new[] { "boot_movie", "opening_movie", "stars_movie", "title", "menu_new_game", "menu_continue", "menu_sound", "menu_settings", "menu_cursor", "menu_orb", "menu_orb_selected", "title_events" })
-                if (!assets.TryGetProperty(key, out _)) throw new FormatException("Invalid installed asset record: " + key);
-            foreach (var pair in assets.EnumerateObject())
-            {
-                string file = pair.Value.GetProperty("file").GetString() ?? throw new FormatException("Invalid asset path.");
-                if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || !FileAccess.FileExists(sourceRoot + file)) throw new FormatException("Missing installed asset: " + pair.Name);
-                if (pair.Name is not ("disc1_archive" or "disc2_archive") && FileAccess.GetSha256(sourceRoot + file) != pair.Value.GetProperty("sha256").GetString()) throw new FormatException("Installed asset checksum failed: " + pair.Name);
-            }
-            ResolvedAssets.Clear(); AssetMetadata.Clear();
-            foreach (var pair in assets.EnumerateObject())
-            {
-                ResolvedAssets.Add(pair.Name, sourceRoot + pair.Value.GetProperty("file").GetString());
-                AssetMetadata.Add(pair.Name, AssetAudioSettings.Load(pair.Value));
-            }
-            foreach (string key in new[] { "new_game", "continue", "sound", "settings", "cursor", "orb", "orb_selected" })
-            {
-                using var image = new Image();
-                if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(ResolvedAssets["menu_" + key])) != Error.Ok) throw new FormatException("Invalid original menu image: " + key);
-                MenuSizes[key] = image.GetSize();
-            }
-            ScanPacks();
-            foreach (string id in EnabledPacks) foreach (var pack in Packs)
-                if (pack.Id == id) foreach (var entry in pack.Assets) { ResolvedAssets[entry.Key] = entry.Value.Path; AssetMetadata[entry.Key] = entry.Value.Audio; }
-            using var title = JsonDocument.Parse(FileAccess.GetFileAsBytes(sourceRoot + assets.GetProperty("title_events").GetProperty("file").GetString()));
-            var program = title.RootElement;
-            if (program.GetProperty("schema").GetInt32() != 1 || program.GetProperty("catalog").ValueKind != JsonValueKind.Array || program.GetProperty("world").ValueKind != JsonValueKind.Object || program.GetProperty("actions").ValueKind != JsonValueKind.Object) throw new FormatException("Installed title events are invalid.");
-            BootMovie = new VideoStreamTheora { File = ResolvedAssets["boot_movie"] }; OpeningMovie = new VideoStreamTheora { File = ResolvedAssets["opening_movie"] }; StarsMovie = new VideoStreamTheora { File = ResolvedAssets["stars_movie"] };
-            LoadTitleTextures();
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or KeyNotFoundException or FormatException or OverflowException) { Failure = error.Message; }
+        Revision = unchecked(Revision + 1); Failure = "";
+        if (!CopiedDiscsInstalled) { Failure = "Provide your US Xenogears Disc1 and Disc2 images to install the game content."; return; }
+        ScanPacks();
     }
+
+    /// <summary>
+    /// The audiovisual replacement for logical asset <paramref name="key"/> from the enabled packs (a later enabled pack wins),
+    /// or null to keep the disc's own. The disc path asks for a movie when it plays one (<see cref="MovieKey"/>) and for a music
+    /// piece when the sound driver opens it (<c>music/N</c>, the driver's piece number).
+    /// </summary>
+    public ContentOverride? Replacement(string key)
+    {
+        ContentOverride? found = null;
+        foreach (string id in EnabledPacks) foreach (var pack in Packs) if (pack.Id == id && pack.Assets.TryGetValue(key, out var entry)) found = entry;
+        return found;
+    }
+
+    [System.Text.RegularExpressions.GeneratedRegex(@"^text/(field\.d[12]\.[0-9]{4}|table\.d[12]\.[a-z]+\.[0-9]+)$")]
+    private static partial System.Text.RegularExpressions.Regex TextKey();
+
+    /// <summary>
+    /// The game's rule for content packs: the format of a logical asset a pack may replace, null for anything else (event
+    /// and script data are never replaceable). Movies (boot_movie, opening_movie, stars_movie, fmv/D.N), music/N and
+    /// sound/N, pictures (title, menu_*, graphics/*), and message text: <c>text/field.dD.NNNN</c> replaces messages of
+    /// field NNNN's dialogue block on disc D, <c>text/table.dD.ARCHIVE.N</c> entries of a text table.
+    /// </summary>
+    public static ContentFormat? PackFormat(string key)
+    {
+        if (key is "boot_movie" or "opening_movie" or "stars_movie" || key.StartsWith("fmv/", StringComparison.Ordinal)) return ContentFormat.Video;
+        if (key.StartsWith("music/", StringComparison.Ordinal) || key.StartsWith("sound/", StringComparison.Ordinal)) return ContentFormat.Audio;
+        if (key == "title" || key.StartsWith("menu_", StringComparison.Ordinal) || key.StartsWith("graphics/", StringComparison.Ordinal)) return ContentFormat.Picture;
+        return TextKey().IsMatch(key) ? ContentFormat.Replacements : null;
+    }
+
+    private readonly Dictionary<string, ContentReplacements> _replacementDocuments = new(StringComparer.Ordinal);
+
+    /// <summary>The replacement document the enabled packs give for <paramref name="key"/> (a later enabled pack wins), or
+    /// null. A document is read once; <see cref="ScanPacks"/> has already checked it against its recorded SHA-256.</summary>
+    public ContentReplacements? Replacements(string key)
+    {
+        if (Replacement(key) is not { } found) return null;
+        if (!_replacementDocuments.TryGetValue(found.Path, out var document)) _replacementDocuments[found.Path] = document = new ContentReplacements(FileAccess.GetFileAsBytes(found.Path));
+        return document;
+    }
+
+    /// <summary>Field <paramref name="field"/>'s dialogue block on disc <paramref name="disc"/> as the enabled packs leave it:
+    /// the disc's own block, or that block with the pack's messages in place (<see cref="XenoText.Replace"/>).</summary>
+    public byte[] FieldDialogue(XenoDisc disc, int field, byte[] block) =>
+        Replacements($"text/field.d{disc.DiscNumber}.{field:0000}") is { } document ? XenoText.Replace(block, document, XenoFont.Load(disc)) : block;
+
+    /// <summary>The logical name of the movie in directory 0x19 file <paramref name="file"/> of disc <paramref name="disc"/>: the
+    /// title's three (<see cref="MovieView.TitleMovies"/>: boot_movie, opening_movie, stars_movie), every other one
+    /// <c>fmv/DISC.FILE</c>.</summary>
+    public static string MovieKey(int disc, int file)
+    {
+        foreach (var (key, source) in MovieView.TitleMovies) if (source == (disc, file)) return key;
+        return FormattableString.Invariant($"fmv/{disc}.{file}");
+    }
+
+    /// <summary>A music replacement as a stream: it loops from zero (or from its loop_start), or plays once with loop_start null.</summary>
+    public AudioStreamOggVorbis? MusicReplacement(int music)
+    {
+        string key = FormattableString.Invariant($"music/{music}");
+        if (Replacement(key) is not { } entry) return null;
+        var stream = AudioStreamOggVorbis.LoadFromFile(entry.Path); if (stream == null) return null;
+        stream.ResourceName = key;
+        stream.Loop = entry.Audio.Mode != AudioLoopMode.None;
+        stream.LoopOffset = entry.Audio.Mode == AudioLoopMode.Samples ? entry.Audio.StartSample / entry.Audio.SampleRate : 0;
+        return stream;
+    }
+
     public void ScanPacks()
     {
-        Packs.Clear(); PackErrors.Clear(); if (!DirAccess.DirExistsAbsolute(PackRoot)) return;
+        Packs.Clear(); PackErrors.Clear(); _replacementDocuments.Clear(); if (!DirAccess.DirExistsAbsolute(PackRoot)) return;
         foreach (string folder in DirAccess.GetDirectoriesAt(PackRoot).Order(StringComparer.Ordinal))
         {
             string root = PackRoot.PathJoin(folder) + "/"; if (!FileAccess.FileExists(root + "pack.json")) continue;
@@ -132,18 +136,20 @@ public partial class XenogearsAssets : Node
                 var overrides = new Dictionary<string, ContentOverride>(StringComparer.Ordinal);
                 foreach (var entry in manifest.GetProperty("assets").EnumerateObject())
                 {
-                    string key = entry.Name;
-                    bool supported = key is "boot_movie" or "opening_movie" or "stars_movie" or "title" || new[] { "menu_", "music/", "sound/", "graphics/", "fmv/" }.Any(prefix => key.StartsWith(prefix, StringComparison.Ordinal));
-                    if (!supported) throw new FormatException("executable or unsupported override");
+                    string key = entry.Name; var format = PackFormat(key) ?? throw new FormatException("executable or unsupported override"); string extension = ContentPackInstaller.Extension(format);
                     string file = entry.Value.GetProperty("file").GetString() ?? throw new FormatException("Invalid asset path.");
-                    string extension = key.EndsWith("_movie", StringComparison.Ordinal) || key.StartsWith("fmv/", StringComparison.Ordinal) ? "ogv" : key.StartsWith("music/", StringComparison.Ordinal) || key.StartsWith("sound/", StringComparison.Ordinal) ? "ogg" : "png";
                     if (file.IsAbsolutePath() || file.Split('/').Contains("..") || file.Contains('\\') || file.GetExtension().ToLowerInvariant() != extension || !FileAccess.FileExists(root + file) || FileAccess.GetSha256(root + file) != entry.Value.GetProperty("sha256").GetString()) throw new FormatException("invalid asset or checksum");
                     var audio = AssetAudioSettings.Load(entry.Value);
-                    if (extension == "png") { using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(root + file)) != Error.Ok) throw new FormatException("invalid image"); }
+                    if (format == ContentFormat.Picture) { using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(root + file)) != Error.Ok) throw new FormatException("invalid image"); }
+                    else if (format == ContentFormat.Replacements)
+                    {
+                        try { _ = new ContentReplacements(FileAccess.GetFileAsBytes(root + file)); }
+                        catch (System.IO.InvalidDataException error) { throw new FormatException(error.Message); }
+                    }
                     else
                     {
-                        using var stream = FileAccess.Open(root + file, FileAccess.ModeFlags.Read); byte[] header = stream?.GetBuffer(8192) ?? Array.Empty<byte>(); string codec = extension == "ogv" ? "7468656F7261" : "766F72626973";
-                        if (header.Length < 4 || System.Text.Encoding.ASCII.GetString(header, 0, 4) != "OggS" || !Convert.ToHexString(header).Contains(codec, StringComparison.Ordinal)) throw new FormatException("invalid media");
+                        using var stream = FileAccess.Open(root + file, FileAccess.ModeFlags.Read); byte[] header = stream?.GetBuffer(8192) ?? Array.Empty<byte>();
+                        if (!ContentPackInstaller.OggStream(header, format)) throw new FormatException("invalid media");
                     }
                     overrides.Add(key, new(root + file, audio));
                 }
@@ -155,128 +161,13 @@ public partial class XenogearsAssets : Node
     public void SetEnabledPacks(IEnumerable<string> ids)
     {
         if (!ReferenceEquals(ids, EnabledPacks)) { EnabledPacks.Clear(); EnabledPacks.AddRange(ids); }
-        ReloadAssets();
+        ScanPacks(); Revision = unchecked(Revision + 1);
     }
-    public AudioStreamOggVorbis? AudioAsset(string family, string id)
+
+    /// <summary>A sprite bank named by <see cref="DiscBank"/> ("disc:DISC:DIRECTORY:NUMBER"), decoded from the copied disc.</summary>
+    public Godot.Collections.Dictionary CharacterContent(string id)
     {
-        if (family is not ("music" or "sound")) return null;
-        string key = family + "/" + id, path = ResolvedAssets.GetValueOrDefault(key, ""); if (path == "") return null;
-        var stream = AudioStreamOggVorbis.LoadFromFile(path); if (stream == null) return null;
-        stream.ResourceName=key;
-        var metadata = AssetMetadata.GetValueOrDefault(key);
-        stream.Loop = metadata.Mode == AudioLoopMode.Default ? family == "music" : metadata.Mode == AudioLoopMode.Samples;
-        stream.LoopOffset = metadata.Mode == AudioLoopMode.Samples ? metadata.StartSample / metadata.SampleRate : 0; return stream;
-    }
-    public Texture2D? PortraitAsset(int character, bool right)
-    {
-        var key = (character, right); if (_portraitImages.TryGetValue(key, out var prepared)) return prepared;
-        string asset = "graphics/dialogue.portrait." + character + (right ? ".right" : ".left");
-        string path = ResolvedAssets.GetValueOrDefault(asset, ""); if (path == "") return null;
-        using var image = Image.LoadFromFile(path); if (image == null) return null;
-        prepared = ScaledTexture(image, SpriteScaling); _portraitImages.Add(key, prepared); return prepared;
-    }
-    public GDictionary FieldContent(Variant id)
-    {
-        // Reuse decoded resources within a field without retaining prior regions.
-        _characterImages.Clear(); _portraitImages.Clear();
-        string key = id.VariantType == Variant.Type.String ? id.AsString() : "field." + id.AsInt32(); string path = ResolvedAssets.GetValueOrDefault(key, ""); if (path == "") return new();
-        Variant parsed;
-        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
-            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
-        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new(); var document = parsed.AsGodotDictionary();
-        if (document.GetValueOrDefault("schema").AsInt32() != 1 || document.GetValueOrDefault("textures").VariantType != Variant.Type.Dictionary) return new();
-        var textures = new GDictionary();
-        foreach (var pair in document["textures"].AsGodotDictionary())
-        {
-            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value.AsString(), ""); using var image = new Image();
-            if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok || image.GenerateMipmaps() != Error.Ok) return new();
-            textures[pair.Key] = ImageTexture.CreateFromImage(image);
-        }
-        return new() { ["document"] = document, ["textures"] = textures };
-    }
-    public GDictionary CharacterContent(string id)
-    {
-        string path = ResolvedAssets.GetValueOrDefault("character." + id, ""); if (path == "") return new(); Variant parsed;
-        using (var sourceText = ClassDB.ClassCallStatic(NativeFiles, FileAccess.MethodName.GetFileAsString, path))
-            parsed = ClassDB.ClassCallStatic(NativeJson, Json.MethodName.ParseString, sourceText);
-        using var parsedDocument = parsed; if (parsed.VariantType != Variant.Type.Dictionary) return new();
-        var definition = parsed.AsGodotDictionary(); if (definition.GetValueOrDefault("schema").AsInt32() != 1 || definition.GetValueOrDefault("frames").VariantType != Variant.Type.Dictionary) return new(); var images = new GDictionary();
-        var frames = definition["frames"].AsGodotDictionary();
-        foreach (var key in frames.Keys)
-        {
-            var frame = frames[key].AsGodotDictionary(); string texturePath = ResolvedAssets.GetValueOrDefault(frame.GetValueOrDefault("asset", "").AsString(), "");
-            if (texturePath == "") return new();
-            var authored = frame.GetValueOrDefault("size"); int authoredWidth = 0, authoredHeight = 0; var scaling = SpriteScaling;
-            if (scaling.Enlarges && authored.VariantType == Variant.Type.Array && authored.AsGodotArray().Count == 2) { authoredWidth = authored.AsGodotArray()[0].AsInt32(); authoredHeight = authored.AsGodotArray()[1].AsInt32(); }
-            var cacheKey = (texturePath, scaling, authoredWidth, authoredHeight);
-            if (_characterImages.TryGetValue(cacheKey, out var cached)) { images[key] = cached; continue; }
-            using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
-            Texture2D texture;
-            // The frame's authored size keeps drawing in original pixels. Community
-            // images above the authored size are used as supplied.
-            if (scaling.Enlarges && image.GetWidth() == authoredWidth && image.GetHeight() == authoredHeight) texture = ScaledTexture(image, scaling);
-            else texture = ImageTexture.CreateFromImage(image);
-            _characterImages[cacheKey] = texture; images[key] = texture;
-        }
-        var textures = new GDictionary();
-        var effects = definition.GetValueOrDefault("model_effects", new GDictionary()).AsGodotDictionary();
-        foreach (var pair in effects.GetValueOrDefault("textures", new GDictionary()).AsGodotDictionary())
-        {
-            string texturePath = ResolvedAssets.GetValueOrDefault(pair.Value.AsString(), ""); if (texturePath == "") return new();
-            var cacheKey = (texturePath, TextureScaling.Original, 0, 0);
-            if (!_characterImages.TryGetValue(cacheKey, out var texture))
-            {
-                using var image = new Image(); if (image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) return new();
-                texture = ImageTexture.CreateFromImage(image); _characterImages[cacheKey] = texture;
-            }
-            textures[pair.Key] = texture;
-        }
-        return new() { ["definition"] = definition, ["images"] = images, ["textures"] = textures };
-    }
-    public Font? FontAsset(string id)
-    {
-        string path = ResolvedAssets.GetValueOrDefault("font." + id, ""); if (path == "") return null;
-        using var definition = System.Text.Json.JsonDocument.Parse(FileAccess.GetFileAsBytes(path));
-        string texturePath = ResolvedAssets.GetValueOrDefault(definition.RootElement.GetProperty("texture").GetString()!, ""); if (texturePath == "") return null;
-        using var image = Image.LoadFromFile(texturePath); if (image == null) return null;
-        return Wol.Engine.Ui.BitmapFontAsset.Load(definition.RootElement, image, TextScaling.Factor);
-    }
-    public XenoRigAsset? RigContent(string id)
-    {
-        string key = "rig." + id, path = ResolvedAssets.GetValueOrDefault(key,""), definitionPath = ResolvedAssets.GetValueOrDefault(key + ".definition","");
-        if (path == "" || definitionPath == "") return null;
-        Node3D? scene = null;
-        try
-        {
-            using var definition = JsonDocument.Parse(FileAccess.GetFileAsBytes(definitionPath)); var source = definition.RootElement;
-            if (source.GetProperty("schema").GetInt32() != 1) return null;
-            var plans = new Dictionary<string,RigAnimation>(StringComparer.Ordinal);
-            foreach (var plan in source.GetProperty("plans").EnumerateObject())
-                plans.Add(plan.Name,RigAnimation.Load(plan.Value));
-            if (!plans.ContainsKey("0")) return null;
-            using var document = new GltfDocument(); using var gltf = new GltfState();
-            if (document.AppendFromBuffer(FileAccess.GetFileAsBytes(path),"",gltf) != Error.Ok) return null;
-            // Retain constant channels: otherwise outgoing attack poses leak into the next clip.
-            var generated = document.GenerateScene(gltf,30,false,false);
-            if (generated is not Node3D root) { generated?.Free(); return null; } scene = root;
-            var textures = new Dictionary<string,Texture2D>(StringComparer.Ordinal);
-            if (source.TryGetProperty("materials",out var materials)) foreach (var material in materials.EnumerateObject())
-            {
-                string texturePath = ResolvedAssets.GetValueOrDefault(material.Value.GetString()!,""); using var image = new Image();
-                if (texturePath == "" || image.LoadPngFromBuffer(FileAccess.GetFileAsBytes(texturePath)) != Error.Ok) { scene.Free(); return null; }
-                image.GenerateMipmaps(); textures.Add(material.Name,ImageTexture.CreateFromImage(image));
-            }
-            foreach (var child in scene.FindChildren("*","MeshInstance3D",true,false))
-            {
-                var mesh = (MeshInstance3D)child;
-                for (int surface=0;surface<mesh.Mesh.GetSurfaceCount();surface++)
-                    if (mesh.Mesh.SurfaceGetMaterial(surface) is StandardMaterial3D material && textures.TryGetValue(material.ResourceName,out var texture)) material.AlbedoTexture=texture;
-            }
-            return new(scene,plans);
-        }
-        catch (Exception error) when (error is JsonException or InvalidOperationException or ArgumentException or KeyNotFoundException or OverflowException)
-        {
-            scene?.Free(); return null;
-        }
+        if (!id.StartsWith(DiscBankPrefix, StringComparison.Ordinal)) throw new ArgumentException("A sprite bank is read from a disc directory file (disc:DISC:DIRECTORY:NUMBER), not " + id);
+        return DiscBankContent(id);
     }
 }

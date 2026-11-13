@@ -6,6 +6,7 @@ using System.IO;
 using System.Text;
 using System.Text.Json;
 using Wol.Engine.Install;
+using Xeno.Sound;
 using FileAccess = System.IO.File;
 
 namespace Xeno.Installation;
@@ -31,48 +32,33 @@ public partial class XenogearsAudioInstallation : Node
                 }, new Dictionary<string, string>());
             using var disc = PlayStationDisc.Open(job.GetProperty("disc").GetString()!, catalog);
             byte[] executable = disc.ReadFile("SLUS_006.64");
-            if (!ClassDB.ClassExists("NativePs1AudioSandbox")) throw new InvalidDataException("Build the pinned WoL Engine native library before converting audio.");
             var results = new List<object>();
             bool needsBanks=false;
             foreach (var request in job.GetProperty("requests").EnumerateArray())
             {
-                using GodotObject sandbox = ClassDB.Instantiate("NativePs1AudioSandbox").AsGodotObject();
-                if (!sandbox.Call("load_executable", executable).AsBool()) throw new InvalidDataException("The verified sound-driver executable could not be loaded.");
-                foreach (long address in new long[] { 0x800404d4, 0x800404e4, 0x800404f4, 0x80040514, 0x80040474, 0x800405f4, 0x800406c8, 0x8004d600 })
-                    sandbox.Call("add_return", address, 1);
-                sandbox.Call("add_failure", 0x8003f6b0L);
-                sandbox.Call("add_spu_transfer", 0x8004d8d8L, 0x8004d878L, 0x8003bb64L);
-                sandbox.Call("call", 0x80037b88L, new int[] { 0 }, 1_000_000L);
-                if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } initError) throw new InvalidDataException(initError);
-                sandbox.Call("spu_write", 0x1aa / 2, 0xc000);
+                // The runtime's one sound-driver host, fresh per request.
+                using var driver = new XenoSoundDriver(executable);
                 var banks = new List<string> { request.GetProperty("bank").GetString()! };
                 if (request.TryGetProperty("additional_banks", out var additionalBanks)) foreach (var bank in additionalBanks.EnumerateArray()) banks.Add(bank.GetString()!);
                 byte[] sequence = FileAccess.ReadAllBytes(request.GetProperty("sequence").GetString()!);
-                foreach (string path in banks)
-                {
-                    sandbox.Call("write_memory", 0x80100000L, FileAccess.ReadAllBytes(path));
-                    sandbox.Call("call", 0x80037fd8L, new int[] { unchecked((int)0x80100000) }, 1_000_000L);
-                    if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } bankError) throw new InvalidDataException(bankError);
-                }
-                sandbox.Call("write_memory", 0x80140000L, sequence);
+                foreach (string path in banks) driver.LoadBank(FileAccess.ReadAllBytes(path));
                 bool music = request.GetProperty("kind").GetString() == "music";
                 long manager;
                 int tracks;
                 if (music)
                 {
-                    manager = unchecked((uint)sandbox.Call("call", 0x800397fcL, new int[] { unchecked((int)0x80140000), 127, 0 }, 1_000_000L).AsInt32());
+                    var (handle, _) = driver.OpenMusic(sequence);
+                    driver.StartMusic(handle, 127, 0);
+                    manager = (uint)handle;
                     tracks = sequence[20];
                 }
                 else
                 {
-                    sandbox.Call("call", 0x80038428L, new int[] { unchecked((int)0x80140000) }, 1_000_000L);
-                    if (sandbox.Call("get_last_error").AsString() is { Length: > 0 } sequenceError) throw new InvalidDataException(sequenceError);
-                    sandbox.Call("call", 0x80039f18L, new int[] { request.GetProperty("sound_id").GetInt32(), 127, 64 }, 1_000_000L);
-                    manager = sandbox.Call("read_word", 0x800595d8L).AsInt64();
+                    driver.RegisterSoundSet(sequence);
+                    driver.PlaySound(request.GetProperty("sound_id").GetInt32(), 127, 64);
+                    manager = driver.ReadWord(0x800595d8);
                     tracks = 16;
                 }
-                string error = sandbox.Call("get_last_error").AsString();
-                if (error.Length != 0) throw new InvalidDataException("Sound-driver initialization failed: " + error);
                 string destination = request.GetProperty("destination").GetString()!;
                 using var output = new BinaryWriter(FileAccess.Open(destination, FileMode.Create));
                 output.Write(new byte[44]);
@@ -82,13 +68,10 @@ public partial class XenogearsAudioInstallation : Node
                 bool finished = false;int missingBank=-1;
                 for (int tick = 0; tick < maxTicks; tick++)
                 {
-                    sandbox.Call("call", 0x8003c020L, Array.Empty<int>(), 1_000_000L);
-                    error = sandbox.Call("get_last_error").AsString();
-                    if (error.Length != 0) throw new InvalidDataException("Sound-driver tick failed: " + error);
-                    int count = (int)(((long)tick + 1) * 44100 / 240 - (long)tick * 44100 / 240);
-                    byte[] samples = sandbox.Call("render", count).AsByteArray();
+                    byte[] samples = driver.StepBytes();
+                    int count = samples.Length / 4;
                     output.Write(samples); frames += count;
-                    byte[] state = sandbox.Call("read_memory", manager + 0x94, tracks * 0x158).AsByteArray();
+                    byte[] state = driver.ReadMemory((uint)manager + 0x94, tracks * 0x158);
                     bool active = false;
                     int minLoop = int.MaxValue;
                     for (int track = 0; track < tracks; track++)
@@ -99,7 +82,7 @@ public partial class XenogearsAudioInstallation : Node
                         if(!selectedBanks[requestedBank])
                         {
                             uint address=BinaryPrimitives.ReadUInt32LittleEndian(bytes[0x2c..]);
-                            byte[] actual=sandbox.Call("read_memory",(long)address+0x20,2).AsByteArray();
+                            byte[] actual=driver.ReadMemory(address+0x20,2);
                             int loadedBank=BinaryPrimitives.ReadUInt16LittleEndian(actual);
                             if(loadedBank!=requestedBank){missingBank=requestedBank;break;}
                             selectedBanks[requestedBank]=true;

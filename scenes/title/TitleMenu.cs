@@ -1,36 +1,61 @@
 using Godot;
-using System.Collections.Generic;
+using Wol.Engine.Ui;
+using Xeno.Menu;
 
 namespace Xeno;
 
+/// <summary>
+/// The title's load screen as the menu program draws it (<see cref="MenuTitleScreen"/>, mode 2: the arc's orbs and labels, the
+/// cursor, the darkened frame) with the port's Settings as the arc's fourth entry, shown through the engine's polygon canvas
+/// over the 320 x 224 frame. The buttons (New Game, Continue, Sound, Settings) carry focus and pointing; the focused one is the
+/// cursor's entry. Needs the copied discs (the menu program, its bundle and the font are read from disc 1).
+/// </summary>
 public partial class TitleMenu : Control
 {
-    public static readonly Vector2[] Positions = { new(69,140), new(74,160), new(75,180), new(74,200) };
-    public static readonly Vector2[] Orbs = { new(60,137), new(65,157), new(66,177), new(65,197) };
-    public static readonly Vector2[] Cursors = { new(67,110), new(72,130), new(73,150), new(72,170) };
-    public static readonly string[] Labels = { "new_game", "continue", "sound", "settings" };
-    public int Selected, RevealTicks;
-    private XenogearsAssets _assets = null!;
+    /// <summary>Arc entry of each button (child order New Game, Continue, Sound, Settings).</summary>
+    public static readonly int[] Entries = { MenuTitleScreen.NewGame, MenuTitleScreen.Continue, MenuTitleScreen.Sound, MenuTitleScreen.Settings };
+    public int Selected = 1;
+    private MenuProgram? _program;
+    private MenuVram? _vram;
+    private ScreenPolygonCanvas? _canvas;
+    private readonly MenuFramePresenter _presenter = new();
+    /// <summary>The packets of the frame shown last (for validators).</summary>
+    public MenuOrderTable? DrawnFrame { get; private set; }
+    public bool DrawsRetail => _program != null;
+
     public override void _Ready()
     {
-        _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Resized += LayoutButtons;
-        for (int index = 0; index < GetChildCount(); index++) { int selection = index; var button = GetChild<Button>(index); button.FocusEntered += () => { Selected = selection; QueueRedraw(); }; button.MouseEntered += button.GrabFocus; } LayoutButtons();
+        if (XenogearsAssets.CopiedDiscsInstalled)
+        {
+            var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+            _program = MenuProgram.Load(disc); _vram = new MenuVram(_program, Xeno.Disc.XenoFont.Load(disc), disc); _presenter.Vram = _vram.Vram;
+            _canvas = new ScreenPolygonCanvas(); _canvas.SetAnchorsAndOffsetsPreset(LayoutPreset.FullRect); AddChild(_canvas, false, InternalMode.Front);
+        }
+        else GD.PushWarning("The title menu is drawn from the copied discs; none are installed.");
+        Resized += LayoutButtons; VisibilityChanged += Redraw;
+        for (int index = 0; index < GetChildCount(); index++) { int selection = index; var button = GetChild<Button>(index); button.FocusEntered += () => { Selected = selection; Redraw(); }; button.MouseEntered += button.GrabFocus; }
+        LayoutButtons();
     }
-    public override void _PhysicsProcess(double delta) { if (RevealTicks < 8) { RevealTicks++; QueueRedraw(); } else SetPhysicsProcess(false); }
-    private void LayoutButtons() { var factor = Size / new Vector2(320, 224); for (int index = 0; index < GetChildCount(); index++) { var button = GetChild<Button>(index); button.Position = (Positions[index] - new Vector2(10, 4)) * factor; button.Size = new Vector2(80, 17) * factor; } QueueRedraw(); }
-    public override void _Draw()
+
+    /// <summary>Each button over its entry's orb and label.</summary>
+    private void LayoutButtons()
     {
-        if (_assets == null) return; var factor = Size / new Vector2(320, 224);
-        if (_assets.MenuTextures.GetValueOrDefault("cursor") is Texture2D cursor && RevealTicks >= 8) DrawTextureRect(cursor, new Rect2(Cursors[Selected] * factor, _assets.MenuSizes["cursor"] * factor), false);
-        for (int index = 0; index < Labels.Length; index++)
+        if (_program == null) return; var factor = Size / MenuFramePresenter.Frame;
+        for (int index = 0; index < GetChildCount(); index++)
         {
-            if (RevealTicks < 8 && (index == 3 || 2 - index >= 1 + RevealTicks / 2)) continue;
-            if (_assets.MenuTextures.GetValueOrDefault(index == Selected ? "orb_selected" : "orb") is Texture2D orb) DrawTextureRect(orb, new Rect2(Orbs[index] * factor, _assets.MenuSizes["orb"] * factor), false);
+            var (x, y, width, height) = MenuTitleScreen.EntryBounds(_program, _vram!, Entries[index]); var button = GetChild<Button>(index);
+            button.Position = new Vector2(x, y) * factor; button.Size = new Vector2(width, height) * factor;
         }
-        for (int index = 0; index < Labels.Length; index++)
-        {
-            if (RevealTicks < 8 && (index == 3 || 2 - index >= RevealTicks / 2)) continue;
-            if (_assets.MenuTextures.GetValueOrDefault(Labels[index]) is Texture2D label) DrawTextureRect(label, new Rect2(Positions[index] * factor, _assets.MenuSizes[Labels[index]] * factor), false);
-        }
+        Redraw();
     }
+
+    public void Redraw()
+    {
+        if (_program == null || _canvas == null || !IsVisibleInTree()) return;
+        var table = new MenuOrderTable(); MenuTitleScreen.Draw(_program, Entries[Selected], table, _vram); DrawnFrame = table;
+        var shown = _canvas.Show(_presenter.Polygons(table.Drawn()), MenuFramePresenter.Frame);
+        if (shown != Error.Ok) throw new System.InvalidOperationException($"The title menu frame was refused by the canvas: {shown}.");
+    }
+
+    public override void _ExitTree() => _presenter.Dispose();
 }

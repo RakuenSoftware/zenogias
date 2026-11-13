@@ -8,139 +8,107 @@ namespace Xeno;
 public partial class TitleLoop
 {
     public XenoWorld? Campaign { get; internal set; }
-    public BattleHandoff? NativeBattle { get; private set; }
-    private (FieldView View,int Field,int Entry,int Hz,double Accumulator)? _nativeSuspendedField;
-    private FieldView? _nativeMovieOwner;
-    private PresentationReceipt? _nativeMovieReceipt;
+    /// <summary>The return mode of the battle that last handed the campaign back to a field (event OP49, 8005942c).</summary>
+    public BattleReturnMode BattleReturnMode { get; private set; }
     private WorldMapArrival? _worldMapArrival;
-    public FieldMovieState? FieldMovie => _nativeMovieOwner?.ScriptState?.Movie;
 
-    private void ApplyCampaignHandoff()
+    /// <summary>The map loop's requests after each map frame: its random battle (80071774) goes to the one battle entry
+    /// (the battle reads its formation from the block the map chose, BattleHandoff.Encounters); the menu button opens the
+    /// kernel menu when the map serves it (80071890..80071978); an exit leaves for its field.</summary>
+    private void ApplyWorldMapHandoff()
     {
-        var view=FieldView;
-        if (!IsInstanceValid(view) || view!.ScriptState is not { } state) return;
-        if (state.Movie.Active!=null)
-        {
-            if (_nativeMovieOwner!=null) return;
-            _nativeMovieOwner=view; _nativeMovieReceipt=state.Movie.Receipt; Paused=true; view.Visible=false;
-            MovieOverlay=new CanvasLayer { Layer=100 }; AddChild(MovieOverlay);
-            MovieOverlay.AddChild(GD.Load<PackedScene>("res://scenes/movie/boot.tscn").Instantiate());
-            return;
-        }
-        if (view.BattleReturned)
-        {
-            if (view.BattleReturnToTitle) { _startupAction="title.return";ReturnToTitle();return; }
-            var battle=NativeBattle??throw new InvalidOperationException("A native combat return has no campaign handoff.");
-            if (battle.Resume) { Paused=true;_=ResumeCampaignField();return; }
-            var destination=battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
-            view.RetireTypedEvents();
-            ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap);return;
-        }
-        if (state.Cinematic?.ReturnReceipt!=null)
-        {
-            if (state.Cinematic.ReturnToTitle) { _startupAction="title.return"; ReturnToTitle(); return; }
-            if (NativeBattle is not { } battle) throw new InvalidOperationException("A native battle return has no owning field invocation.");
-            var explicitDestination=state.Cinematic.ReturnDestination;
-            if (!explicitDestination.HasValue && battle.Resume) { Paused=true; _=ResumeCampaignField(); return; }
-            var destination=explicitDestination??battle.Return??throw new InvalidOperationException("The battle has no terminal destination.");
-            ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap); return;
-        }
-        if (state.BattleHandoff.Active is { } request)
-        {
-            if (NativeBattle!=null || _nativeSuspendedField!=null) throw new InvalidOperationException("A native battle invocation is already active.");
-            if (!_assets.ResolvedAssets.ContainsKey($"battle.{request.Field}.{request.Formation}")) throw new InvalidOperationException($"Missing installed battle geometry: field={request.Field}, formation={request.Formation}.");
-            if (request.Resume) _nativeSuspendedField=(view,FieldId,FieldEntry,SceneTickHz,SceneTickAccumulator);
-            else view.RetireTypedEvents();
-            NativeBattle=request; FieldView=null; PresentationPrepared=false; SceneTickAccumulator=0; Paused=true;
-            _=_scenes.ChangeScene("res://scenes/field/field.tscn",0,mode:request.Resume?SceneManager.SceneChangeMode.Suspend:SceneManager.SceneChangeMode.Replace);
-            return;
-        }
-        if (state.Shop is { IsOpen:true })
-        {
-            if (!Shop.IsOpen && Shop.Open(view)!=Error.Ok) throw new InvalidOperationException("Cannot present the original merchant invocation.");
-            return;
-        }
-        if(state.GearShop is { IsOpen:true })
-        {
-            if(!GearShop.IsOpen && GearShop.Open(view)!=Error.Ok)throw new InvalidOperationException("Cannot present the Gear merchant invocation.");
-            return;
-        }
-        if (state.Menu.Receipt.HasValue)
-        {
-            if (state.Menu.Mode!=1) throw new InvalidOperationException("Unbound source game menu mode: "+state.Menu.Mode);
-            OpenSaveSlots(true); return;
-        }
+        var view=WorldMapView;
+        if (!IsInstanceValid(view) || view!.State is not { } state) return;
+        if (state.BattleHandoff.Active is { } request) { if (DiscBattleRequest==null) StartDiscBattle(request); return; }
+        // 80071890..80071978: the map serves its request on the same frame or drops it (travel on foot: mode 1).
+        if (state.WorldMap is { } map && state.MainMenuRequested && !(map.MenuDispatchable(1) && state.Transition.Phase==FieldTransitionPhase.Idle)) state.MainMenuRequested=false;
+        if (MainMenuState.Dispatchable(state) && state.Transition.Phase==FieldTransitionPhase.Idle) { OpenMapMainMenu(view,state); return; }
         if (state.Transition.Phase==FieldTransitionPhase.Ready)
         {
             var destination=state.Transition.Destination;
-            ChangeField(destination.WorldMap.HasValue?destination.Field&0x3fff:destination.Field,destination.Entry,destination.WorldMap);
+            if (destination.WorldMap.HasValue) ChangeField(destination.Field&0x3fff,destination.Entry,destination.WorldMap);
+            else if (_fieldChange==null) BeginFieldChange(view.Field,null,destination);
         }
     }
-    private async System.Threading.Tasks.Task ResumeCampaignField()
+    private FieldChangeOverlay? _fieldChange;
+    public FieldChangeOverlay? FieldChange=>_fieldChange;
+    /// <summary>The disc path's field change (98 / 12 through the transition owner): the same leaving styles. Mode 4's
+    /// still picture is the screen-picture owner's (the VRAM words at (704,256)).</summary>
+    public void BeginDiscFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)
     {
-        try
-        {
-            var saved=_nativeSuspendedField??throw new InvalidOperationException("The battle has no retained field.");
-            var battle=FieldView??throw new InvalidOperationException("The battle scene has retired.");
-            while (_scenes.IsTransitioning) await ToSignal(_scenes,SceneManager.SignalName.TransitionFinished);
-            battle.RetireTypedEvents();
-            FieldView=saved.View; FieldId=saved.Field; FieldEntry=saved.Entry; SceneTickHz=saved.Hz; SceneTickAccumulator=saved.Accumulator;
-            NativeBattle=null; _nativeSuspendedField=null; Audio.PresentationHz=SceneTickHz;
-            var events=saved.View.ScriptEvents??throw new InvalidOperationException("The retained field lost its native program.");
-            var handoff=saved.View.ScriptState!.BattleHandoff;
-            if (!handoff.Finish(events,handoff.Receipt)) throw new InvalidOperationException("The retained field rejected its battle return.");
-            await _scenes.ChangeScene("",0,mode:SceneManager.SceneChangeMode.Resume);
-            _scenes.RestorePresentationPoses(); events.Drain();
-            if (Failure=="") { Paused=false; ApplyCampaignHandoff(); }
-        }
-        catch (Exception error) { FieldFailed("Native battle return failed: "+error); }
+        if (_fieldChange==null) BeginFieldChange(field,screenPicture,destination);
     }
-    public void FieldShopFinished(FieldView owner,in PresentationReceipt receipt)
+    /// <summary>80078540 -> 800a5c40: the old field stops, leaves in the requested style, and the scene changes.</summary>
+    private void BeginFieldChange(Wol.Engine.World.FieldScene field,Texture2D? screenPicture,FieldDestination destination)
     {
-        if (FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.Shop is not { } shop || shop.Receipt!=receipt) return;
-        try
-        {
-            if (!shop.Finish(events,receipt)) return;
-            _scenes.RestorePresentationPoses();events.Drain();
-            if (Failure=="") { Paused=false;ApplyCampaignHandoff(); }
-        }
-        catch (Exception error) { FieldFailed("Native merchant completion failed: "+error); }
+        if (!FieldChangeOverlay.Valid(destination.Mode,destination.FadeTicks)) { FieldFailed($"Unsupported field change transition {destination.Mode}/{destination.FadeTicks}."); return; }
+        var frame=field.DialogueLayer.GetGlobalTransformWithCanvas()*new Rect2(0,0,320,224);
+        Texture2D? picture=destination.Mode switch { 6=>null, 4=>screenPicture, _=>XenoVramPictures.CaptureDisplayPicture(field) };
+        Paused=true;
+        var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame); _fieldChange=overlay;
+        // The new field's disc data is decoded on a worker while the old field leaves (FieldPreload).
+        if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1),destination.Field&0x3fff);
+        overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
+        overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
+        AddChild(overlay);
+    }
+    private void DropFieldChange()
+    {
+        if (_fieldChange is { } overlay && IsInstanceValid(overlay)) overlay.QueueFree();
+        _fieldChange=null;
+    }
+    /// <summary>The field bout the Battling program runs (fe bf), while it runs.</summary>
+    public BattlingRequest? ActiveBattling { get; private set; }
+
+    private async System.Threading.Tasks.Task EnterBattling()
+    {
+        try { await _scenes.ChangeScene("res://scenes/battling/battling.tscn",0,mode:SceneManager.SceneChangeMode.Suspend); }
+        catch (Exception error) { FieldFailed("Battling entry failed: "+error); }
     }
 
-    public void FieldGearShopFinished(FieldView owner,in PresentationReceipt receipt)
+    /// <summary>The kernel's text (font, system text) as the kept field left it resident: the Battling program's text
+    /// windows draw through the same kernel renderer.</summary>
+    public Xeno.Field.IFieldTextSource? BattlingText=>_discBattlingField?.View.Host.Text;
+
+    /// <summary>The one sound service as the kept field left it: the Battling program registers its own set on it and plays
+    /// through the same driver.</summary>
+    public Xeno.Sound.XenoSound? BattlingSound=>_discBattlingField?.View.Host.Sound as Xeno.Sound.XenoSound;
+
+    /// <summary>The Battling program left (80085d44 -> 800851d4): the field resumes behind its fe 7f with the result byte
+    /// 80050622 for fe c0.</summary>
+    public void FinishBattling(BattlingMode mode, byte result)
     {
-        if(FieldView!=owner || owner.ScriptEvents is not { } events || owner.ScriptState?.GearShop is not { } shop || shop.Receipt!=receipt)return;
-        try
-        {
-            if(!shop.Finish(events,receipt))return;
-            _scenes.RestorePresentationPoses();events.Drain();if(Failure==""){Paused=false;ApplyCampaignHandoff();}
-        }
-        catch(Exception error){FieldFailed("Gear merchant completion failed: "+error);}
+        if (ActiveBattling==null || _discBattlingField==null) throw new InvalidOperationException("No Battling bout is active.");
+        _=ResumeDiscFieldFromBattling(result);
     }
 
-    public void CancelFieldMovie(FieldView owner,in PresentationReceipt receipt)
+    /// <summary>80059171 as the world map leaves it for the kernel menu (80071904..80071908).</summary>
+    public const int WorldMapMenuMode=1;
+    /// <summary>The main menu's one catalogue: the disc's (<see cref="DiscMenuCatalogs"/>, the same tables the fields' owners read).</summary>
+    private void PrepareMainMenu()
     {
-        if (_nativeMovieOwner!=owner || _nativeMovieReceipt!=receipt) return;
-        _nativeMovieOwner=null; _nativeMovieReceipt=null;
-        if (MovieOverlay!=null)
-        {
-            if (MovieOverlay.GetChildCount()>0 && MovieOverlay.GetChild(0) is MovieView movie) { movie.Leaving=true; if (IsInstanceValid(movie.Player)) movie.Player.Stop(); }
-            MovieOverlay.QueueFree(); MovieOverlay=null;
-        }
-        owner.Visible=true; if (Failure=="") Paused=false;
+        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        MainMenu.Prepare(DiscMenuCatalogs.For(disc).MainMenu); MainMenu.PrepareDrawing(disc);
     }
-    public void FieldMovieFinished(PresentationReceipt receipt)
+    private void OpenMapMainMenu(WorldMapView view,XenoFieldState state)
     {
-        var owner=_nativeMovieOwner;
-        if (_nativeMovieReceipt!=receipt || owner?.ScriptEvents is not { } events || owner.ScriptState is not { } state || state.Movie.Active==null || state.Movie.Receipt!=receipt) return;
-        try
-        {
-            if (!state.Movie.Finish(events,receipt)) return;
-            _nativeMovieOwner=null; _nativeMovieReceipt=null;
-            MovieOverlay?.QueueFree(); MovieOverlay=null;
-            _scenes.RestorePresentationPoses(); owner.Visible=true; events.Drain();
-            if (Failure=="") { Paused=false; ApplyCampaignHandoff(); }
-        }
-        catch (Exception error) { FieldFailed("Native movie completion failed: "+error); }
+        if (MainMenu.IsOpen) return;
+        PrepareMainMenu();
+        bool processing=view.Field.IsPhysicsProcessing(); var world=view.World!;
+        // The world map's loop (80071904..80071914) writes 80059171 = 1 before the kernel menu 8001c634: saving is offered there.
+        view.Tasks?.MenuOpening(world);
+        if (MainMenu.Present(world,WorldMapMenuMode,()=>MapMainMenuClosed(view,processing))!=Error.Ok) { state.MainMenuRequested=false; return; }
+        GD.Print($"DISC_MENUS main_menu open map=True request_mode={WorldMapMenuMode} members={MainMenu.State.Members} leader={MainMenu.Catalog!.Names[MainMenu.State.Party[MainMenu.State.Member]]}");
+        Paused=true; view.Field.SetPhysicsProcess(false);
+    }
+    /// <summary>80075d0c: the request is cleared and the map loop continues with the frame after the button.</summary>
+    private void MapMainMenuClosed(WorldMapView owner,bool processing)
+    {
+        if (WorldMapView!=owner || owner.State is not { } state) return;
+        state.MainMenuRequested=false;
+        owner.Tasks?.MenuClosed(owner.World!);
+        // Buttons held through the menu were already down on the previous pad read: they are not new presses.
+        state.Input.Raw=SourceButtons();
+        owner.Field.SetPhysicsProcess(processing); _scenes.RestorePresentationPoses(); Paused=false;
     }
 }

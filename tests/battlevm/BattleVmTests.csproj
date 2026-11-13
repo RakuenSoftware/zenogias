@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/battlevm-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/battlevm-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.BattleVm</RootNamespace>
+    <NoWarn>CS8618;CS0649</NoWarn>
+  </PropertyGroup>
+  <Import Project="../BattleRuntime.props" />
+  <ItemGroup>
+    <Compile Include="*.cs" />
+  </ItemGroup>
+  <!-- The architecture rules fail the build when interpreter code conditions on battle, formation, enemy or actor numbers. -->
+  <Target Name="BattleArchitectureRules" AfterTargets="Build">
+    <Exec Command="dotnet &quot;$(TargetPath)&quot; architecture --root=&quot;$(MSBuildProjectDirectory)/../..&quot;" />
+  </Target>
+</Project>

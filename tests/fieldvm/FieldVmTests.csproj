@@ -1,0 +1,47 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/fieldvm-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/fieldvm-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.FieldVm</RootNamespace>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
+    <Compile Include="../../runtime/disc/*.cs" />
+    <Compile Include="../../runtime/ScriptVariables.cs" />
+    <Compile Include="../../runtime/battling/BattlingMath.cs" />
+    <Compile Include="../../runtime/battling/BattlingRandom.cs" />
+    <Compile Include="../../runtime/field/*.cs" />
+    <Compile Include="../../runtime/menu/MenuPackets.cs" />
+    <Compile Include="../../runtime/battle/GearVm*.cs" />
+    <Compile Include="../../runtime/battle/GearController.cs" />
+    <Compile Include="../../runtime/battle/GearSkeleton.cs" />
+    <Compile Include="../../runtime/battle/GearTrack.cs" />
+    <Compile Include="../../runtime/battle/GearEffectSlots.cs" />
+    <Compile Include="../../runtime/battle/IGearHost*.cs" />
+    <Compile Include="../../runtime/battle/BattleCamera*.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectTask.cs" />
+    <Compile Include="../../runtime/battle/BattleTerrain.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectVm*.cs" />
+    <Compile Include="../../runtime/battle/BattleArenaTint.cs" />
+    <Compile Include="../../runtime/battle/BattleScreenWarp.cs" />
+    <Compile Include="../../runtime/battle/BattleModelPackets.cs" />
+    <Compile Include="../../runtime/XenoWorld.PictureSlots.cs" />
+    <Compile Include="../../runtime/battle/BattleGears.Ribbons.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectOpcodes*.cs" />
+    <Compile Include="../../runtime/battle/BattleEffectProgram.cs" />
+    <Compile Include="../../runtime/battle/GearProgramOpcodes*.cs" />
+    <Compile Include="../../runtime/battling/BattlingMath.cs" />
+    <Compile Include="*.cs" />
+    <!-- The reachability walk the opcode scan shares with battlevm's destination scan. -->
+    <Compile Include="../battlevm/FieldReach.cs" />
+  </ItemGroup>
+  <!-- The architecture rules fail the build when interpreter/decoder code conditions on field, actor or battle numbers. -->
+  <Target Name="FieldArchitectureRules" AfterTargets="Build">
+    <Exec Command="dotnet &quot;$(TargetPath)&quot; architecture --root=&quot;$(MSBuildProjectDirectory)/../..&quot;" />
+  </Target>
+</Project>

@@ -14,7 +14,7 @@ internal static class TurnSourceContracts
     public static void Run(string file)
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));var executor=new CommandExecutor<XenoWorld,CombatCommand>(new XenogearsCombatRules());
-        var initialized=new XenoWorld();initialized.Roster.AddInactive(new CharacterState(0));initialized.Roster.SetActive(new[]{0});var initialBattle=initialized.BeginBattle();
+        var initialized=new XenoWorld();initialized.Roster.AddInactive(new CharacterState(0));initialized.Roster.SetActive(new[]{0});foreach(var fielded in initialized.Roster.Active)fielded.Available=true;var initialBattle=initialized.BeginBattle();
         if(!executor.ExecuteImmediate(initialized,new CombatCommand(CombatOperation.StatusDuration,initialBattle[0],initialBattle[0],Group:3)).Succeeded)throw new Exception("Cannot initialize native commands.");
         int cases=0,assertions=0,remaining=0;long bytes=0;
         foreach(var test in fixture.RootElement.GetProperty("cases").EnumerateArray())
@@ -30,7 +30,7 @@ internal static class TurnSourceContracts
                 int id=record.TryGetProperty("character",out var identity)?identity.GetInt32():slot;
                 world.Roster.AddInactive(new CharacterState(id));members.Add(id);
             }
-            world.Roster.SetActive(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(members));BattleEncounter? encounter=null;
+            world.Roster.SetActive(System.Runtime.InteropServices.CollectionsMarshal.AsSpan(members));foreach(var fielded in world.Roster.Active)fielded.Available=true;BattleEncounter? encounter=null;
             if(target || masked)encounter=new(world,fixture.RootElement.GetProperty("encounters").GetProperty("normal"),executor);
             var state=encounter?.State??world.BeginBattle();
             foreach(var entry in records.EnumerateObject())
@@ -50,7 +50,14 @@ internal static class TurnSourceContracts
                     var actual=owner.GetType().GetField(member);
                     if(actual==null && owner==actor) {actual=typeof(BattleParticipant).GetField(member);if(actual!=null)owner=state[slot];}
                     if(actual!=null)actual.SetValue(owner,actual.FieldType==typeof(bool)?(object)field.Value.GetBoolean():actual.FieldType==typeof(long)?(object)field.Value.GetInt64():actual.FieldType==typeof(uint)?(object)field.Value.GetUInt32():field.Value.GetInt32());
-                    else if(typeof(CharacterState).GetProperty(member) is {CanWrite:true} property)property.SetValue(actor,field.Value.GetInt32());
+                    else
+                    {
+                        // Writable properties on the field's own owner first (Gear statuses belong to the Gear),
+                        // then the participant's placement properties (Hidden is the placement byte's view).
+                        var property=owner.GetType().GetProperty(member);
+                        if(property is not {CanWrite:true} && owner==actor) {property=typeof(BattleParticipant).GetProperty(member);if(property is {CanWrite:true})owner=state[slot];}
+                        if(property is {CanWrite:true})property.SetValue(owner,property.PropertyType==typeof(bool)?(object)field.Value.GetBoolean():property.PropertyType==typeof(long)?(object)field.Value.GetInt64():field.Value.GetInt32());
+                    }
                 }
             }
             foreach(var row in input.GetProperty("battle_formations").EnumerateObject())state.Formations[int.Parse(row.Name)]=new() {Count=row.Value.GetProperty("count").GetInt32(),MemberMask=row.Value.GetProperty("member_mask").GetInt32()};

@@ -12,7 +12,7 @@ internal static class MenuContracts
     {
         using var fixture=JsonDocument.Parse(File.ReadAllText(file));
         var world=new XenoWorld();var fei=new CharacterState(0) { Hp=40,MaxHp=40,ApPerTurn=3 };
-        fei.Gear.Id=0;world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});
+        fei.Gear.Id=0;world.Roster.AddInactive(fei);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var encounter=new BattleEncounter(world,fixture.RootElement.GetProperty("encounter"),new(new XenogearsCombatRules()));
         var state=encounter.State;state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Slot=0;state.Cycle.Requested=1;state.RemainingAp=3;
         int count=0;long allocated=0;
@@ -63,7 +63,7 @@ internal static class MenuContracts
         {
             state.Selection.Stage=BattleSelectionStage.Idle;state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Completed=0;
             state.Queue.Requested=state.Queue.Completed=0;state.PlayerPlan.Clear();state.RemainingAp=3;state.FormationCommitted=false;
-            fei.Mounted=mounted;fei.Ep=ep;fei.Abilities1=fei.Abilities3=learned;fei.CommandsEnabled=0;
+            fei.Mounted=mounted;state[0].SetBody(mounted);fei.Ep=ep;fei.Abilities1=fei.Abilities3=learned;fei.CommandsEnabled=0;
             state.Controls.Menu=4;state.Controls.Ready=true;state.Controls.Buttons=0;
             bool usable=ep>=2 && learned!=0;
             if(encounter.TechniqueAvailable(0)!=usable || encounter.TechniqueAvailable(1))throw new Exception("Technique admission ignored the source ability bank or canonical pilot EP.");

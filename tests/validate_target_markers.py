@@ -6,7 +6,7 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from oracle.xenogears_disc import XenogearsDisc,unpack
 
 
 def main():

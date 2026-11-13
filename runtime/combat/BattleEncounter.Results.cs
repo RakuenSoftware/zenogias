@@ -22,7 +22,7 @@ public sealed partial class BattleEncounter
     }
     public CommandResult FinalizeResults()
     {
-        if (!ReferenceEquals(World.Battle,State) || State.Cycle.Stage!=TurnStage.Finished || State.Queue.Requested!=State.Queue.Completed || State.Queue.Playback.AwaitingPlayback || !(State.Phase is BattlePhase.Escaped or BattlePhase.Defeat || State.Phase==BattlePhase.Victory && State.Rewards.Delivered)) return new(false,"The current outcome has not completed result delivery.");
+        if (!ReferenceEquals(World.Battle,State) || State.Cycle.Stage!=TurnStage.Finished || State.Queue.Requested!=State.Queue.Completed || State.Queue.Playback.AwaitingPlayback || !(State.Phase is BattlePhase.Escaped or BattlePhase.Defeat || State.Phase==BattlePhase.Victory && (State.Rewards.Delivered || State.Rewards.Cancelled))) return new(false,"The current outcome has not completed result delivery.");
         return Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.FinalizeResults));
     }
     public CommandResult Escape()

@@ -20,6 +20,8 @@ public sealed partial class CharacterState
                         case "gear_primary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.PrimaryWeaponId,(world,value)=>resolve(world).Gear.PrimaryWeaponId=checked((int)value));break;
                         case "gear_secondary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondaryWeaponId,(world,value)=>resolve(world).Gear.SecondaryWeaponId=checked((int)value));break;
                         case "gear_tertiary_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.TertiaryWeaponId,(world,value)=>resolve(world).Gear.TertiaryWeaponId=checked((int)value));break;
+                        case "gear_second_gun_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.SecondGunId,(world,value)=>resolve(world).Gear.SecondGunId=checked((int)value));break;
+                        case "gear_attribute74": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Attribute74,(world,value)=>resolve(world).Gear.Attribute74=checked((int)value));break;
                         case "gear_armour_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.ArmourId,(world,value)=>resolve(world).Gear.ArmourId=checked((int)value));break;
                         case "gear_weapon_id": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.WeaponId,(world,value)=>resolve(world).Gear.WeaponId=checked((int)value));break;
                         case "gear_engine_scale": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.EngineScale,(world,value)=>resolve(world).Gear.EngineScale=checked((int)value));break;
@@ -50,6 +52,7 @@ public sealed partial class CharacterState
                         case "gear_ether_defence": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.EtherDefence,(world,value)=>resolve(world).Gear.EtherDefence=checked((int)value));break;
                         case "gear_weight_capacity": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.WeightCapacity,(world,value)=>resolve(world).Gear.WeightCapacity=checked((int)value));break;
                         case "gear_status7e": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.Status7e,(world,value)=>resolve(world).Gear.Status7e=checked((int)value));break;
+                        case "gear_frame_attribute9c": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9c,(world,value)=>resolve(world).Gear.FrameAttribute9c=checked((int)value));break;
                         case "gear_frame_attribute9d": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9d,(world,value)=>resolve(world).Gear.FrameAttribute9d=checked((int)value));break;
                         case "gear_frame_attribute9e": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9e,(world,value)=>resolve(world).Gear.FrameAttribute9e=checked((int)value));break;
                         case "gear_frame_attribute9f": schema.Integer(prefix+stat.Name,world=>resolve(world).Gear.FrameAttribute9f,(world,value)=>resolve(world).Gear.FrameAttribute9f=checked((int)value));break;
@@ -102,6 +105,31 @@ public sealed partial class CharacterState
                         case "ep": schema.Integer(prefix + stat.Name, world => resolve(world).Ep, (world, value) => resolve(world).Ep = value); break;
                         case "max_ep": schema.Integer(prefix + stat.Name, world => resolve(world).MaxEp, (world, value) => resolve(world).MaxEp = value); break;
                         case "weight_base": schema.Integer(prefix + stat.Name, world => resolve(world).WeightBase, (world, value) => resolve(world).WeightBase = checked((int)value)); break;
+                        case "attack_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).AttackBonus, (world, value) => resolve(world).AttackBonus = checked((int)value)); break;
+                        case "defence_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).DefenceBonus, (world, value) => resolve(world).DefenceBonus = checked((int)value)); break;
+                        case "agility_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).AgilityBonus, (world, value) => resolve(world).AgilityBonus = checked((int)value)); break;
+                        case "ether_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).EtherBonus, (world, value) => resolve(world).EtherBonus = checked((int)value)); break;
+                        case "ether_defence_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).EtherDefenceBonus, (world, value) => resolve(world).EtherDefenceBonus = checked((int)value)); break;
+                        case "hit_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).HitBonus, (world, value) => resolve(world).HitBonus = checked((int)value)); break;
+                        case "evade_bonus": schema.Integer(prefix + stat.Name, world => resolve(world).EvadeBonus, (world, value) => resolve(world).EvadeBonus = checked((int)value)); break;
+                        case "bonus30": schema.Integer(prefix + stat.Name, world => resolve(world).Bonus30, (world, value) => resolve(world).Bonus30 = checked((int)value)); break;
+                        case "bonus31": schema.Integer(prefix + stat.Name, world => resolve(world).Bonus31, (world, value) => resolve(world).Bonus31 = checked((int)value)); break;
+                        case "weapon_trait0": schema.Integer(prefix + stat.Name, world => resolve(world).WeaponTrait0, (world, value) => resolve(world).WeaponTrait0 = checked((int)value)); break;
+                        case "weapon_trait2": schema.Integer(prefix + stat.Name, world => resolve(world).WeaponTrait2, (world, value) => resolve(world).WeaponTrait2 = checked((int)value)); break;
+                        case "weapon_trait3": schema.Integer(prefix + stat.Name, world => resolve(world).WeaponTrait3, (world, value) => resolve(world).WeaponTrait3 = checked((int)value)); break;
+                        case "second_weapon_trait0": schema.Integer(prefix + stat.Name, world => resolve(world).SecondWeaponTrait0, (world, value) => resolve(world).SecondWeaponTrait0 = checked((int)value)); break;
+                        case "second_weapon_trait2": schema.Integer(prefix + stat.Name, world => resolve(world).SecondWeaponTrait2, (world, value) => resolve(world).SecondWeaponTrait2 = checked((int)value)); break;
+                        case "second_weapon_trait3": schema.Integer(prefix + stat.Name, world => resolve(world).SecondWeaponTrait3, (world, value) => resolve(world).SecondWeaponTrait3 = checked((int)value)); break;
+                        case "weight_tenths": schema.Integer(prefix + stat.Name, world => resolve(world).WeightTenths, (world, value) => resolve(world).WeightTenths = checked((int)value)); break;
+                        case "ammunition_0": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[0], (world, value) => resolve(world).Ammunition[0] = checked((int)value)); break;
+                        case "ammunition_1": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[1], (world, value) => resolve(world).Ammunition[1] = checked((int)value)); break;
+                        case "ammunition_2": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[2], (world, value) => resolve(world).Ammunition[2] = checked((int)value)); break;
+                        case "ammunition_3": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition[3], (world, value) => resolve(world).Ammunition[3] = checked((int)value)); break;
+                        case "ammunition_4": schema.Integer(prefix + stat.Name, world => resolve(world).Ammunition4, (world, value) => resolve(world).Ammunition4 = checked((int)value)); break;
+                        case "extra_gun_0": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[0], (world, value) => resolve(world).ExtraGuns[0] = checked((int)value)); break;
+                        case "extra_gun_1": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[1], (world, value) => resolve(world).ExtraGuns[1] = checked((int)value)); break;
+                        case "extra_gun_2": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[2], (world, value) => resolve(world).ExtraGuns[2] = checked((int)value)); break;
+                        case "extra_gun_3": schema.Integer(prefix + stat.Name, world => resolve(world).ExtraGuns[3], (world, value) => resolve(world).ExtraGuns[3] = checked((int)value)); break;
                         case "weight_extra": schema.Integer(prefix + stat.Name, world => resolve(world).WeightExtra, (world, value) => resolve(world).WeightExtra = checked((int)value)); break;
                         case "attack": schema.Integer(prefix + stat.Name, world => resolve(world).Attack, (world, value) => resolve(world).Attack = checked((int)value)); break;
                         case "defence": schema.Integer(prefix + stat.Name, world => resolve(world).Defence, (world, value) => resolve(world).Defence = checked((int)value)); break;
@@ -165,9 +193,27 @@ public sealed partial class CharacterState
     internal static CharacterState ReadDisc(int identity,JsonElement fields)
     {
         var record=new CharacterState(identity);
+        record.LoadDiscFields(fields);
+        return record;
+    }
+    internal void LoadDiscFields(JsonElement fields)
+    {
         var schema=new FlowStateSchema<CharacterState,int>();
         BindDiscFields(schema,"",fields,static actor=>actor);
-        foreach (var stat in fields.EnumerateObject()) schema.LoadValue(record,stat.Name,stat.Value);
-        return record;
+        foreach (var stat in fields.EnumerateObject()) schema.LoadValue(this,stat.Name,stat.Value);
+    }
+    /// <summary>One guest Gear of formation flag 10h: the loader copies the live record of the guest character
+    /// (801e54f0..801e5518, 0xa4 bytes of 8006d8a0 + character*0xa4), then the record of Gear <paramref name="gear"/>
+    /// (801e554c..801e5590), whose original disc fields <paramref name="gearRecord"/> carries. The copy is
+    /// encounter-local: the roster record is not changed and nothing is merged back.</summary>
+    internal static CharacterState EscortGuest(CharacterState live,int gear,JsonElement gearRecord)
+    {
+        var buffer=new System.Buffers.ArrayBufferWriter<byte>();
+        using (var writer=new Utf8JsonWriter(buffer)) live.WriteSave(writer);
+        using var copy=JsonDocument.Parse(buffer.WrittenMemory);
+        var guest=ReadSave(copy.RootElement);
+        foreach (var stat in gearRecord.EnumerateObject()) if (!stat.Name.StartsWith("gear_",StringComparison.Ordinal)) throw new ArgumentException("A guest Gear record carries only Gear fields.");
+        guest.LoadDiscFields(gearRecord);guest.Gear.Id=gear;guest.Mounted=true;
+        return guest;
     }
 }

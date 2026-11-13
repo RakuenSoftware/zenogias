@@ -1,0 +1,66 @@
+<Project>
+  <!-- The one list of runtime sources the Godot-free battle test consoles compile (battlevm, battlefx, battleui). -->
+  <ItemGroup>
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/combat/CommandExecutor*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/combat/CommandSequence.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/party/Roster.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoWorld*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/ScriptVariables.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/disc/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/install/ContentPack.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/BattlingMath.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/field/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterState.Disc.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoFieldState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldLaunchState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/worldmap/*.cs" />
+    <!-- GetTPage / GetClut (MenuPacket.Page, MenuPacket.Clut), shared with the world map's packet writers. -->
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/menu/MenuPackets.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldTransitionState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattleHandoffState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattlingState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/BattleCinematicState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/world/ActorJumpState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../addons/wol_engine/runtime/flow/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/InventoryState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/ShopState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/DiscMenuCatalogs.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/GearEquipmentCatalog.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/GearShopState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldMenuStates.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuItems.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuDebugItems.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterEquipment.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuStatus.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuEquip.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuAbilities.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/DialogueNumberFormat.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/GearEquipmentCatalog.Menu.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuGear*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuPanel.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuFile.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleActionRecords*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleControls.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleItems.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDamageDisplays.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearPartyWindow.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearFuelLine.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearSpecialOptions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattlePartyWindow.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearCommandPanel.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearTurnCells.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/GearCockpitDecoration.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleEncounter*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/AttackProfile.Import.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDecisions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleRewards*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/XenogearsCombatRules*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/ai/*.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/battle/*.cs" />
+  </ItemGroup>
+</Project>

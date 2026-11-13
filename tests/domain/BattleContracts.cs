@@ -10,7 +10,7 @@ internal static class BattleContracts
     {
         var world = new XenoWorld();
         var fei = new CharacterState(0) { Hp = 100, MaxHp = 100, Attack = 21, Hit = 85, LearningRate = 2, LearningModifier = 1, Status7e = 0x55, Status82 = 0x77, CommandsEnabled = 0x10 };
-        world.Roster.AddInactive(fei); world.Roster.SetActive(new[] { 0 });
+        world.Roster.AddInactive(fei); world.Roster.SetActive(new[] { 0 });foreach(var fielded in world.Roster.Active)fielded.Available=true;
         var battle = world.BeginBattle();
         var enemy = new CharacterState(20) { Hp = 40, MaxHp = 100, Defence = 11, Armour = 3, Evade = 10 };
         battle[3].SetEnemy(enemy); battle.Formations[8] = new() { Count = 1, MemberMask = 1 };

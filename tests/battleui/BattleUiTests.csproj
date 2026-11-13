@@ -1,0 +1,29 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Nullable>enable</Nullable>
+    <Optimize>true</Optimize>
+    <EnableDefaultCompileItems>false</EnableDefaultCompileItems>
+    <BaseOutputPath>../../.cache/battleui-tests/bin/</BaseOutputPath>
+    <BaseIntermediateOutputPath>../../.cache/battleui-tests/obj/</BaseIntermediateOutputPath>
+    <RootNamespace>Xeno.Tests.BattleUi</RootNamespace>
+    <NoWarn>CS8618;CS0649</NoWarn>
+  </PropertyGroup>
+  <Import Project="../BattleRuntime.props" />
+  <!-- The Godot-free runtime set of the battle interpreter tests (tests/battlevm), plus this console. -->
+  <ItemGroup>
+    <Compile Include="../decode3d/Png.cs" />
+    <Compile Include="*.cs" />
+    <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
+    <Compile Include="../../runtime/combat/BattleHudFrame.cs" />
+    <Compile Include="../../runtime/combat/BattleCommandRing.cs" />
+    <Compile Include="../../runtime/combat/BattleCockpitFrame.cs" />
+    <Compile Include="../../runtime/combat/BattleHudLabels.cs" />
+    <Compile Include="../../runtime/combat/BattleHudWindows.cs" />
+    <Compile Include="../../runtime/combat/BattleHudLists.cs" />
+    <Compile Include="../../runtime/combat/BattleDeathblowDisplay.cs" />
+    <Compile Include="../../runtime/combat/BattleDeathblowDisplay.Gear.cs" />
+    <Compile Include="../../runtime/combat/BattleHitDrawing.cs" />
+  </ItemGroup>
+</Project>

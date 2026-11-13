@@ -2,6 +2,7 @@ using Godot;
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using System.Text.Json;
 using Wol.Engine.Display;
 using Wol.Engine.Ui;
@@ -10,7 +11,6 @@ using ScreenQuad=Wol.Engine.World.FieldScene.ScreenQuad;
 
 namespace Xeno.Combat;
 
-public readonly record struct BattleMenuGlyph(int Glyph,Vector2 Position,int Flags);
 public readonly record struct BattleLabelGlyph(int Glyph,Vector2 Position,Color Tint);
 
 /// <summary>Original battle UI over prepared native drawings. No authored containers survive loading.</summary>
@@ -18,217 +18,108 @@ public sealed class BattleInterface : IDisposable
 {
     private readonly FieldScene _scene;
     private readonly ScreenGlyphAtlas _atlas;
-    private readonly BattleMenuGlyph[][] _menus=[];
-    private readonly ScreenQuad?[] _names=new ScreenQuad?[1280],_portraits=new ScreenQuad?[11],_itemNames=new ScreenQuad?[48],_itemDescriptions=new ScreenQuad?[48],_itemLabels=new ScreenQuad?[32],_quantities=new ScreenQuad?[9];
+    private readonly ScreenQuad?[] _names=new ScreenQuad?[1280],_portraits=new ScreenQuad?[11],_quantities=new ScreenQuad?[9];
     private readonly ScreenQuad?[,,] _abilities=new ScreenQuad?[2,11,16];
-    private readonly ScreenQuad?[,,] _techniqueNames=new ScreenQuad?[2,38,16];
-    private readonly ScreenQuad?[,,,] _techniqueDescriptions=new ScreenQuad?[2,38,16,2];
     private readonly Texture2D?[] _bars=new Texture2D?[4];
-    private readonly int[] _descriptors=new int[48];
     private readonly BattleLabelGlyph[] _summary=[],_progress=[];
     private readonly ScreenQuad[] _headings=[];
-    private readonly ScreenQuad? _learned,_techniqueSlash;
+    private readonly ScreenQuad? _learned;
     private readonly Color _windowColor;
     private readonly CanvasItemMaterial.BlendModeEnum _windowBlend;
     private readonly bool _result;
     private readonly List<ScreenQuad> _drawings=new(512),_rasters=new(256),_fills=new(4);
     private bool _invalid;
-    public int MenuQuadCapacity { get; }
-    public int DamageQuadCapacity { get; }
-    public int ItemQuadCapacity { get; }
+    private readonly int[] _partyColumns=[],_partyOffsets=[];
+    /// <summary>The columns start at 800c3068 (<see cref="BattlePartyWindow.Columns"/>, on foot and mounted); without the
+    /// foot rows only the mounted part from 800c3076 (<see cref="GearPartyWindow"/>).</summary>
+    private readonly bool _footRows;
 
-    public BattleInterface(FieldScene scene,JsonElement source,IReadOnlyDictionary<string,string> assets,Func<string,TextureScaling>? scaling=null)
+    /// <summary>Everything the interface binds at load, from either source: the glyph atlas (which owns every texture), the
+    /// raster labels by name, the window style and the layout tables (combat) or the result screen's fixed pieces.</summary>
+    private sealed record Source(ScreenGlyphAtlas Atlas,IReadOnlyList<(string Name,Texture2D Texture,Vector2 Size)> Names,Color WindowColor,CanvasItemMaterial.BlendModeEnum WindowBlend,
+        int[]? Descriptors,int[]? PartyColumns,int[]? PartyOffsets,bool FootRows,bool Result,IReadOnlyList<(int Id,Texture2D Texture,Vector2 Size)> Portraits,
+        BattleLabelGlyph[] Summary,BattleLabelGlyph[] Progress,Texture2D[] Bars,IReadOnlyList<(string Name,Vector2 Position)> Headings);
+
+    /// <summary>The interface decoded from the disc at battle load (<see cref="Xeno.Disc.BattleInterfaceSource"/>).</summary>
+    public BattleInterface(FieldScene scene,Xeno.Disc.BattleInterfaceData data):this(scene,FromDisc(data)) {}
+
+
+    private static Source FromDisc(Xeno.Disc.BattleInterfaceData data)
     {
-        if (source.GetProperty("schema").GetInt32()!=1) throw new ArgumentException("Unsupported original battle interface schema.");
-        _scene=scene;var extra=new List<string>();
-        if (source.TryGetProperty("progress_bars",out var bars)) foreach (var bar in bars.EnumerateObject()) extra.Add(bar.Value.GetString()!);
-        _atlas=new(source,assets,extra,scaling);
+        var textures=new Dictionary<string,Texture2D>(StringComparer.Ordinal);
+        Texture2D Upload(string key,Xeno.Disc.RgbaImage image)
+        {
+            using var picture=Image.CreateFromData(image.Width,image.Height,false,Image.Format.Rgba8,image.Pixels);
+            var texture=ImageTexture.CreateFromImage(picture);texture.ResourceName=key;textures.Add(key,texture);return texture;
+        }
         try
         {
-            _result=source.TryGetProperty("portraits",out var portraits);
-            foreach (var label in source.GetProperty("names").EnumerateObject())
+            foreach (var (key,image) in data.Textures) Upload(key,image);
+            var glyphs=new ScreenQuad[]?[data.Glyphs.Length];
+            for (int id=0;id<glyphs.Length;id++)
+                if (data.Glyphs[id] is { } quads) glyphs[id]=quads.Select(q=>new ScreenQuad(q.Texture==null?null:textures[q.Texture],new(q.X,q.Y),new(q.Width,q.Height),Colors.White,q.FlipX,q.FlipY)).ToArray();
+            var names=data.Names.Select(pair=>(pair.Key,Upload("names."+pair.Key,pair.Value),new Vector2(pair.Value.Width,pair.Value.Height))).ToList();
+            var faces=new List<(int,Texture2D,Vector2)>();
+            for (int id=0;id<data.Portraits.Length;id++) if (data.Portraits[id] is { } face) faces.Add((id,Upload("portrait."+id,face),new Vector2(face.Width,face.Height)));
+            var bars=data.ProgressBars.Select((bar,index)=>Upload("bar."+index,bar)).ToArray();
+            static BattleLabelGlyph[] Labels(Xeno.Disc.InterfaceLabel[] labels)=>labels.Select(l=>new BattleLabelGlyph(l.Glyph,new(l.X,l.Y),new(l.Red,l.Green,l.Blue,l.Alpha))).ToArray();
+            var atlas=new ScreenGlyphAtlas(glyphs,textures);
+            var (r,g,b)=data.WindowColor;
+            return new(atlas,names,new(r/255f,g/255f,b/255f,1),CanvasItemMaterial.BlendModeEnum.Sub,data.Result?null:data.Descriptors,data.Result?null:data.PartyColumns,data.Result?null:data.PartyOffsets,true,data.Result,faces,
+                Labels(data.SummaryLabels),Labels(data.ProgressLabels),bars,data.RewardHeadings.Select(h=>(h.Name,new Vector2(h.X,h.Y))).ToList());
+        }
+        catch { foreach (var texture in textures.Values) texture.Dispose();throw; }
+    }
+
+    private BattleInterface(FieldScene scene,Source source)
+    {
+        _scene=scene;_atlas=source.Atlas;
+        try
+        {
+            _result=source.Result;var named=new Dictionary<string,ScreenQuad>(StringComparer.Ordinal);
+            foreach (var (name,texture,size) in source.Names)
             {
-                var size=label.Value.GetProperty("size");var quad=new ScreenQuad(_atlas.Textures[label.Value.GetProperty("texture").GetString()!],Vector2.Zero,new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
-                if (int.TryParse(label.Name,NumberStyles.None,CultureInfo.InvariantCulture,out int id)) { if ((uint)id>=1280) throw new ArgumentException("Invalid original raster label identity.");_names[id]=quad;continue; }
-                var parts=label.Name.Split('.');
-                if (parts.Length==3 && parts[0]=="item")
-                {
-                    id=int.Parse(parts[2],CultureInfo.InvariantCulture);
-                    var table=parts[1] switch { "name"=>_itemNames,"description"=>_itemDescriptions,"label"=>_itemLabels,_=>throw new ArgumentException("Unknown original item label.") };
-                    if ((uint)id>=table.Length) throw new ArgumentException("Invalid original item label index.");table[id]=quad;
-                }
-                else if(label.Name=="technique.label.slash")_techniqueSlash=quad;
-                else if(parts.Length==5 && parts[0]=="technique")
-                {
-                    int form=int.Parse(parts[2],CultureInfo.InvariantCulture),identity=int.Parse(parts[3],CultureInfo.InvariantCulture),ability=int.Parse(parts[4],CultureInfo.InvariantCulture);
-                    if((uint)form>=2 || (uint)identity>=38 || (uint)ability>=16)throw new ArgumentException("Invalid original technique label.");
-                    if(parts[1]=="name")_techniqueNames[form,identity,ability]=quad;
-                    else if(parts[1] is "description0" or "description1")_techniqueDescriptions[form,identity,ability,parts[1][^1]-'0']=quad;
-                    else throw new ArgumentException("Unknown original technique text.");
-                }
-                else if (parts.Length==4 && parts[0]=="ability")
+                var quad=new ScreenQuad(texture,Vector2.Zero,size,Colors.White);named[name]=quad;
+                if (int.TryParse(name,NumberStyles.None,CultureInfo.InvariantCulture,out int id)) { if ((uint)id>=1280) throw new ArgumentException("Invalid original raster label identity.");_names[id]=quad;continue; }
+                var parts=name.Split('.');
+                if (parts.Length==4 && parts[0]=="ability")
                 {
                     int kind=int.Parse(parts[1],CultureInfo.InvariantCulture),character=int.Parse(parts[2],CultureInfo.InvariantCulture),ability=int.Parse(parts[3],CultureInfo.InvariantCulture);
                     if ((uint)kind>=2 || (uint)character>=11 || (uint)ability>=16) throw new ArgumentException("Invalid original ability label.");_abilities[kind,character,ability]=quad;
                 }
                 else if (parts.Length==2 && parts[0]=="quantity") { id=int.Parse(parts[1],CultureInfo.InvariantCulture);if ((uint)id>=9) throw new ArgumentException("Invalid result quantity label.");_quantities[id]=quad; }
-                else if (label.Name=="heading.learned") _learned=quad;
-                else if (label.Name is not ("heading.items" or "heading.gold")) throw new ArgumentException("Unbound original battle raster label: "+label.Name);
+                else if (name=="heading.learned") _learned=quad;
+                else if (name is not ("heading.items" or "heading.gold")) throw new ArgumentException("Unbound original battle raster label: "+name);
             }
-            var style=source.GetProperty("window_style");var color=style.GetProperty("color");_windowColor=new(color[0].GetSingle(),color[1].GetSingle(),color[2].GetSingle(),color[3].GetSingle());
-            _windowBlend=style.GetProperty("blend").GetString() switch { "mix"=>CanvasItemMaterial.BlendModeEnum.Mix,"add"=>CanvasItemMaterial.BlendModeEnum.Add,"subtract"=>CanvasItemMaterial.BlendModeEnum.Sub,_=>throw new ArgumentException("Unknown original window blend.") };
-            if (source.TryGetProperty("menus",out var menus))
+            _windowColor=source.WindowColor;_windowBlend=source.WindowBlend;
+            if (source.PartyColumns is { } columns && source.PartyOffsets is { } offsets)
             {
-                var states=menus.GetProperty("states");_menus=new BattleMenuGlyph[states.GetArrayLength()][];
-                for (int page=0;page<_menus.Length;page++)
-                {
-                    var state=states[page];var rows=new List<BattleMenuGlyph>();
-                    for (int batch=0;batch<2;batch++)
-                    {
-                        if (state.GetProperty("batches")[batch].GetInt32()==255) break;
-                        string layout=state.GetProperty("layouts")[batch].GetInt32().ToString(CultureInfo.InvariantCulture);
-                        foreach (var row in menus.GetProperty("layouts").GetProperty(layout).EnumerateArray())
-                        {
-                            var position=row.GetProperty("position");rows.Add(new(row.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),row.GetProperty("flags").GetInt32()));
-                        }
-                    }
-                    _menus[page]=rows.ToArray();
-                }
-                var descriptors=source.GetProperty("items").GetProperty("descriptors");if (descriptors.GetArrayLength()!=48) throw new ArgumentException("Invalid original consumable descriptor count.");
-                for (int item=0;item<48;item++) _descriptors[item]=descriptors[item].GetInt32();
+                if (columns.Length!=(source.FootRows?BattlePartyWindow.Columns:GearPartyWindow.HpColumns) || offsets.Length!=GearPartyWindow.LayoutOffsets) throw new ArgumentException("Invalid original party window columns.");
+                _partyColumns=columns;_partyOffsets=offsets;_footRows=source.FootRows;
             }
             int largestGlyph=0;foreach (var glyph in _atlas.Glyphs) if (glyph!=null) largestGlyph=Math.Max(largestGlyph,glyph.Length);
-            DamageQuadCapacity=7*largestGlyph;
-            ItemQuadCapacity=34*largestGlyph+56;_drawings.EnsureCapacity(ItemQuadCapacity);
-            foreach (var menu in _menus)
-            {
-                int count=0;foreach (var row in menu) count+=row.Glyph>=0x4000?largestGlyph:_atlas.Glyphs[row.Glyph]?.Length??0;
-                MenuQuadCapacity=Math.Max(MenuQuadCapacity,count);
-            }
+            _drawings.EnsureCapacity(7*largestGlyph+64);
             if (_result)
             {
-                foreach (var portrait in portraits.EnumerateObject())
+                foreach (var (id,texture,size) in source.Portraits)
                 {
-                    int id=int.Parse(portrait.Name,CultureInfo.InvariantCulture);var size=portrait.Value.GetProperty("size");
                     if ((uint)id>=11) throw new ArgumentException("Invalid result portrait identity.");
-                    _portraits[id]=new(_atlas.Textures[portrait.Value.GetProperty("texture").GetString()!],Vector2.Zero,new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
+                    _portraits[id]=new(texture,Vector2.Zero,size,Colors.White);
                 }
-                foreach (string name in new[]{"summary_labels","progress_labels"})
+                _summary=source.Summary;_progress=source.Progress;
+                if (source.Bars.Length!=4) throw new ArgumentException("The result screen needs four progression bars.");
+                for (int index=0;index<4;index++) _bars[index]=source.Bars[index];
+                _headings=new ScreenQuad[source.Headings.Count];int next=0;
+                foreach (var (name,position) in source.Headings)
                 {
-                    var table=source.GetProperty(name);var labels=new BattleLabelGlyph[table.GetArrayLength()];int index=0;
-                    foreach (var label in table.EnumerateArray())
-                    {
-                        var position=label.GetProperty("position");var tint=Colors.White;
-                        if (label.TryGetProperty("color",out var channels)) tint=new(channels[0].GetSingle(),channels[1].GetSingle(),channels[2].GetSingle(),channels[3].GetSingle());
-                        labels[index++]=new(label.GetProperty("glyph").GetInt32(),new(position[0].GetSingle(),position[1].GetSingle()),tint);
-                    }
-                    if (name=="summary_labels") _summary=labels;else _progress=labels;
-                }
-                for (int index=0;index<4;index++) _bars[index]=_atlas.Textures[bars.GetProperty(index.ToString(CultureInfo.InvariantCulture)).GetString()!];
-                var headings=source.GetProperty("reward_headings");_headings=new ScreenQuad[headings.GetArrayLength()];int next=0;
-                foreach (var heading in headings.EnumerateArray())
-                {
-                    var label=source.GetProperty("names").GetProperty(heading.GetProperty("name").GetString()!);var size=label.GetProperty("size");var position=heading.GetProperty("position");
-                    _headings[next++]=new(_atlas.Textures[label.GetProperty("texture").GetString()!],new(position[0].GetSingle(),position[1].GetSingle()),new(size[0].GetSingle(),size[1].GetSingle()),Colors.White);
+                    if (!named.TryGetValue(name,out var label)) throw new ArgumentException("Missing original reward heading: "+name);
+                    _headings[next++]=label with { Offset=position };
                 }
             }
         }
         catch { Dispose();throw; }
     }
 
-    public Error DrawMenu(string key,int page,ReadOnlySpan<int> mapping,int disabled)
-    {
-        if (_result || (uint)page>=_menus.Length || mapping.Length!=28 || (uint)disabled>65535) return Error.InvalidParameter;
-        foreach (int value in mapping) if ((uint)value>255) return Error.InvalidParameter;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        foreach (var row in _menus[page])
-        {
-            int glyph=row.Glyph,flags=row.Flags;if (glyph>=0x4000) { if ((uint)(glyph&255)>=mapping.Length) return Error.InvalidData;glyph=mapping[glyph&255];if (glyph==255) continue; }
-            int shade=(flags&255)/2;if (flags>0x1fff) shade=(disabled&(0x8000>>(flags&15)))!=0?0x10:(flags&0xf0)/2;
-            float brightness=shade==0?1:shade/128f;
-            _invalid|=_atlas.AppendGlyph(_drawings,glyph,row.Position,new(brightness,brightness,brightness,1))!=Error.Ok;
-        }
-        return Render(key,Vector2.Zero);
-    }
-    public Error DrawAttackName(int slot,int name,bool visible=true)
-    {
-        if (_result || slot is <1 or >8 || (uint)name>=256) return Error.InvalidParameter;
-        string key=_nameKeys[slot-1];if (!visible) { _scene.HideScreenQuads(key);return Error.Ok; }
-        if (_names[name] is not { } label) return Error.FileMissingDependencies;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        _rasters.Add(label with { Offset=new(154-(int)label.Size.X/2,202) });return Render(key,Vector2.Zero);
-    }
-    private static readonly string[] _nameKeys=["battle.attack_name.1","battle.attack_name.2","battle.attack_name.3","battle.attack_name.4","battle.attack_name.5","battle.attack_name.6","battle.attack_name.7","battle.attack_name.8"];
-
-    public Error DrawDamage(string key,string actor,int kind,uint amount,Vector2 offset,Color tint)
-    {
-        if (_result || (uint)kind>11 || amount>=65535) return Error.InvalidParameter;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        if (kind==4) _invalid|=_atlas.AppendGlyph(_drawings,0x7c,offset+new Vector2(-20,-16),tint)!=Error.Ok;
-        else
-        {
-            int count=1;for (uint value=amount;value>=10;value/=10) count++;
-            float x=-4*count;
-            if (kind is 1 or 3) { _invalid|=_atlas.AppendGlyph(_drawings,0x80,offset+new Vector2(x,-16),tint)!=Error.Ok;x+=32; }
-            else if (kind is 10 or 11) _invalid|=_atlas.AppendGlyph(_drawings,kind==10?0x7f:0x91,offset+new Vector2(x,0),tint)!=Error.Ok;
-            _invalid|=_atlas.AppendNumber(_drawings,amount,0x72,offset+new Vector2(x+10*(count-1),-16),10,tint)!=Error.Ok;
-        }
-        return Render(key,null,actor);
-    }
-    public Error DrawItems(string key,ReadOnlySpan<int> order,InventoryState inventory,int cursor,int scroll,int pointer,ReadOnlySpan<bool> presentable=default)
-    {
-        if (_result || !presentable.IsEmpty && presentable.Length!=48 || order.Length!=48 || (uint)cursor>15 || (uint)scroll>16 || (uint)pointer>4) return Error.InvalidParameter;
-        foreach (int item in order) if ((uint)item>=48) return Error.InvalidParameter;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        for (int cell=0;cell<16;cell++)
-        {
-            int item=order[2*scroll+cell];if (item==0) continue;int quantity=inventory.Quantity(item);if ((uint)quantity>99 || _itemNames[item] is not { } name) return Error.InvalidData;
-            var point=new Vector2(48+132*(cell&1),96+13*(cell/2));_rasters.Add(name with { Offset=point,Tint=presentable.IsEmpty || presentable[item]?name.Tint:new Color(.4f,.4f,.4f,name.Tint.A) });
-            _invalid|=_atlas.AppendNumber(_rasters,(uint)quantity,0,point+new Vector2(112,0),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
-        }
-        int selected=order[2*scroll+cursor];
-        if (selected!=0)
-        {
-            int quantity=inventory.Quantity(selected);if (_itemNames[selected] is not { } name || (uint)quantity>99) return Error.InvalidData;
-            _rasters.Add(name with { Offset=new(24,51) });
-            _invalid|=_atlas.AppendNumber(_rasters,(uint)quantity,0,new(140,51),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
-            if (_itemDescriptions[selected] is { } description) _rasters.Add(description with { Offset=new(48,66) });
-            int descriptor=_descriptors[selected],mode=descriptor&15;if (mode>2) return Error.InvalidData;
-            if (_itemLabels[(descriptor&0x4000)!=0?19:(descriptor&0x1000)!=0?17:18] is not { } target || _itemLabels[mode==0?22:mode==1?23:31] is not { } kind) return Error.FileMissingDependencies;
-            _rasters.Add(target with { Offset=new(168,51) });_rasters.Add(kind with { Offset=new(208,51) });
-        }
-        _invalid|=_atlas.AppendGlyph(_drawings,0xe0+pointer,new(42+130*(cursor&1),99+13*(cursor/2)),Colors.White)!=Error.Ok;
-        for (int index=0;index<9;index++) _invalid|=_atlas.AppendGlyph(_drawings,0x66,new(32,100+8*index+2*scroll),Colors.White)!=Error.Ok;
-        DrawWindow(32,88,280,120,0x4a);DrawWindow(16,44,296,40,0x4a);return Render(key,Vector2.Zero);
-    }
-    public Error DrawTechniques(string key,BattleEncounter encounter)
-    {
-        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];
-        int form=actor.Mounted?1:0,identity=actor.Mounted?actor.Character.Gear.Id:actor.Character.Id;
-        if(_result || (uint)identity>=38 || (uint)selection.Cursor>=12 || (uint)selection.Scroll>2)return Error.InvalidParameter;
-        int learned=actor.Mounted?actor.Character.Abilities3:actor.Character.Abilities1;
-        _drawings.Clear();_rasters.Clear();_fills.Clear();_invalid=false;
-        for(int cell=0;cell<12;cell++)
-        {
-            int ability=selection.Scroll*2+cell;if((learned&(0x8000>>ability))==0)continue;
-            if(_techniqueNames[form,identity,ability] is not { } name)return Error.FileMissingDependencies;
-            var point=new Vector2(48+132*(cell&1),72+13*(cell/2));
-            _rasters.Add(name with {Offset=point,Tint=encounter.TechniqueAvailable(ability)?Colors.White:new Color(.4f,.4f,.4f,1)});
-            if(encounter.Techniques[ability] is { } technique)_invalid|=_atlas.AppendNumber(_rasters,(uint)technique.Cost,0,point+new Vector2(112,0),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
-        }
-        int selected=selection.Scroll*2+selection.Cursor;
-        if((learned&(0x8000>>selected))!=0)
-        {
-            if(_techniqueNames[form,identity,selected] is { } name)_rasters.Add(name with {Offset=new(48,48)});
-            for(int line=0;line<2;line++)if(_techniqueDescriptions[form,identity,selected,line] is { } description)_rasters.Add(description with {Offset=new(48,166+13*line)});
-        }
-        _invalid|=_atlas.AppendGlyph(_drawings,0xe0+selection.Pointer,new(42+130*(selection.Cursor&1),75+13*(selection.Cursor/2)),Colors.White)!=Error.Ok;
-        _invalid|=_atlas.AppendNumber(_rasters,(uint)actor.Character.Ep,0,new(268,198),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
-        if(_techniqueSlash is not { } slash || _itemLabels[15] is not { } epLabel)return Error.FileMissingDependencies;
-        _rasters.Add(slash with {Offset=new(276,198)});_rasters.Add(epLabel with {Offset=new(236,198)});
-        _invalid|=_atlas.AppendNumber(_rasters,(uint)actor.Character.MaxEp,0,new(292,198),8,Colors.White,_itemLabels.AsSpan(0,10))!=Error.Ok;
-        DrawWindow(32,48,280,112,0x4a);DrawWindow(32,160,280,56,0x4a);return Render(key,Vector2.Zero);
-    }
     public Error DrawSummary(string key,int slot,CharacterState actor,uint displayedExp,uint gain,in BattleGrowthDelta growth,bool settled=false)
     {
         if (!_result || (uint)slot>2 || (uint)actor.Id>=11 || _portraits[actor.Id] is not { } portrait) return Error.InvalidParameter;

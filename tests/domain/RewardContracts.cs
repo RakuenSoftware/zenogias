@@ -19,7 +19,7 @@ internal static class RewardContracts
             foreach(var test in returns.EnumerateArray())
             {
                 var world=new XenoWorld();var pilot=new CharacterState(0){Hp=123,MaxHp=127,Ep=20,MaxEp=22,Mounted=test.GetProperty("mounted").GetBoolean()};
-                world.Roster.AddInactive(pilot);world.Roster.SetActive(new[]{0});var gear=pilot.Gear;
+                world.Roster.AddInactive(pilot);world.Roster.SetActive(new[]{0});foreach(var fielded in world.Roster.Active)fielded.Available=true;var gear=pilot.Gear;
                 gear.Id=test.GetProperty("gear").GetInt32();gear.MaxHp=test.GetProperty("max_hp").GetInt64();gear.MaxFuel=test.GetProperty("max_fuel").GetInt64();
                 var conditions=test.GetProperty("conditions");
                 gear.Status7c=conditions[0].GetInt32();gear.Status7e=conditions[1].GetInt32();gear.Status80=conditions[2].GetInt32();gear.Status82=conditions[3].GetInt32();gear.Status84=conditions[4].GetInt32();gear.Status86=conditions[5].GetInt32();
@@ -48,7 +48,7 @@ internal static class RewardContracts
             if(test.GetProperty("name").GetString()!.StartsWith("retail_result_countup_",StringComparison.Ordinal))
             {
                 var counterSource=test.GetProperty("world");var counterInput=counterSource.GetProperty("battle").GetProperty("results");
-                var counterWorld=new XenoWorld();counterWorld.Roster.AddInactive(new CharacterState(0));counterWorld.Roster.AddInactive(new CharacterState(2));counterWorld.Roster.SetActive(new[]{0,2});
+                var counterWorld=new XenoWorld();counterWorld.Roster.AddInactive(new CharacterState(0));counterWorld.Roster.AddInactive(new CharacterState(2));counterWorld.Roster.SetActive(new[]{0,2});foreach(var fielded in counterWorld.Roster.Active)fielded.Available=true;
                 var counterBattle=counterWorld.BeginBattle();var counterResults=counterBattle.Rewards;counterResults.StandardProgression=counterInput.GetProperty("standard_progression").GetBoolean();counterResults.CountingExperience=true;
                 foreach(var row in counterInput.GetProperty("display").EnumerateObject())
                 {
@@ -112,6 +112,7 @@ internal static class RewardContracts
                     foreach (var field in entry.Value.EnumerateObject())
                     {
                         if (field.Name.StartsWith("proficiency_", StringComparison.Ordinal)) { actor.Proficiency[int.Parse(field.Name[12..])] = field.Value.GetInt32(); continue; }
+                        if (field.Name == "gear_id") { actor.Gear.Id = field.Value.GetInt32(); continue; }
                         string name = string.Concat(field.Name.Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..]));
                         if (typeof(CharacterState).GetField(name) is { } target && target.FieldType.IsPrimitive)
                             target.SetValue(actor, target.FieldType == typeof(long) ? (object)field.Value.GetInt64() : target.FieldType == typeof(uint) ? (object)field.Value.GetUInt32() : target.FieldType == typeof(bool) ? (object)field.Value.GetBoolean() : field.Value.GetInt32());
@@ -137,7 +138,7 @@ internal static class RewardContracts
                     }
                 }
             }
-            world.Roster.SetActive(active[..activeCount]);
+            world.Roster.SetActive(active[..activeCount]);foreach(var fielded in world.Roster.Active)fielded.Available=true;
             if (source.TryGetProperty("battle_slots", out var partyRecords))
                 foreach (var entry in partyRecords.EnumerateObject())
                 {
@@ -172,6 +173,8 @@ internal static class RewardContracts
                 if (typeof(BattleRewards).GetField(name) is { } target && target.FieldType.IsPrimitive)
                     target.SetValue(results, target.FieldType == typeof(bool) ? (object)field.Value.GetBoolean() : target.FieldType == typeof(uint) ? (object)field.Value.GetUInt32() : field.Value.GetInt32());
             }
+            // Bit 0x4000 of [8005a39c]+22b6 is campaign state (field fe d1), not an installed battle rule.
+            if (input.TryGetProperty("advanced_deathblows", out var advancedDeathblows)) world.AdvancedDeathblows = advancedDeathblows.GetBoolean();
             if (kind == "drops" && source.TryGetProperty("battle_slots", out var scratchSlots))
                 foreach (var entry in scratchSlots.EnumerateObject())
                     if (int.Parse(entry.Name) < 3 && entry.Value.TryGetProperty("filled", out var filled) && !filled.GetBoolean() && (entry.Value.GetProperty("status32").GetInt32() & 0x800) != 0)
@@ -208,7 +211,8 @@ internal static class RewardContracts
                 {
                     int index = int.Parse(path[1].GetString()!); var actor = section == "actors" ? world.Roster.Get(index) : battle[index].Character;
                     string key = path[2].GetString()!; string name = string.Concat(key.Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..]));
-                    actual = key.StartsWith("proficiency_", StringComparison.Ordinal) ? actor.Proficiency[int.Parse(key[12..])] : typeof(CharacterState).GetField(name) is { } field ? field.GetValue(actor)! : typeof(CharacterState).GetProperty(name)!.GetValue(actor)!;
+                    if (key.StartsWith("gear.", StringComparison.Ordinal)) { string member = string.Concat(key[5..].Split('_').Select(static word => char.ToUpperInvariant(word[0]) + word[1..])); actual = typeof(GearState).GetField(member)!.GetValue(actor.Gear)!; }
+                    else actual = key.StartsWith("proficiency_", StringComparison.Ordinal) ? actor.Proficiency[int.Parse(key[12..])] : typeof(CharacterState).GetField(name) is { } field ? field.GetValue(actor)! : typeof(CharacterState).GetProperty(name)!.GetValue(actor)!;
                 }
                 else if (section == "inventory_slots")
                 {
@@ -244,7 +248,7 @@ internal static class RewardContracts
             }
             cases++;
         }
-        if (cases != 533) throw new Exception("Reward fixture coverage changed; review the typed arithmetic selection.");
+        if (cases != 701) throw new Exception("Reward fixture coverage changed; review the typed arithmetic selection.");
         Console.WriteLine($"XENO_TYPED_REWARDS_PASS cases={cases} assertions={assertions} original_exp_countup=64 remaining_lifecycle_pending=1");
     }
 }

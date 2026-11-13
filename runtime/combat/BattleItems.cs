@@ -8,7 +8,7 @@ public readonly record struct BattleItem(int Descriptor,int Factor,int Flags,int
 
 /// <summary>Selector identities and calculation results; quantities belong only to InventoryState.</summary>
 public enum BattleSelectionStage : byte { Idle,List,Targeting,Committed }
-public enum BattleSelectionKind : byte { Items,Techniques }
+public enum BattleSelectionKind : byte { Items,Techniques,SpecialOptions }
 
 /// <summary>The current player's one list and target cursor, shared by Items and Chi/Ether.</summary>
 public sealed class BattleSelection
@@ -39,7 +39,11 @@ public sealed class BattleItems
 
 public sealed class AbilityTargets
 {
+    private readonly XenoWorld _world;
+    internal AbilityTargets(XenoWorld world) { _world=world; }
     public readonly int[] Order=new int[BattleState.SlotCount];
-    public int Count,CandidateCount,Mask,Default=-1;
+    public int Count,CandidateCount,Default=-1;
+    /// <summary>800c3d64, the last ability selection's target mask (<see cref="XenoWorld.AbilityTargetMask"/>).</summary>
+    public int Mask { get=>_world.AbilityTargetMask; set=>_world.AbilityTargetMask=value&0xffff; }
     public bool Candidate(BattleParticipant actor,bool revival)=>actor.Filled && !actor.Hidden && (revival || ((actor.Mounted?actor.Character.Gear.Status7c:actor.Character.Status7c)&0xc001)==0);
 }

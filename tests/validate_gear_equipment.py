@@ -11,9 +11,9 @@ import subprocess
 import sys
 import tempfile
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
-from asset_pipeline.gear_equipment import GearEquipmentImporter,GearMerchantImporter
-from asset_pipeline.rig_assets import RigAssetImporter
-from asset_pipeline.xenogears_disc import XenogearsDisc,unpack
+from tests.menu_catalog import menu_catalog
+from oracle.containers import parts as container_parts
+from oracle.xenogears_disc import XenogearsDisc,unpack
 from capstone import Cs,CS_ARCH_MIPS,CS_MODE_MIPS32,CS_MODE_LITTLE_ENDIAN
 from unicorn import UC_HOOK_CODE,Uc,UC_ARCH_MIPS,UC_MODE_MIPS32,UC_MODE_LITTLE_ENDIAN
 from unicorn.mips_const import UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_SP,UC_MIPS_REG_RA,UC_MIPS_REG_PC,UC_MIPS_REG_V0,UC_MIPS_REG_A2
@@ -38,9 +38,11 @@ def record(raw,gear):
 
 
 def main():
- with XenogearsDisc(sys.argv[1]) as disc:
-  merchant=GearMerchantImporter(disc,2).export_catalog();catalog=GearEquipmentImporter(disc).export_catalog();exe=disc.executable();overlay=disc.file(disc.dirs[16]+8);kernel=disc.file(disc.dirs[16]+1)
-  parts=RigAssetImporter.parts(disc.file(disc.dirs[16]));tables={member:unpack(parts[member]) for member in (16,17,18,19,42)}
+ image=str(sys.argv[1])
+ with XenogearsDisc(image) as disc:
+  merchant=menu_catalog(image)['gear_merchant_2']
+  exe=disc.executable();overlay=disc.file(disc.dirs[16]+8);kernel=disc.file(disc.dirs[16]+1)
+  parts=container_parts(disc.file(disc.dirs[16]));tables={member:unpack(parts[member]) for member in (16,17,18,19,42)}
  cpu=Uc(UC_ARCH_MIPS,UC_MODE_MIPS32|UC_MODE_LITTLE_ENDIAN);cpu.mem_map(0,0x200000)
  load,size=struct.unpack_from('<II',exe,24);cpu.mem_write(load&0x1fffffff,exe[2048:2048+size]);cpu.mem_write(0x1c5000,overlay)
  for offset,member,at in ((8,16,0x100000),(12,18,0x110000),(16,17,0x120000),(20,19,0x130000),(24,42,0x140000)):
@@ -103,8 +105,8 @@ def main():
    for hook in hooks:cpu.hook_del(hook)
   for (kind,item),values in prices.items():price_cases.append(dict(gear=gear,kind=kind,item=item,**values))
  with tempfile.TemporaryDirectory(prefix='xeno-gear-equipment-') as directory:
-  path=Path(directory)/'source.json';path.write_text(json.dumps(dict(catalog=catalog,merchant=merchant,cases=cases,services=service_cases,prices=price_cases),separators=(',',':')))
-  subprocess.run(['dotnet','run','--no-restore','--project',str(Path(__file__).parent/'domain/XenoDomainContracts.csproj'),'--','--gear-equipment='+str(path)],check=True)
+  path=Path(directory)/'source.json';path.write_text(json.dumps(dict(cases=cases,services=service_cases,prices=price_cases),separators=(',',':')))
+  subprocess.run(['dotnet','run','--no-restore','--project',str(Path(__file__).parent/'domain/XenoDomainContracts.csproj'),'--','--gear-equipment='+str(path),'--disc-image='+image],check=True)
  print('XENO_GEAR_EQUIPMENT_NATIVE_PASS original_recalculation_calls=5 recalculation_hooks=0 equipment_members=16,18,17,19,42 original_records=730 service_cases=8 price_presentations=16')
 
 

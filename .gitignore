@@ -41,9 +41,6 @@ __pycache__/
 .godot/
 .cache/
 .venv/
-/asset_pipeline/xeno_audio.so
-/asset_pipeline/xeno_audio.dylib
-/asset_pipeline/xeno_audio.dll
 build/
 /assets/local/
 *.import
@@ -55,3 +52,6 @@ build/
 /bin/
 /obj/
 /tests/domain/obj/
+/tests/*/obj/
+/tests/*/bin/
+/tests/domain/*/obj/
