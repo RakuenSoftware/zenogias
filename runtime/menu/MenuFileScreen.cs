@@ -88,10 +88,12 @@ public static class MenuFileScreen
         // 801d11f0: the message window's three text records (801d2f4c).
         if (text) MessageLines(program, font ?? throw new ArgumentNullException(nameof(font)), message, Add);
         // 801ce3c8: the small cursors while [33ch]+2fh is set (801d22f4(0) at Save, cleared by Yes, 801cc1a4).
-        if (save is { Stage: FileSaveStage.Blocks or FileSaveStage.Question })
+        // The Yes's frame (801cc1a4 cleared +2fh's question cursor; the block cursor and the chosen card's orb stay a frame).
+        bool choosing = save is { Stage: FileSaveStage.Blocks or FileSaveStage.Question } or { Stage: FileSaveStage.Writing, WritingShown: 0 };
+        if (choosing)
         {
             Add(BlockCursor(program, FileSaveChoice.Block(save.Position)));
-            if (save.Stage == FileSaveStage.Question && save.MessageOpen) Add(SmallCursor(program, save.Yes ? 2 : 3));
+            if (save!.Stage == FileSaveStage.Question && save.MessageOpen) Add(SmallCursor(program, save.Yes ? 2 : 3));
         }
         // 801ce338: the cursor's draw mode; the File cursor itself only before an option is chosen (801d22c4 clears +4).
         if (save == null && pieces.Cursor) MenuMainScreen.Cursor(program, 7 + view.OptionCursor, Add);
@@ -101,8 +103,9 @@ public static class MenuFileScreen
         if (save != null) Highlight(program, save, view.Highlight, cards);
         for (int card = 0; card < 2; card++) Icons(view, card, cards, program);
         BlockOutlines(program, pieces.Cards, cards, save);
-        if (pieces.Labels) CardLabels(program, pieces.Cards, cards, save is { Stage: FileSaveStage.Blocks or FileSaveStage.Question } ? FileSaveChoice.Block(save.Position) / BlocksPerCard : -1);
-        if (save is { Stage: FileSaveStage.Writing or FileSaveStage.Finished }) Progress(program, save.Stage == FileSaveStage.Finished, cards);
+        if (pieces.Labels) CardLabels(program, pieces.Cards, cards, choosing ? FileSaveChoice.Block(save!.Position) / BlocksPerCard : -1);
+        if (save is { Stage: FileSaveStage.Writing or FileSaveStage.Finished } && save.WritingFill >= 0)
+            Progress(program, save.Stage == FileSaveStage.Finished, cards, save.WritingFill, Accessing(view.Ticks));
         if (pieces.Top is { } top) MenuEntry.Panels(program, top, Add);
         MenuEntry.Money(program, pieces.Top, Add);
         if (pieces.PlayTime) MenuMainScreen.PlayTime(program, pieces.PlayTicks, Add);
@@ -152,6 +155,23 @@ public static class MenuFileScreen
             WindowCalls: frame >= opening && frame < closed ? frame - opening + 1 : 0, Text: frame >= text && frame < closed);
         if (frame == 0) { TopFrame(program, main, table); return false; }
         Frame(program, view with { Save = null }, table, font, pieces);
+        return false;
+    }
+
+    /// <summary>
+    /// File closing (Cancel in its loop), frame by frame from its first frame: a frame of the loop without the File cursor's glyph
+    /// and the card labels ([33ch]+4 and +68h cleared); then 801d1eb0 and 801d29a8(1, ..): the cards' outlines through the
+    /// screen matrix zooming out while the panels slide back in, the options as linked (the option cursor's orb lit); the
+    /// slide's last frame with the gold window; then the top level (true: <paramref name="top"/> draws it).
+    /// </summary>
+    public static bool Closing(MenuProgram program, MainMenuView main, MenuFileView view, int frame, MenuOrderTable table, XenoFont font, Action<MenuOrderTable> top)
+    {
+        Action<Action<MenuPacket>> options = add => MenuArcs.Options(program, OptionsVariant, view.MainCursor, view.OptionCursor, view.Options, add);
+        if (frame == 0) { Frame(program, view with { Save = null }, table, font, new Pieces(view.Cards, Labels: false, Cursor: false, options)); return false; }
+        if (MenuEntry.Closing(main, frame - 1) is not { } shown) { top(table); return true; }
+        // The slide's last frame (the gold window back): [33ch]+21h set again, the play time and its window.
+        Frame(program, view with { Save = null }, table, font, new Pieces(view.Cards, Labels: false, Cursor: false, options, MenuEntry.Closing(frame - 1), Top: shown,
+            PlayTime: shown.Gold, PlayTicks: main.PlayTicks));
         return false;
     }
 
@@ -240,14 +260,19 @@ public static class MenuFileScreen
     }
 
     /// <summary>
-    /// 801cff64 while [33ch]+52h is set: "accessing memory card..." (glyph 161h at (a0h, 64h) into [44ch]+3f0h; linked while
-    /// the frame counter work+2d8h mod 6 &lt; 4, always once finished), the bar (glyph 160h, 12 quads at +30h) and its fill
+    /// 801cff64 while [33ch]+52h is set: "accessing memory card..." (glyph 161h at (a0h, 64h) into [44ch]+3f0h; see
+    /// <see cref="Accessing"/>), the bar (glyph 160h, 12 quads at +30h) and its fill
     /// (801caeec: POLY_F4 placed at (20h, 61h) .. (20h + work[44ch]+7b0h, 68h), yellow a0a000h while writing, green 00a000h
     /// and 100h wide once written, 801cb098).
     /// </summary>
-    public static void Progress(MenuProgram program, bool written, Action<MenuPacket> add, int fill = 0x100)
+    /// <summary>"accessing memory card..." linked on the frame drawn: 801d00bc..801d0110 link it when the frame counter
+    /// work+2d8h mod 6 is 4 or 5, or once the bar is full ([33ch]+52h = 2); the counter steps with 801d01d0's calls
+    /// (<paramref name="ticks"/>).</summary>
+    public static bool Accessing(int ticks) => ticks % 6 >= 4;
+
+    public static void Progress(MenuProgram program, bool written, Action<MenuPacket> add, int fill = 0x100, bool accessing = true)
     {
-        program.Glyphs.Emit(add, 0x161, 0xa0, 0x64);
+        if (accessing || written) program.Glyphs.Emit(add, 0x161, 0xa0, 0x64);
         program.Glyphs.Emit(add, 0x160, 0xa0, 0x64);
         if (written) fill = 0x100;
         add(MenuPacket.FlatQuad([(0x20, 0x61), (0x20 + fill, 0x61), (0x20, 0x68), (0x20 + fill, 0x68)], written ? 0x00a000 : 0x00a0a0, semi: false));

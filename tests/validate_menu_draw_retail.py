@@ -343,7 +343,14 @@ for _name in ('status','items'):SCRIPTS[_name+'-again']=SCRIPTS[_name+'-close']+
 # Screens recorded frame by frame from a later frame (FRAMES_FROM): 'file-ask' from the block choice's loop through the
 # question's window opening (801d2f4c: 801d3b00's growth, the text's two frames) into its loop (801caa38).
 FRAMES_FROM={'file-ask':150}
-ANIMATED={'file','file-ask','status-equip','status-abilities','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
+# File closed again (Cancel once its loop runs, frame 192): 801d2cb4's close back to the top level, recorded frame by frame
+# from the press.
+SCRIPTS['file-close']=SCRIPTS['file']+[5]+[8]*80
+FRAMES_FROM['file-close']=190
+# The save's write played as retail plays it (the port writes at once): from the question's loop through the Yes (read in
+# frame 214), the write's message and bar (215..256) and "Finished".
+FRAMES_FROM['file-finished']=210
+ANIMATED={'file','file-ask','file-close','file-finished','status-equip','status-abilities','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the

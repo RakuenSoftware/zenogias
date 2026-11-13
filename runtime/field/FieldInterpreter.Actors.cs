@@ -779,12 +779,10 @@ public sealed partial class FieldInterpreter
     private void EnterAtEntry(int entry)
     {
         if (Host.PlaceAtEntry(Actor, entry) is not { } row) return;
-        int sector = row.Camera == 0xff ? Get(8) : row.Camera;
-        int heading = ((sector + 4) & 7) << 9;
+        int heading = FieldEntranceView.Heading((byte)row.Camera, Get);
         var camera = Host.Camera;
         camera.Heading = (short)heading; camera.HeadingGoal = (short)heading; camera.HeadingFixed = heading << 16;
-        int facing = row.Facing == 0xff ? Get(6) : row.Facing;
-        ushort direction = (ushort)((((facing - 2) & 7) << 9) | 0x8000);
+        ushort direction = FieldEntranceView.Facing((byte)row.Facing, Get);
         var actor = Host.Actor(Actor); actor.Direction = direction; actor.Direction106 = direction; actor.Direction108 = direction;
         Host.ActorChanged(Actor, ActorChange.Direction);
     }

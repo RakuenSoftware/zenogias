@@ -15,16 +15,18 @@ public sealed class MeshGroup
     /// <summary>Textured flat records (FT3 / FT4: mesh records 1, 5, 9, 0xd): the ones the depth-cued draw columns 4 / 5
     /// draw with DPCS (8002ef0c, 8002f0e4, 8002fcfc, 8002ff0c); every other record draws as in column 0.</summary>
     public bool DepthCued;
-    /// <summary>Records a column-1 object relights every frame (0..3, 8, 9 of a lit build; see FieldModelMeshes.Build):
-    /// their <see cref="Normals"/> are the normals the GTE lights (source axes with y negated, unit length) and
-    /// <see cref="MatrixBase"/> holds per vertex what the light multiplies (1 on a textured record, primitive colour / 510 on
-    /// an untextured one: NCS / NCT give IR' / 16 as the packet colour, NCCS / NCCT the colour times IR' / 4096).</summary>
-    public bool MatrixLit;
-    public List<double> MatrixBase = new();
     public List<double> Vertices = new(), Normals = new(), Uv = new(), Colors = new();
     public List<List<double>> Morphs = new();
     /// <summary>Environment-mapped groups: per-vertex view normals (4096 = 1) and the map's place in its atlas.</summary>
     public List<double>? EnvironmentNormals;
+    /// <summary>The normal the GTE lights each vertex by when the model is drawn lit (x, y, z per vertex, converted axes, 4096 =
+    /// 1, lengths as retail keeps them): a Gouraud record's vertex normal, else its face normal (<see cref="FieldModelMeshes.FaceNormal"/>).</summary>
+    public List<double> LightNormals = new();
+    /// <summary>Records a column-1 object relights every frame (0..3, 8, 9 of a lit build; see FieldModelMeshes.Build): drawn
+    /// shaded by the scene's vertex light over <see cref="LightNormals"/>, their colours being what the light multiplies (1 on a
+    /// textured record: NCS / NCT give IR' / 16 as the packet colour; primitive colour / 510 on an untextured one: NCCS / NCCT
+    /// give the colour times IR' / 4096).</summary>
+    public bool MatrixLit;
     public double[] EnvironmentOrigin = [0, 0], EnvironmentSize = [1, 1];
     public int VertexCount => Vertices.Count / 3;
 }
@@ -53,12 +55,11 @@ public static class FieldModelMeshes
     /// <param name="unwrittenColour">The objects drawing this model have build mode 0 (object flags &amp; 0xc clear, 800714b0):
     /// the FT3 / FT4 builders (8002d814, 8002d530) then write no colour into the packet (only its code byte, 8002d958), so
     /// the drawn colour is the allocator's cleared word: 0, texture modulation by black.</param>
-    /// <param name="litBuild">The objects drawing this model have a lit build mode (object flags &amp; 0xc set): the lit flat
-    /// records' builders light them from their face normal (8002cdcc / 8002cf58 NCCS with the primitive colour, 8002d814 /
-    /// 8002d530 NCS), and the objects draw in column 1 (80073e38), which lights records 0..3, 8 and 9 again every frame
-    /// with the object's rotation (<see cref="MeshGroup.MatrixLit"/>).</param>
+    /// <param name="litBuild">The objects drawing this model have a lit build mode (object flags &amp; 0xc set): they draw in
+    /// column 1 (80073e38), which lights records 0..3, 8 and 9 again every frame with the object's rotation
+    /// (<see cref="MeshGroup.MatrixLit"/>).</param>
     /// <remarks>With <paramref name="lighting"/> (a field's own models) every colour is the GTE's: the groups are unshaded
-    /// and carry the built (or draw-time) packet colours, so no scene light reaches them.</remarks>
+    /// and carry the built packet colours, except the column-1 records, which the scene's vertex light draws.</remarks>
     public static MeshModel Build(FieldModel model, VramPictureSet textures, bool fullPages = false, (int X, int Y)? textureOrigin = null, FieldLighting? lighting = null, bool unwrittenColour = false, bool litBuild = false)
     {
         var result = new MeshModel();
@@ -102,17 +103,6 @@ public static class FieldModelMeshes
             // Reflecting y reverses winding; negating x and z keeps the source face's front.
             return [-nx, ny, -nz];
         }
-        // 8002db84: OuterProduct12 8004a4d8(v2 - v0, v1 - v0) (the GTE's OP of D = its first and IR = its second argument:
-        // (v2 - v0) x (v1 - v0)) scaled down by the square root of its largest component, then VectorNormal (80048d68):
-        // the face normal in source axes, 4096 = 1.
-        (short, short, short) FaceNormal(FieldPrimitive primitive)
-        {
-            var v = block.Vertices; int a = primitive.I0 * 3, b = primitive.I1 * 3, c = primitive.I2 * 3;
-            long e1x = v[c] - v[a], e1y = v[c + 1] - v[a + 1], e1z = v[c + 2] - v[a + 2], e2x = v[b] - v[a], e2y = v[b + 1] - v[a + 1], e2z = v[b + 2] - v[a + 2];
-            double nx = e1y * e2z - e1z * e2y, ny = e1z * e2x - e1x * e2z, nz = e1x * e2y - e1y * e2x, length = Math.Sqrt(nx * nx + ny * ny + nz * nz);
-            if (length == 0) return (0, 0, 0);
-            return ((short)Math.Round(nx / length * 4096), (short)Math.Round(ny / length * 4096), (short)Math.Round(nz / length * 4096));
-        }
         void AddVertex(MeshGroup group, int vertex)
         {
             group.Vertices.Add(block.Vertices[vertex * 3] / 64.0); group.Vertices.Add(-block.Vertices[vertex * 3 + 1] / 64.0); group.Vertices.Add(block.Vertices[vertex * 3 + 2] / 64.0);
@@ -137,6 +127,7 @@ public static class FieldModelMeshes
                     if (!AddNormal(group, vertex)) group.Normals.AddRange(flat);
                     group.EnvironmentNormals!.Add(block.Normals[vertex * 3] / 4096.0); group.EnvironmentNormals.Add(-block.Normals[vertex * 3 + 1] / 4096.0); group.EnvironmentNormals.Add(block.Normals[vertex * 3 + 2] / 4096.0);
                     // A zero view normal samples texel (0x40, 0x40) of the 128-texel map.
+                    group.LightNormals.AddRange([0, 0, 0]);
                     group.Uv.Add(64.5 / 128); group.Uv.Add(64.5 / 128);
                     group.Colors.AddRange([1, 1, 1, 1]);
                 }
@@ -165,37 +156,28 @@ public static class FieldModelMeshes
             // the back colour (fe 3f) nor any light reaches it.
             bool raw = primitive.Textured && primitive.RawTexture;
             // Column 1 (a lit build) relights records 0..3, 8 and 9 every frame: 8002ed20 F3 / 8002f8d0 F4 NCCS and 8002f2e0 FT3 /
-            // 8002fae8 FT4 NCS of the face normal (the stream 8002db84 filled at build), 8002f6b4 G3 NCCT and 8002f4b4 GT3 NCT
-            // of the vertex normals; G4 / GT4 (0xa, 0xb) keep their built colours.
+            // 8002fae8 FT4 NCS of the face normal, 8002f6b4 G3 NCCT and 8002f4b4 GT3 NCT of the vertex normals; G4 / GT4 (0xa, 0xb)
+            // keep their built colours. Every other field group is unshaded: its packet colour is the built one.
             bool matrixLit = lighting != null && litBuild && primitive.MeshType is 0 or 1 or 2 or 3 or 8 or 9 && !raw;
-            var target = Group(texture, blend, opacity, false, lighting != null || raw, flatTextured, matrixLit);
-            // Lit flat records (0, 1, 8, 9) of a lit build: NCCS / NCS of the face normal 8002db84 makes from corners 0, 1, 2.
-            if (lighting != null && litBuild && (primitive.MeshType & 6) == 0 && !raw)
-            {
-                var (fx, fy, fz) = FaceNormal(primitive);
-                var lit = lighting.Light(fx, fy, fz, primitive.Textured ? null : ((int)(primitive.Command & 255), (int)(primitive.Command >> 8 & 255), (int)(primitive.Command >> 16 & 255)));
-                double scale = primitive.Textured ? 128.0 : 255.0;
-                color = [lit.R / scale * gain, lit.G / scale * gain, lit.B / scale * gain, 1];
-            }
-            var flatNormal = FlatNormal(primitive);
-            if (matrixLit && (primitive.MeshType & 2) == 0) { var (fx, fy, fz) = FaceNormal(primitive); flatNormal = [fx / 4096.0, -fy / 4096.0, fz / 4096.0]; }
+            var target = Group(texture, blend, opacity, false, lighting != null && !matrixLit || raw, flatTextured, matrixLit);
             if (raw) color = [1, 1, 1, 1];
+            if (matrixLit) color = primitive.Textured ? [1, 1, 1, 1] : [(primitive.Command & 255) / 510.0 * gain, (primitive.Command >> 8 & 255) / 510.0 * gain, (primitive.Command >> 16 & 255) / 510.0 * gain, 1];
+            var flatNormal = FlatNormal(primitive);
             bool vertexNormals = (block.Flags & 0x10) != 0 && block.SeparateNormals;
             ReadOnlySpan<int> order = corners == 4 ? [0, 1, 2, 3, 2, 1] : [0, 1, 2];
+            // The lit draw (8002f2e0 NCS, 8002f4b4 NCT): a Gouraud record reads its vertices' normals (8002f550: the normal array at
+            // the vertex index), the others the face normal built with the packets (8002d8dc -> 8002db84, one per primitive).
+            bool gouraud = (primitive.MeshType & 2) != 0;
+            var face = gouraud ? default : FaceNormal(block.Vertices, primitive.I0, primitive.I1, primitive.I2);
             foreach (int corner in order)
             {
                 int vertex = primitive.Index(corner); AddVertex(target, vertex);
-                if (matrixLit)
-                {
-                    if ((primitive.MeshType & 2) != 0) target.Normals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
-                    else target.Normals.AddRange(flatNormal);
-                    if (primitive.Textured) target.MatrixBase.AddRange([1, 1, 1, 1]);
-                    else target.MatrixBase.AddRange([(primitive.Command & 255) / 510.0 * gain, (primitive.Command >> 8 & 255) / 510.0 * gain, (primitive.Command >> 16 & 255) / 510.0 * gain, 1]);
-                }
-                else if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
+                if (gouraud) target.LightNormals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
+                else target.LightNormals.AddRange([face.X / 4096.0, -face.Y / 4096.0, face.Z / 4096.0]);
+                if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);
                 if (primitive.Textured) { var (u, v) = primitive.Uv(corner); target.Uv.Add((u - left + 0.5) / width); target.Uv.Add((v - top + 0.5) / height); }
                 else { target.Uv.Add(0); target.Uv.Add(0); }
-                if (lighting != null && (primitive.MeshType & 2) != 0 && !raw)
+                if (lighting != null && (primitive.MeshType & 2) != 0 && !raw && !matrixLit)
                 {
                     // Gouraud records are lit per vertex when built: G3/G4 NormalColorCol3 (NCCT 8004a280) with the
                     // primitive colour, GT3/GT4 NormalColor3 (NCT 8004a1b8) as texture modulation (128 = 1).
@@ -208,6 +190,25 @@ public static class FieldModelMeshes
             }
         }
         return new() { Groups = groups, Flags = block.Flags };
+    }
+
+    /// <summary>
+    /// Kernel 8002db84, a face's normal as the packet builder stores it (source axes, 4096 = 1): OuterProduct0 (8004a4d8) of
+    /// v2 - v0 and v1 - v0, each component divided (truncating) by SquareRoot0 (80048c4c) of the largest magnitude
+    /// (8002dc9c), then VectorNormalS (80048d68).
+    /// </summary>
+    public static (int X, int Y, int Z) FaceNormal(short[] vertices, int i0, int i1, int i2)
+    {
+        var e1 = new Xeno.Battling.BattlingVector(vertices[i1 * 3] - vertices[i0 * 3], vertices[i1 * 3 + 1] - vertices[i0 * 3 + 1], vertices[i1 * 3 + 2] - vertices[i0 * 3 + 2]);
+        var e2 = new Xeno.Battling.BattlingVector(vertices[i2 * 3] - vertices[i0 * 3], vertices[i2 * 3 + 1] - vertices[i0 * 3 + 1], vertices[i2 * 3 + 2] - vertices[i0 * 3 + 2]);
+        var cross = Xeno.Battling.BattlingMath.OuterProduct0(e2, e1);
+        int x = cross.X, y = cross.Y, z = cross.Z, ax = Math.Abs(x), ay = Math.Abs(y), az = Math.Abs(z);
+        // 8002dc9c: x unless y or z is larger, then y unless z is larger, else z (the signed value; its magnitude is rooted).
+        int largest = ax >= ay && ax >= az ? x : ay >= az ? y : z;
+        int root = Xeno.Battling.BattlingMath.SquareRoot0(Math.Abs(largest));
+        if (root == 0) return (0, 0, 0);
+        Xeno.Battling.BattlingMath.Normalize(x / root, y / root, z / root, out var normal);
+        return (normal.X, normal.Y, normal.Z);
     }
 
     /// <summary>
@@ -257,7 +258,7 @@ public static class FieldModelMeshes
                 }
                 var key = (group.Texture, group.Blend, group.Opacity, group.Cull, group.EnvironmentNormals != null, group.Unshaded, group.DepthCued, group.MatrixLit);
                 if (!lookup.TryGetValue(key, out var target)) { lookup[key] = group; merged.Add(group); continue; }
-                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors); target.MatrixBase.AddRange(group.MatrixBase);
+                target.Vertices.AddRange(group.Vertices); target.Normals.AddRange(group.Normals); target.LightNormals.AddRange(group.LightNormals); target.Uv.AddRange(group.Uv); target.Colors.AddRange(group.Colors);
                 if (group.EnvironmentNormals != null) target.EnvironmentNormals!.AddRange(group.EnvironmentNormals);
                 for (int shape = 0; shape < target.Morphs.Count && shape < group.Morphs.Count; shape++) target.Morphs[shape].AddRange(group.Morphs[shape]);
             }

@@ -267,7 +267,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
-    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor; its camera and facing
+    /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
     public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
         if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
@@ -615,7 +616,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>
     /// The actor draw pass's screen test (80075b44, 80075e84..80075ecc): every sprite actor (+0x58 bit 0x40) whose script
     /// entity lacks +4 bit 0x2000 projects its local (0, -2 * (h / 3), 0), h = (s16)800af9fc, and +4 bit 0x200 says the
-    /// point is off screen (x + 9 or y + 0x27 outside 0x143 / 0x18f, unsigned). 9c and the initialiser (8007ff70) read it.
+    /// point is off screen (<see cref="Xeno.Field.FieldProjection.OffScreen"/>: y + 9 outside 0x143 or x + 0x27 outside 0x18f). 9c and the initialiser (8007ff70) read it.
     /// </summary>
     public void ScreenBounds()
     {
@@ -646,7 +647,7 @@ public sealed partial class XenoFieldHost : IFieldHost
 
             if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
             var (x, y) = ActorScreenPoint(actor, lift);
-            entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
+            entity.Flags4 = Xeno.Field.FieldProjection.OffScreen(x, y) ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
         }
     }
 
@@ -755,7 +756,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// (ScaleMatrix 0x800 at 80074ff0); so the lights turn with the camera and their strength is half the world scale.
     /// BK = the view setup's ambient &lt;&lt; 4 (80030c40 from 8007501c, 800afb04); LCM is the colour matrix 8006fdec loaded,
     /// which nothing in a field loads again (the fe 3d / fe 3e matrices 800b221c / 800b223c and the fe 3f back colour reach
-    /// only a Gear field's mecha draw, 8007520c -&gt; 801e7d14, behind 800b2264). The engine's matrix light takes the rows of
+    /// only a Gear field's mecha draw, 8007520c -&gt; 801e7d14, behind 800b2264). The engine's vertex light (GteColourSteps: NCS's 4096 and 128 steps) takes the rows of
     /// L x (view / 2) as world directions in scene axes (y negated; the object's rotation is the view's own transform) and
     /// LCM / BK in texture-modulation units (2 / 4096: IR' / 16 is the packet colour, 128 = 1). While the cue is set every
     /// model draws in column 4 / 5, which relights nothing. Runs every frame after the view is taken.
@@ -763,7 +764,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     public void ModelLightFrame()
     {
         if (SceneData is not { } data) return;
-        ModelMatrixLight? light = null;
+        (Vector3, Vector3, Vector3, Vector3, Vector3, Vector3, Vector3)? key = null;
         if (Lighting.Fog == 0)
         {
             var gte = _viewLighting ??= new Xeno.Disc.FieldLighting(data.View);
@@ -776,13 +777,16 @@ public sealed partial class XenoFieldHost : IFieldHost
                 return new(d[0] / 4096f, -d[1] / 4096f, d[2] / 4096f);
             }
             Vector3 Colour(int column) => new(gte.Lcm[0, column] / 2048f, gte.Lcm[1, column] / 2048f, gte.Lcm[2, column] / 2048f);
-            light = new ModelMatrixLight(Direction(0), Direction(1), Direction(2), Colour(0), Colour(1), Colour(2), new Vector3(gte.Bk[0] / 2048f, gte.Bk[1] / 2048f, gte.Bk[2] / 2048f));
+            key = (Direction(0), Direction(1), Direction(2), Colour(0), Colour(1), Colour(2), new Vector3(gte.Bk[0] / 2048f, gte.Bk[1] / 2048f, gte.Bk[2] / 2048f));
         }
-        if (Scene.MatrixLight == light) return;
-        var error = Scene.SetModelMatrixLight(light);
-        if (error != Error.Ok) throw new InvalidOperationException($"Field model light: the engine refused {light} ({error}).");
-        if (light != null && !_lightShown) { _lightShown = true; GD.Print($"XENO_MATRIX_LIGHT {light} surfaces={Scene.MatrixLitSurfaces}"); }
+        if (_shownModelLight == key && _modelLightSet) return;
+        _shownModelLight = key; _modelLightSet = true;
+        VertexLight? light = key is { } k2 ? new VertexLight(k2.Item7, [k2.Item1, k2.Item2, k2.Item3], [k2.Item4, k2.Item5, k2.Item6], GteColourSteps.Normal, GteColourSteps.Shade, GteColourSteps.Limit) : null;
+        var error = Scene.SetVertexLight(light);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field model light: the engine refused {key} ({error}).");
+        if (light != null && !_lightShown) { _lightShown = true; GD.Print($"XENO_MODEL_LIGHT {key}"); }
     }
+    private (Vector3, Vector3, Vector3, Vector3, Vector3, Vector3, Vector3)? _shownModelLight; private bool _modelLightSet;
     private bool _lightShown;
     private Xeno.Disc.FieldLighting? _viewLighting;
 
