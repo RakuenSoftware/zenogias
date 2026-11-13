@@ -46,7 +46,9 @@ public static class BattlingDrawContracts
             session.PadSamples=scenario.TryGetProperty("queue",out var queue) && queue.GetBoolean();
             // The oracle reads files at once: the load wait is the loop's one frame.
             session.LoadFrames=static _ => 1;
-            session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,0,0); };
+            // Exports that name the pad types (80035734: a digital pad in port 1) carry "pads"; older ones had none in either port.
+            byte type0=(byte)(scenario.TryGetProperty("pads",out var pads)?pads[0].GetInt32():0);
+            session.PadDriver=held => { ushort pressed=(ushort)(held&~previous); previous=held; return new BattlingKernelPad(pressed,pressed,type0,0); };
             session.Start(request,scenario.GetProperty("seed").GetUInt32());
             // The program start's loads (text colours, the fire's colours) belong to the first frame.
             var startLoads=session.Overlay.Uploads.ToList();

@@ -235,7 +235,8 @@ public sealed class BattlingSession
     void PauseTest(ushort first, ushort second)
     {
         ToMenu();
-        int mode=Menu.PauseRequest(first,second,Match.Countdown,1,0,Match.SecondComputer!=0,Match.State.HpFloor,Match.State.GameKind);
+        // 80079f8c..80079fbc: the ports' pad types (80035734) from the pad driver.
+        int mode=Menu.PauseRequest(first,second,Match.Countdown,_type0,_type1,Match.SecondComputer!=0,Match.State.HpFloor,Match.State.GameKind);
         if (mode==0) return;
         Menu.Pause(mode); MenuEvents();
     }
@@ -376,7 +377,7 @@ public sealed class BattlingSession
                 case BattlingPresentationKind.StopSounds: SoundOutput!.StopAllSounds(); break;
             }
         }
-        if (Match.Program is 1 or 7) Sounds.Update(BattlingListener.AfterTraversal(Match.Camera.Eye,Match.Camera.Reference,Match.Second));
+        if (Match.Program is 1 or 7) Sounds.Update(new BattlingListener(Match.Camera.Eye,Match.Camera.Reference));
         Sounds.Refresh();
     }
 

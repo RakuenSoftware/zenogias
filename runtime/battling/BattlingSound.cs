@@ -146,7 +146,7 @@ public sealed class BattlingSound
     /// <summary>
     /// 8008e8b0 (the fight draw 80084394): every active positional slot's point (s16 words) minus the listener 80096fa8 (the
     /// camera's reference point, 80089a98) goes through RTPS with the view of <see cref="BattlingListener"/>: volume
-    /// (0x3000 - SZ3) * 127 / 6144 held to 0x28..0x7f, pan SX2 (held to 0..0x140) * 127 / 320. A slot of age 0 starts
+    /// (0x3000 - SZ3) * 127 / 12288 (8008e9f8..8008ea18: * 127, / 6, >> 11) held to 0x28..0x7f, pan SX2 (held to 0..0x140) * 127 / 320. A slot of age 0 starts
     /// playing with them; older ones have their channel's pan and volume set. Then every age + 1.
     /// </summary>
     public void Update(in BattlingListener listener)
@@ -158,7 +158,7 @@ public sealed class BattlingSound
             var point=s.Kind==1 || s.Anchor==null?s.Point:s.Anchor();
             var screen=listener.Project(point);
             int x=Math.Clamp(screen.X,0,0x140);
-            int volume=Math.Clamp((0x3000-screen.Z)*127/6144,0x28,0x7f), pan=x*127/320;
+            int volume=Math.Clamp((0x3000-screen.Z)*127/12288,0x28,0x7f), pan=x*127/320;
             if (s.Age!=0) { _output.PanChannel(s.Channel,pan); _output.SetChannelVolume(s.Channel,volume); }
             else _output.PlayOnChannel(s.Sound,s.Channel,volume,pan);
         }
@@ -194,45 +194,6 @@ public readonly struct BattlingListener
         var view=default(BattlingMatrix);
         BattlingMath.MulMatrix0(aspect,rotation,ref view);
         View=new(view.M00,view.M01,view.M02,view.M10,view.M11,view.M12,view.M20,view.M21,view.M22,-t.X,-t.Y,-t.Z);
-    }
-
-    BattlingListener(Xeno.Field.GteMatrix view, BattlingVector reference) { View=view; Reference=reference; }
-
-    static BattlingMatrix ToMatrix(in Xeno.Field.GteMatrix m)=>new() { M00=m.M11,M01=m.M12,M02=m.M13,M10=m.M21,M11=m.M22,M12=m.M23,M20=m.M31,M21=m.M32,M22=m.M33,Tx=m.TX,Ty=m.TY,Tz=m.TZ };
-    static Xeno.Field.GteMatrix ToGte(in BattlingMatrix m)=>new(m.M00,m.M01,m.M02,m.M10,m.M11,m.M12,m.M20,m.M21,m.M22,m.Tx,m.Ty,m.Tz);
-
-    /// <summary>
-    /// The GTE state the sound update 8008e8b0 projects with: the draw (800840cc) calls it right after the traversal
-    /// 8008a7e0 of player 2's model (8008434c), which loads each drawn node's screen matrix (node +0xc: the scene's view
-    /// composed with the root's rotation, scale and position less the render origin, then each bone's local matrix,
-    /// 8004931c) into the GTE before drawing it (8008aa30..8008aa6c). The last node drawn in the depth-first order (children
-    /// in the order they were linked, 80089c88) whose part is modelled and not hidden leaves its matrix.
-    /// </summary>
-    public static BattlingListener AfterTraversal(in BattlingVector eye, in BattlingVector reference, BattlingFighter fighter)
-    {
-        var view=new BattlingListener(eye,reference);
-        var body=fighter.Body; var pose=body.Pose; var bones=pose.Bones; var gear=body.Gear;
-        var root=pose.Root;
-        root.Tx=(short)(fighter.Position.X-reference.X); root.Ty=(short)(fighter.Position.Y-reference.Y); root.Tz=(short)(fighter.Position.Z-reference.Z);
-        BattlingMath.Compose(ToMatrix(view.View),in root,out var rootScreen);
-        var screen=new BattlingMatrix[bones.Length];
-        BattlingMatrix? last=null;
-        void Visit(int parent, in BattlingMatrix parentScreen)
-        {
-            for (int index=0;index<bones.Length;index++)
-            {
-                if (bones[index].Parent!=parent) continue;
-                ref readonly var bone=ref bones[index];
-                BattlingMatrix local=default;
-                BattlingMath.RotMatrix(bone.RotationX,bone.RotationY,bone.RotationZ,ref local);
-                local.Tx=bone.TranslationX; local.Ty=bone.TranslationY; local.Tz=bone.TranslationZ;
-                BattlingMath.Compose(in parentScreen,in local,out screen[index]);
-                if (gear.Modelled[index] && !body.Hidden[index]) last=screen[index];
-                Visit(index,screen[index]);
-            }
-        }
-        Visit(-1,rootScreen);
-        return last is { } m?new BattlingListener(ToGte(m),reference):view;
     }
 
     /// <summary>VectorNormal 80048d7c: VectorNormalS's arithmetic (s16 inputs) into long components.</summary>
