@@ -267,7 +267,8 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
-    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor.</summary>
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor; its camera and facing
+    /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
     public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
         if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
@@ -615,7 +616,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <summary>
     /// The actor draw pass's screen test (80075b44, 80075e84..80075ecc): every sprite actor (+0x58 bit 0x40) whose script
     /// entity lacks +4 bit 0x2000 projects its local (0, -2 * (h / 3), 0), h = (s16)800af9fc, and +4 bit 0x200 says the
-    /// point is off screen (x + 9 or y + 0x27 outside 0x143 / 0x18f, unsigned). 9c and the initialiser (8007ff70) read it.
+    /// point is off screen (<see cref="Xeno.Field.FieldProjection.OffScreen"/>: y + 9 outside 0x143 or x + 0x27 outside 0x18f). 9c and the initialiser (8007ff70) read it.
     /// </summary>
     public void ScreenBounds()
     {
@@ -633,7 +634,7 @@ public sealed partial class XenoFieldHost : IFieldHost
             }
             if (!Drawings.IsSprite(actor) || (entity.Flags4 & 0x2000) != 0 || !Scene.Actors.ContainsKey(actor.ToString())) continue;
             var (x, y) = ActorScreenPoint(actor, lift);
-            entity.Flags4 = (uint)(x + 9) >= 0x143 || (uint)(y + 0x27) >= 0x18f ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
+            entity.Flags4 = Xeno.Field.FieldProjection.OffScreen(x, y) ? entity.Flags4 | 0x200 : entity.Flags4 & ~0x200u;
         }
     }
 

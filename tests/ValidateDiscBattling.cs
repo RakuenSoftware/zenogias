@@ -55,7 +55,7 @@ public partial class ValidateDiscBattling : Node
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             DiscFieldView.InterpreterCreated = vm => GD.Print($"DISC_BATTLING fresh field progress=0x{vm.Get(0):x} var246=0x{vm.Get(Flags):x4} var402={vm.Get(Opening)}");
             loop.Campaign = null; loop.ChangeField(Field, 0);
-            bool talked = false, captured = false; int phase = 0; int trial = 0, trialStart = 0, chosen = 0, escape = 0; long trialFrom = long.MaxValue, bestGain = 0; var random = new Random(7);
+            bool talked = false, captured = false, pressedAtCounter = false; int phase = 0; int trial = 0, trialStart = 0, chosen = 0, escape = 0; long trialFrom = long.MaxValue, bestGain = 0; var random = new Random(7);
             byte boutResult = 0xff; int boutFrames = 0;
             for (int tick = 0; tick < ticks; tick++)
             {
@@ -133,7 +133,20 @@ public partial class ValidateDiscBattling : Node
                         int target = choosing.ChoiceCount == 2 && owner == 26 && pc is >= 0x1620 and < 0x1660 ? 1 : 0;
                         if (choosing.ChoiceCursor < target) Press("ui_down", tick % 8 < 2); else Press("ui_accept", tick % 8 < 2);
                     }
-                    else if (dialogue || !host.PlayerControlTicked) Press("ui_accept", tick % 12 < 2);
+                    else if (dialogue || !host.PlayerControlTicked)
+                    {
+                        // A dialogue that opens after circle was pressed at the counter is the barker's talk.
+                        if (dialogue && pressedAtCounter) talked = true;
+                        Press("ui_accept", tick % 12 < 2);
+                    }
+                    else if (talked && phase == 0)
+                    {
+                        // The talk ended with control back and no bout: the lobby's barker offers bouts only at game progress
+                        // 0x75 (a7 slot 2, 0404: 86 75 -> 0409 calls a26's offer; any other progress goes on to 040d, the
+                        // registration lines of a26 script 4).
+                        GD.Print($"DISC_BATTLING the barker talked without offering a bout: game progress (variable 0) is 0x{vm.Get(0):x}, the offer needs 0x75 (a7 0404); var246=0x{vm.Get(Flags):x4}");
+                        break;
+                    }
                     else if (!talked)
                     {
                         Press("ui_accept", false);
@@ -144,8 +157,8 @@ public partial class ValidateDiscBattling : Node
                         if (!captured) { await Capture(capture, "lobby"); captured = true; }
                         if (distance < 12 * 12)
                         {
-                            Hold(Pads[chosen], false); Press("ui_accept", tick % 6 == 3);
-                            if (tick % 6 == 5 && dialogue) talked = true;
+                            Hold(Pads[chosen], false); Press("ui_accept", tick % 12 < 4);   // a press held for a few frames, as a player's is
+                            pressedAtCounter = true;
                         }
                         else
                         {
