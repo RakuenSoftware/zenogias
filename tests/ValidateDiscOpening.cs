@@ -828,7 +828,7 @@ public partial class ValidateDiscOpening : Node
     {
         if (_capture == "" || DisplayServer.GetName() == "headless") return;
         await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-        using var image = GetViewport().GetTexture().GetImage();
+        using var image = ViewportCapture.Take(GetViewport());
         string path = _capture.EndsWith(".png", StringComparison.Ordinal) ? _capture[..^4] : _capture;
         path = $"{path}-{++_captures:d2}-{what}.png";
         image.SavePng(path); GD.Print("DISC_OPENING capture " + path);
