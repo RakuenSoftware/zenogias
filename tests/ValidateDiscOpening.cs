@@ -339,6 +339,20 @@ public partial class ValidateDiscOpening : Node
                 }
                 if (inputWaitPoint >= 0 && inputWaitPoint != routeIndex) inputWaitPoint = -1;
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
+                // Observe real field movement even while the journal owns the pad. This must precede its
+                // early continue so held input, control holds and material changes remain visible.
+                if (IsInstanceValid(loop.DiscField))
+                {
+                    var view = loop.DiscField!;
+                    if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
+                        foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
+                        {
+                            if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
+                            var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
+                            view.Host.TryActorPosition(traced, out var tp);
+                            GD.Print($"DISC_OPENING trace tick={tick} hold={view.State.Control.PlayerHold} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                        }
+                }
                 if (queued)
                 {
                     if (!inputOwned) GD.Print($"DISC_OPENING input acquired tick={tick} field={loop.FieldId} point={routeIndex}");
@@ -429,14 +443,6 @@ public partial class ValidateDiscOpening : Node
                         lastView = view; shown = ""; quiet = 0;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
-                    if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
-                        foreach (int traced in new[] { view.Host.ControlledActor, traceActor })
-                        {
-                            if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
-                            var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
-                            view.Host.TryActorPosition(traced, out var tp);
-                            GD.Print($"DISC_OPENING trace tick={tick} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
-                        }
                     if (tick % 600 == 0)
                     {
                         var at = new List<string>();
