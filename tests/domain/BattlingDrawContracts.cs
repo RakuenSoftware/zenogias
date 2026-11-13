@@ -97,11 +97,11 @@ public static class BattlingDrawContracts
             Same(scenario,frame,"layer",port,expected);
             packets+=port.Count; words+=port.Sum(static p => p.Length);
         }
-        // The layer's loads: the text colours (0x140, 0xff), the fire's colours (0, 0x1fd) and picture (0x140, 0x100), the
-        // help strip (0x140, 0x30); the textures' loads at the program start are the pictures' (BattlingTableContracts).
+        // The layer's loads: everything at x 0x140 (the text colours, the help and text windows' strips, the fire's picture)
+        // and the fire's colours (0, 0x1fd); the textures' loads at the program start are the pictures' (BattlingTableContracts).
         var loads=retail.GetProperty("uploads").EnumerateArray().Select(static u => u.EnumerateArray().Select(static w => w.GetInt32()).ToArray())
-            .Where(static l => (l[0],l[1]) is (0x140,0xff) or (0,0x1fd) or (0x140,0x100) or (0x140,0x30)).ToList();
-        if (loads.Count!=overlay.Uploads.Count) throw new Exception($"Battling draw {scenario} frame {frame}: port {overlay.Uploads.Count} VRAM loads, retail {loads.Count} ({string.Join(", ",loads.Select(static l => $"{l[0]:x},{l[1]:x} {l[2]:x}x{l[3]:x}"))}).");
+            .Where(static l => l[0]==0x140 || (l[0],l[1]) is (0,0x1fd)).ToList();
+        if (loads.Count!=overlay.Uploads.Count) throw new Exception($"Battling draw {scenario} frame {frame}: port {overlay.Uploads.Count} VRAM loads, retail {loads.Count} ({string.Join(", ",loads.Select(static l => $"{l[0]:x},{l[1]:x} {l[2]:x}x{l[3]:x}"))}; port {string.Join(", ",overlay.Uploads.Select(static l => $"{l.X:x},{l.Y:x} {l.Width:x}x{l.Height:x}"))}).");
         for (int index=0;index<loads.Count;index++)
         {
             var (x,y,width,height,data)=overlay.Uploads[index]; var l=loads[index];
