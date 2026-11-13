@@ -270,8 +270,12 @@ public sealed class BattlingSession
     /// glyphs and the menu's help lines (80080d20, the glyph count then cleared), the scene's splice (8008ae1c), the draw
     /// mode, the sky and the clear TILE in the arena's colours.
     /// </summary>
+    /// <summary>The frame drew the arena (800840cc): its scene table holds the 3-D, not 2-D packets.</summary>
+    public bool ArenaDrawn { get; private set; }
+
     void FightDraw()
     {
+        ArenaDrawn=true;
         var state=Match.State;
         if (state.ProgramState!=4 && state.ProgramState!=8 && state.GameKind!=4) Overlay.Hud(Match.First,Match.Second,Match.FirstWins,Match.SecondWins,VerticalBlanks(Frames));
         Overlay.MenuDraw(Menu); Menu.ClearGlyphs();
@@ -347,7 +351,7 @@ public sealed class BattlingSession
         if (PadDriver!=null) { var pad=PadDriver(first); _pressed=pad.Pressed; _repeat=pad.Repeat; _type0=pad.Type0; _type1=pad.Type1; }
         else { _pad.Poll(first); _pad.Poll(first); _pad.BeginFrame(); _pressed=_pad.FramePressed; _repeat=_pad.FrameRepeat; }
         Frames++;
-        Overlay.BeginFrame(); Overlay.Buffer=FrameCounter&1;
+        Overlay.BeginFrame(); Overlay.Buffer=FrameCounter&1; ArenaDrawn=false;
         try { StepProgram(first,second,samples); }
         finally { FrameCounter++; }
     }

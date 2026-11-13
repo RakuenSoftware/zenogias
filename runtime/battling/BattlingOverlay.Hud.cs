@@ -22,6 +22,9 @@ public sealed partial class BattlingOverlay
     /// <summary>The own links made before the splice (drawn after the scene) and after it (drawn before).</summary>
     public int SpliceIndex => _splice<0?Links.Count:_splice;
 
+    /// <summary>The scene's table was spliced into 80092938 this frame (the frames of 80084ae0 draw without it).</summary>
+    public bool Spliced => _splice>=0;
+
     static uint Xy(int x, int y) => (uint)(x&0xffff)|(uint)(y&0xffff)<<16;
 
     // ---- the frame start: TILE (block +0xe8), sky (80081ecc), draw mode (80086e24) ---------------------------------

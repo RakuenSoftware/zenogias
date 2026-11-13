@@ -64,7 +64,7 @@ public static class BattlingDrawContracts
                     .Select(static c => c[1].GetString()+" "+string.Join(' ',Enumerable.Range(2,c[1].GetString()=="playing"?1:4).Select(i => (int)c[i].GetInt64()))).ToList();
                 if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].");
                 soundCalls+=output.Calls.Count; output.Calls.Clear();
-                try { Compare(name,frame,retail,session.Overlay,!session.MenuLoop,ref packets,ref words,ref uploads); }
+                try { Compare(name,frame,retail,session.Overlay,session.ArenaDrawn,ref packets,ref words,ref uploads); }
                 catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(session.Menu.Glyphs.Select(static g => g.Code)),error); }
                 frame++; frames++;
             }
@@ -113,6 +113,14 @@ public static class BattlingDrawContracts
             var before=all.Where((p,i) => entries[i]<0 && p[0]>>24 is not (0xe3 or 0xe4 or 0xe5)).ToList();
             var table=all.Where((p,i) => entries[i]>=1).ToList();
             var after=all.Where((p,i) => entries[i]==0).ToList();
+            if (!overlay.Spliced && entries.All(static e => e<0))
+            {
+                // A frame without the scene's table (80084ae0): every link of 80092938 in one list.
+                Same(scenario,frame,"frame",overlay.Drawn().Select(static p => p.Words).ToList(),before);
+                packets+=before.Count; words+=before.Sum(static p => p.Length);
+                CompareLoads(scenario,frame,retail,overlay,ref uploads);
+                return;
+            }
             Same(scenario,frame,"before the scene",overlay.BeforeScene().Select(static p => p.Words).ToList(),before);
             if (!arena) Same(scenario,frame,"scene table",overlay.Scene().Select(static p => p.Words).ToList(),table);
             else if (overlay.Scene().Any()) throw new Exception($"Battling draw {scenario} frame {frame}: the port links 2-D packets into the arena's scene table.");
@@ -128,6 +136,11 @@ public static class BattlingDrawContracts
             Same(scenario,frame,"layer",port,expected);
             packets+=port.Count; words+=port.Sum(static p => p.Length);
         }
+        CompareLoads(scenario,frame,retail,overlay,ref uploads);
+    }
+
+    static void CompareLoads(string scenario, int frame, JsonElement retail, BattlingOverlay overlay, ref int uploads)
+    {
         // The layer's loads: everything at x 0x140 (the text colours, the help and text windows' strips, the fire's picture)
         // and the fire's colours (0, 0x1fd); the textures' loads at the program start are the pictures' (BattlingTableContracts).
         var loads=retail.GetProperty("uploads").EnumerateArray().Select(static u => u.EnumerateArray().Select(static w => w.GetInt32()).ToArray())
