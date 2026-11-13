@@ -891,7 +891,7 @@ public static partial class WorldMapCutsceneRoutines
                 if (map.Clouds is { } drawn)
                 {
                     int h = map.Program.Projection;
-                    drawn.Draw(map.Program, (uint)map.Hook, map.View, map.Camera, map.Pitch, map.Yaw, map.Target[0], map.Target[2], h, map.CentreY, WorldMapClouds.Cue(h), map.CloudQuads);
+                    drawn.Draw(map.Program, (uint)map.Hook, map.View, map.Camera, map.Pitch, map.Yaw, map.Target[0], map.Target[2], h, map.CentreY, WorldMapTrees.Cue(map.Package), map.CloudQuads);
                     WorldMapQuadOrder.DrawOrder(map.CloudQuads);
                 }
                 else if (!map.CloudsRequested) throw new NotSupportedException($"The draw task {_update:x8} draws the clouds (80086798) its set-up did not start (800863e0).");
