@@ -125,6 +125,9 @@ public partial class DiscBattleView : Node3D
             // The arena is placed as (x, -y, z) / 64 like a field, a reflection, while the battle look-at 800bb844 (up 800c3730) is
             // a proper rotation: drawn through the mirrored view (XenoHandedness), as the disc fields are.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
+            // The GPU textures every polygon affinely on the 320 x 224 frame (no perspective correction), sampling each pixel
+            // once at its integer point; the frame spans the picture.
+            if (Field.SetAffineTextures(new Vector2I(320, 224)) != Error.Ok) throw new InvalidOperationException("The battle's texture addressing was refused.");
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
             Field.DialogueFont = assets.DialogueFont(disc);
             var loaded = Field.LoadField(document, textures);

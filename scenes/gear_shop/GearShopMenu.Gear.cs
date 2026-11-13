@@ -83,6 +83,9 @@ public partial class GearShopMenu
         using var textures = new GDictionary();
         _gearScene = new FieldScene { Name = "GearShopGear", MirrorView = XenoHandedness.MirrorView };
         _gearViewport!.AddChild(_gearScene);
+        // The GPU textures every polygon affinely on the 320 x 224 frame (no perspective correction), sampling each pixel once at
+        // its integer point; the frame spans the view.
+        if (_gearScene.SetAffineTextures(new Vector2I(320, 224)) != Error.Ok) throw new InvalidOperationException("The Gear view's texture addressing was refused.");
         if (_gearScene.LoadField(document, textures) != Error.Ok) throw new InvalidOperationException("The Gear merchant's Gear view was refused.");
         _gearScene.PrepareEnvironment();
         LightGear(_gearScene);
