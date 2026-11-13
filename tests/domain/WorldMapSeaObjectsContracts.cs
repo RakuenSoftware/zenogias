@@ -143,6 +143,8 @@ internal static class WorldMapSeaObjectsContracts
             var instances = objects.Instances; var cylinders = objects.Cylinders;
             var start = expected.GetProperty("start");
             var ship = new WorldMapShip(map, rules, 5, 2, start.GetProperty("x").GetInt32(), start.GetProperty("z").GetInt32(), start.GetProperty("heading").GetInt32()) { Cylinders = cylinders };
+            // The previous module's 1f8000aa the oracle was seeded with (--scratch-y), as the map's entry hands it to the ship.
+            if (expected.TryGetProperty("scratch_seed", out var seed)) ship.EnterScratch(seed.GetInt32());
             ship.Store(travel);
             if (ship.Y != start.GetProperty("y").GetInt32()) throw new Exception($"{name}: ship height {ship.Y:x}, retail {start.GetProperty("y").GetInt32():x}.");
             var surface = new WorldMapSurfaceClock(map.Program);

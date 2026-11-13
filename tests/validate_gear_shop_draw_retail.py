@@ -38,6 +38,7 @@ SCRIPTS = {'gear-main': [8] * 60, 'gear-main-up': [8] * 60 + [3] + [8] * 30, 'ge
 # 4, Down once on the options), Tune-up's Armor (Up once from Fuel: 801d498c(0, 1), list 0), Frame (list 1) and Engine
 # (list 2), Sell's Parts (801d2804(1)); New Game's 100 gold covers nothing.
 BUY = [8] * 60 + [4] + [8] * 60
+FRAMES_TO = {}
 TUNE = [8] * 60 + [3, 8, 8, 4] + [8] * 60
 SCRIPTS.update({'gear-buy-parts': BUY + [4] + [8] * 90, 'gear-buy-weapons': BUY + [1, 8, 8, 4] + [8] * 90,
                 'gear-tune-armor': TUNE + [3, 8, 8, 4] + [8] * 90, 'gear-tune-frame': TUNE + [3, 8, 8, 3, 8, 8, 4] + [8] * 90,
@@ -173,6 +174,31 @@ def main():
         machine.cpu.hook_add(UC_HOOK_CODE, shot, begin=0x80044bd0, end=0x80044bd0)
         machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cfc60, end=0x801cfc60)
         machine.cpu.hook_add(UC_HOOK_CODE, turn, begin=0x801cff18, end=0x801cff18)
+        # 'gear-main': the Gear's lighting in the last frame, at every NCS / NCT (8002f464, 8002f660, 8002fca8): the normal the
+        # GTE read (V0..V2), light 0's row of LLM, LCM's column 0, BK, and the colour the GTE writes to the FIFO (psx-spx NCS /
+        # NCT: IR = lm(LLM.V >> 12), MAC = BK*1000h + LCM.IR >> 12, colour = MAC / 16 saturated, the CODE byte of RGBC passed:
+        # RGBC's colour is not read; the oracle's GTE model, psx_gte_full, passes colours through here), for the C# light
+        # (GteLight's steps over the models' light normals). LLM rows 1, 2 and LCM columns 1, 2 must be zero.
+        light = []
+        if name == 'gear-main':
+            from psx_gte import s16, s32
+            gte = machine.cop2.model; command = gte.command; seen = [0]
+            def lit(word):
+                op = word & 0x3f
+                if op not in (0x1e, 0x20): return command(word)
+                if len(machine.frames) != seen[0]: seen[0] = len(machine.frames); light.clear()
+                c = gte.c; d = gte.d; sf = 12 if word >> 19 & 1 else 0; on = word >> 10 & 1
+                mat = lambda base: [[s16(c[base + (i * 3 + j) // 2] >> (16 * ((i * 3 + j) % 2))) for j in range(3)] for i in range(3)]
+                L = mat(8); C = mat(16); BK = [s32(x) for x in c[13:16]]
+                if any(L[1] + L[2] + [C[i][j] for i in range(3) for j in (1, 2)]): raise RuntimeError('the Gear is lit by more than light 0')
+                lm = lambda value: max(0 if on else -0x8000, min(0x7fff, value))
+                for k in range(1 if op == 0x1e else 3):
+                    v = [s16(d[2 * k] & 0xffff), s16(d[2 * k] >> 16), s16(d[2 * k + 1] & 0xffff)]
+                    ir = [lm((L[i][0] * v[0] + L[i][1] * v[1] + L[i][2] * v[2]) >> sf) for i in range(3)]
+                    mac = [(BK[i] * 0x1000 + C[i][0] * ir[0] + C[i][1] * ir[1] + C[i][2] * ir[2]) >> sf for i in range(3)]
+                    light.append(v + L[0] + [C[0][0], C[1][0], C[2][0]] + BK + [max(0, min(255, x >> 4)) for x in mac])
+                return command(word)
+            gte.command = lit
         machine.run(codes=script)
         split = machine.splits[-1]
         packets = machine.frames[-1]
@@ -182,8 +208,10 @@ def main():
         text = [line for words in frame for line in lines(words)]
         rects = [dict(x=x, y=y, w=w, h=h, words=bytes(b for r in range(h) for b in machine.vram[((y + r) * 1024 + x) * 2:((y + r) * 1024 + x + w) * 2]).hex()) for x, y, w, h in texel_rects(frame)]
         # 'gear-main' frame by frame (the menu's part of each frame): the opening (801cd310, the arc unfold; the marks; the loop).
-        every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames, machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune') else None
-        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, shadows=shadows if name in CAMERA else None, lines=text, vram=rects, save=SAVES.get(name)))
+        # 'gear-buy-parts-back' up to FRAMES_TO: the Parts list's entry (801cfc60's frames while the decorations open, 801d498c's
+        # frame); the list's loop (its gold panel shows from its twelfth frame) is not modelled frame by frame yet.
+        every = [[l for p in f[s:] for l in lines(list(struct.unpack('<%dI' % (len(p) // 4), p)))] for f, s in zip(machine.frames[:FRAMES_TO.get(name)], machine.splits)] if name in ('gear-main', 'gear-buy', 'gear-tune', 'gear-buy-parts-back', 'gear-sell-back', 'gear-fuel-yes') else None
+        screens.append(dict(name=name, merchant=merchant, script=script, frames=len(machine.frames), settled=settled, gear_lines=gear, frame_lines=every, list_cursor_calls=ticks[1], decoration_frames=deco['drawn'][0], decoration_random=deco['random'][:deco['drawn'][1]], camera=camera if name in CAMERA else None, camera_turns=turns if name in CAMERA else None, shadows=shadows if name in CAMERA else None, light=light or None, lines=text, vram=rects, save=SAVES.get(name)))
         print('GEAR_SHOP_DRAW_RETAIL screen=%s frames=%d settled=%s menu_lines=%d gear_lines=%d vram_rects=%d gte_ops=%d' % (name, len(machine.frames), settled, len(text), gear, len(rects), machine.cop2.count))
     if export:
         Path(export).write_text(json.dumps(dict(disc=image, screens=screens)))

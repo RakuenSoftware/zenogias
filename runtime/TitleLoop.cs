@@ -40,6 +40,8 @@ public partial class TitleLoop : Node
     public AcceptDialog? FailureDialog;
     public CanvasLayer? MovieOverlay;
     public double SceneTickAccumulator;
+    /// <summary>The pad word of each vertical blank the field clock counted and no field frame has taken yet (oldest first).</summary>
+    private readonly System.Collections.Generic.List<int> _blankPads = new();
     private string _startupAction = "boot";
     /// <summary>The title's attract rotation (<see cref="FieldMovieSource"/>): false plays Eldridge next.</summary>
     private bool _titleExtraAmvNext;
@@ -91,7 +93,16 @@ public partial class TitleLoop : Node
                 using var frame = old.GetImage(); var written = view.Vram.WriteOldFrame(frame);
                 if (written != Error.Ok) { FieldFailed("The mode-5 field change could not move the old frame: " + written); return; }
             }
-            if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
+            // The routine reads the new field from the disc first (FieldChangeOverlay.Read); the field runs after.
+            Paused = true;
+            var (archive, stream) = view.DiscReadBytes();
+            change.Read(archive, stream, () =>
+            {
+                if (_fieldChange != change || DiscField != view || Failure != "") return;
+                if (change.Mode == 1) change.Enter(view.Field, SceneTickHz); else change.Entered();
+                SceneTickAccumulator = 0; Paused = false;
+            });
+            GD.Print($"XENO_FIELD_READ field={view.FieldId} mode={change.Mode} init_frames={change.InitFrames} stream_frames={change.StreamFrames} build_frames={change.BuildFrames}");
         }
     }
 
@@ -168,7 +179,7 @@ public partial class TitleLoop : Node
                 SceneTickAccumulator += delta * SceneTickHz;
                 while (SceneTickAccumulator >= 1 - .000001 && !Paused && !GetTree().Paused && IsInstanceValid(DiscBattle)) { SceneTickAccumulator -= 1; DiscBattle!.Tick(SourceButtons()); }
             }
-            catch (Exception error) { FieldFailed("Disc battle tick failed: " + error.Message); }
+            catch (Exception error) { GD.PrintErr(error.ToString()); FieldFailed("Disc battle tick failed: " + error.Message); }
             return;
         }
         if (IsInstanceValid(DiscField))
@@ -176,10 +187,17 @@ public partial class TitleLoop : Node
             try
             {
                 // The field clock counts vertical blanks; each field frame takes its own count of them (2 + 800b217c).
-                SceneTickAccumulator += delta * VblankHz;
+                // The pad is read on every blank (the vsync step 8003634c), so each blank that passes keeps the buttons held then.
+                double before = SceneTickAccumulator; SceneTickAccumulator += delta * VblankHz;
+                for (int blank = (int)Math.Floor(SceneTickAccumulator + .000001) - (int)Math.Floor(before + .000001); blank > 0; blank--) { _blankPads.Add(SourceButtons()); if (_blankPads.Count > 8) _blankPads.RemoveAt(0); }
                 while (!Paused && !GetTree().Paused && IsInstanceValid(DiscField) && SceneTickAccumulator >= DiscField!.FrameVblanks - .000001)
                 {
-                    SceneTickAccumulator -= DiscField.FrameVblanks; DiscField.Tick(SourceButtons());
+                    int frame = DiscField.FrameVblanks; SceneTickAccumulator -= frame;
+                    // The frame's own blanks: the last `frame` kept (older ones belong to time no field frame ran, a pause).
+                    var pads = new int[frame]; int now = SourceButtons(), skip = Math.Max(0, _blankPads.Count - frame);
+                    for (int blank = 0; blank < frame; blank++) pads[blank] = skip + blank < _blankPads.Count ? _blankPads[skip + blank] : now;
+                    _blankPads.Clear();
+                    DiscField.Tick(pads);
                 }
             }
             catch (Exception error) { FieldFailed("Disc field tick failed: " + error.Message + "\n" + error.StackTrace); }

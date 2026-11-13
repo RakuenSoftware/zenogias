@@ -129,6 +129,9 @@ public interface IFieldHost
     int ControlledActor { get; set; }
     /// <summary>800b2268: party members are drawn with their Gear graphics where they sit in their Gears.</summary>
     bool PartyGearGraphics { get; set; }
+    /// <summary>800b2268's value (fe 1e byte +2): 16 draws a member in Gear graphics from field sprite member
+    /// table[character] + this value (800a09a4..800a09f0).</summary>
+    int PartyGearMode { get; set; }
     /// <summary>Campaign +0x22b1 + slot: the slot's member sits in its Gear.</summary>
     bool PartySlotInGear(int slot);
     /// <summary>16's drawing of a present member (80076ac0 from the member's bank, or its Gear's; CLUT bank 1), and fe 21's
@@ -160,8 +163,9 @@ public interface IFieldHost
     /// <summary>8008d380: the actor takes the leader's walk-layer triangles, layer, normal, position, held height, ground
     /// (model +0x84), model position and field entity position.</summary>
     void PlaceAtActor(int actor, int leader);
-    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>.</summary>
-    void PlaceAtEntry(int actor, int entry);
+    /// <summary>8009fa54(entry) + 800a0c94: the actor stands at the field's entry point <paramref name="entry"/>. Returns
+    /// the row's camera sector and facing bytes (+5, +6), or null when the script has no entrance table.</summary>
+    (int Camera, int Facing)? PlaceAtEntry(int actor, int entry);
     /// <summary>800b21ce: actors that are not controlled do not mark themselves idle (a7).</summary>
     bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176: the player's control is held.</summary>
@@ -566,6 +570,7 @@ public class UnboundFieldHost : IFieldHost
     public virtual void SetPartyActor(int slot, int actor) { _party[slot] = actor; Calls.Add($"party({slot},{actor})"); }
     public int ControlledActor { get; set; } = -1;
     public bool PartyGearGraphics { get; set; }
+    public int PartyGearMode { get; set; }
     public readonly bool[] InGear = new bool[3];
     public virtual bool PartySlotInGear(int slot) => InGear[slot];
     public virtual void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) => Calls.Add(clutBank == 1 ? $"member({actor},{character},{slot})" : $"member({actor},{character},{slot},{clutBank})");
@@ -593,7 +598,7 @@ public class UnboundFieldHost : IFieldHost
         if (Positions.TryGetValue(leader, out var at)) Positions[actor] = at;
         Layers[actor] = Layers.TryGetValue(leader, out int layer) ? layer : 0;
     }
-    public virtual void PlaceAtEntry(int actor, int entry) => Calls.Add($"entry({actor},{entry})");
+    public virtual (int Camera, int Facing)? PlaceAtEntry(int actor, int entry) { Calls.Add($"entry({actor},{entry})"); return null; }
     public bool IdleMarksSuppressed { get; set; }
     /// <summary>800b2176 in <see cref="Control"/>.</summary>
     public bool PlayerControlHeld { get => Control.PlayerHold != 0; set => Control.PlayerHold = value ? -1 : 0; }

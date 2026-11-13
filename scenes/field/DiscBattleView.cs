@@ -107,7 +107,7 @@ public partial class DiscBattleView : Node3D
             var arena = BattleArenaSource.Load(disc, row, Vram);
             Encounter = BattleEncounter.FromDisc(world, disc, FieldId, encounters, Formation);
             // The action playback the encounter waits on: each combatant's sprite on the battle effect interpreter.
-            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry);
+            Playback = new Xeno.Battle.BattlePlayback(Encounter, disc, new BattleFormation(row).EnemySet, arena.Configuration, world.NextRandom, request.Entry, arena.ModelParts);
             Playback.Vm.PictureSlots = world.PictureSlots;
             // The GTE's DQA / DQB (FLAG bit 15 of the battle's entries): InitGeom's, from the battle module's set-up (8001b894),
             // whichever scene launched the battle.
@@ -126,7 +126,7 @@ public partial class DiscBattleView : Node3D
             // a proper rotation: drawn through the mirrored view (XenoHandedness), as the disc fields are.
             Field = new FieldScene { MirrorView = XenoHandedness.MirrorView }; AddChild(Field);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets");
-            Field.DialogueFont = assets.FontAsset(XenoFont.Load(disc));
+            Field.DialogueFont = assets.DialogueFont(disc);
             var loaded = Field.LoadField(document, textures);
             if (loaded != Error.Ok) throw new InvalidOperationException($"Arena of battle {FieldId}.{Formation} did not load: {loaded}");
             // The arena's pictures are bound live to the battle's VRAM: a write to a rectangle one samples decodes it again.
@@ -183,7 +183,9 @@ public partial class DiscBattleView : Node3D
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
             {
                 var participant = state[slot];
-                if (participant.Filled && participant.CurrentTarget >= 0 && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
+                // A mounted combatant's body faces by its Gear's root drawing matrix alone (8009fb70: CompMatrix(view, record 0
+                // +0c)); an engine aim would turn its rig a second time.
+                if (participant.Filled && participant.CurrentTarget >= 0 && _gearBodies[slot] == null && Field.AimActor(participant.ActorId, new(ActorAimKind.Actor, Target: state[participant.CurrentTarget].ActorId)) != Error.Ok) throw new InvalidOperationException("Cannot face the combatant's target.");
             }
             StartCamera(arena);
             StartInterface(disc, enemySet);

@@ -51,6 +51,7 @@ public sealed partial class BattleEncounter
         int row=FootDeathblowRow(actor,cost);
         if(row>=0 && (row>=7 || _footDeathblows[actor.Slot] is not { } deathblows || !deathblows[row].Installed))return false;
         if(!actor.Mounted && State.InputCount>=State.InputCodes.Length)throw new InvalidOperationException("The turn's on-foot input codes exceed their original seven bytes.");
+        if(row>=0)State.DeathblowsTriggered++;
         actor.Character.Gear.Fuel-=input.Fuel;State.Chain=row>=0?8+row:input.NextChain;State.RemainingAp=(State.RemainingAp-points)&255;
         // 800861d0 appends every accepted on-foot input's code after the trigger test.
         if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);
@@ -111,6 +112,7 @@ public sealed partial class BattleEncounter
                 continues=(learned&(0x8000>>first))!=0 || (learned&(0x8000>>(first+1)))!=0 && (disabled&0x4000)==0 || (learned&(0x8000>>(first+2)))!=0 && (disabled&0x2000)==0;
             }
         }
+        if((uint)State.GearStep<(uint)State.GearInputs.Length)State.GearInputs[State.GearStep]=(byte)(cost-1);
         State.GearStep++;State.RemainingAp=continues?actor.Character.ApPerTurn:0;
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
         FirstGearInput(actor,target);   // 80083f00 -> 80087af0

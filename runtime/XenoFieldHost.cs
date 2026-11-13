@@ -18,6 +18,10 @@ public sealed partial class XenoFieldHost : IFieldHost
     public XenoFieldHost(FieldScene scene, XenoWorld world, XenoFieldState field)
     {
         Scene = scene; World = world; Field = field;
+        // 800aa6b4 (a particle born): rand() & 0xfff for the rotation (template +0x2a bit 0), 800a987c(+0x26) for the start
+        // range (unless bit 0x80), 800a987c(0xfff) for the angle and 800a987c(+0x28) for the end range, every draw the
+        // kernel rand() (8003fa38) the scripts share; the engine's emitter takes its draws in that order.
+        scene.ParticleRandomSource = () => KernelRandom() / 32768f;
     }
 
     public FieldScene Scene { get; }
@@ -134,7 +138,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// every scene triangle of that material takes its walk rules again (as FieldDiscDocument made them).</summary>
     public void SetSurfaceMaterial(int material, int part, int value)
     {
-        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} of a walk surface with {Walkmesh?.Materials.Length ?? 0}.");
+        if (Walkmesh == null || (uint)material >= (uint)Walkmesh.Materials.Length) throw new InvalidOperationException($"80 changes material {material} past the walk surface's {Walkmesh?.Materials.Length ?? 0}-word table: 800924d4 would write past the section's allocation (not modelled).");
         uint word = UnboundFieldHost.MaterialWord(Walkmesh.Materials[material], part, value);
         Walkmesh.Materials[material] = word;
         for (int layer = 0; layer < Math.Min(Walkmesh.Layers.Length, Scene.WalkmeshLayers.Length); layer++)
@@ -237,6 +241,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     /// <summary>800b2268 (fe 1e writes it): party members are drawn as their Gears where they sit in them.</summary>
     public bool PartyGearGraphics { get => Field.GearGraphics; set => Field.GearGraphics = value; }
+    public int PartyGearMode { get => Field.GearGraphicsMode; set => Field.GearGraphicsMode = value; }
     public bool PartySlotInGear(int slot) => World.PartyRecord(slot) is { Mounted: true };
     /// <summary>Party drawings requested by 16, kept for the sprite lane's bank decoder (as <see cref="Sprites"/>).</summary>
     public readonly List<(int Actor, int Character, int Slot)> PartySprites = new();
@@ -262,25 +267,16 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
-    /// <summary>
-    /// 8009fa54: the entrance row <paramref name="entry"/> places the actor (walk layer +0x10, x, z through 8009e574), sets
-    /// the camera heading from the row's camera byte (8009fad4..8009fb24: ((b + 4) &amp; 7) &lt;&lt; 9 into 800af9e6, 800afa0c
-    /// and, &lt;&lt; 16, 800af9f0; 0xff takes the sector from variable 8) and the actor's facing from its facing byte
-    /// (8009fb28..8009fb78: (((b - 2) &amp; 7) &lt;&lt; 9) | 0x8000 into +0x104, +0x106 and +0x108; 0xff takes variable 6).
-    /// </summary>
-    public void PlaceAtEntry(int actor, int entry)
+    /// <summary>8009fa54: the entrance row <paramref name="entry"/> (x, z, walk layer) places the actor; its camera and facing
+    /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
+    public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
-        if (Entrances.Count == 0) return; // 8009fa54: a script without the 0xff entrance table places nothing
+        if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
         if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
         var row = Entrances[entry];
         Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
         PlaceActor(actor, row.X, row.Z);
-        if (Interpreter == null) throw new InvalidOperationException("8009fa54: the entrance's camera and facing bytes need the field's variables.");
-        var vm = Interpreter;
-        int heading = Xeno.Field.FieldEntranceView.Heading(row.Camera, vm.Get);
-        Camera.Heading = heading; Camera.HeadingGoal = heading; Camera.HeadingFixed = heading << 16;
-        var placed = Actor(actor);
-        placed.Direction = placed.Direction106 = placed.Direction108 = Xeno.Field.FieldEntranceView.Facing(row.Facing, vm.Get);
+        return (row.Camera, row.Facing);
     }
 
     /// <summary>800b21ce (<see cref="XenoFieldState.IdleMarksSuppressed"/>).</summary>
@@ -446,15 +442,15 @@ public sealed partial class XenoFieldHost : IFieldHost
         if (Drawings?.Bind(Scene, actor, setup) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
     /// <summary>d6: 800b217c, the frame-rate word (0 at field init, 80070af0). Besides choosing the window transition
-    /// length (FieldScene.SetDialogueTransition) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
+    /// length (800b21d6, <see cref="TransitionTicks"/>) it paces the field loop: see <see cref="FrameVblanks"/>.</summary>
     public int DialogueTransitionMode { get; private set; }
     /// <summary>Vertical blanks one field frame lasts at least. The frame (8007554c) reads the blank count at its start
     /// (8007556c VSync(-1) -> s1) and, after its draw (DrawOTag 800758c8), waits until the count reaches s1 + 2 + [800b217c]
     /// (800758d0..800758f0); its VSync(0) (800756cc) makes it at least one. So mode 0 is 30 frames a second, d6 1 is 20,
     /// d6 2 is 15 (the window transitions of 8, 6 and 4 frames keep the same length in time).</summary>
     public int FrameVblanks => System.Math.Max(1, 2 + DialogueTransitionMode);
-    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) { TransitionTicks = ticks; Scene.SetDialogueTransition(ticks); } }
-    // ---- dialogue windows: the retail records (FieldDialogueWindows) bound to the engine's dialogue presenter ----
+    public void DialogueTransition(int mode, int ticks) { DialogueTransitionMode = mode; if (ticks >= 0) TransitionTicks = ticks; }
+    // ---- dialogue windows: the retail records (FieldDialogueWindows), drawn from their packets (the only dialogue path) ----
 
     public FieldDialogueWindows DialogueWindows { get; } = new();
     /// <summary>The field's dialogue block (archive section 7, 800adbf0).</summary>
@@ -470,9 +466,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// <see cref="MusicStreaming"/>.
     /// </summary>
     public bool DialogueSuppressed => MusicStreaming || Field.Transition.Phase != FieldTransitionPhase.Idle || Field.MainMenuRequested || Field.MenuOpen;
-    /// <summary>800adb2c: the sound service (<see cref="XenogearsAssets.Sound"/>) reads a music bank whole when it is
-    /// requested, so no stream is ever pending (as <see cref="DiscBusy"/>).</summary>
-    public bool MusicStreaming => false;
+    /// <summary>800adb2c: a music bank streams (set by 80085580, cleared by the poll that ends it, 80085548); the sound
+    /// service owns the stream (<see cref="IFieldSound.MusicBankLoading"/>, the same lifetime).</summary>
+    public bool MusicStreaming => Sound.MusicBankLoading;
     /// <summary>Overlay table 800ae1e0 (two portrait file numbers per id).</summary>
     public byte[] PortraitFiles => _portraitFiles ??= Overlay[(int)(0x800ae1e0u - Xeno.Disc.FieldVram.OverlayBase)..];
     private byte[]? _portraitFiles;
@@ -488,12 +484,12 @@ public sealed partial class XenoFieldHost : IFieldHost
         FieldPortraits.Upload(Vram.Words, Overlay, slot, PortraitFile(file), PortraitFile(second));
         _portraitSlots[slot] = portrait;
     }
-    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the drawn
+    /// <summary>8007f814 / 80086200 through the one field projection: the camera's view matrix 800afa64 from the view's
     /// eye and target (<see cref="FieldCamera.ViewMatrix"/>), the actor's model matrix (rotation, scale 0x1000, integer
     /// position), H from a0's projection distance.</summary>
     public (int X, int Y) ActorScreenPoint(int actor, int lift)
     {
-        var view = Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
         return FieldProjection.ActorPoint(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor)), lift, Math.Max(1, Camera.Projection));
     }
 
@@ -503,6 +499,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     {
         var owner = Interpreter!.Entities[request.Owner];
         var numbers = new int[4]; for (int index = 0; index < 4; index++) numbers[index] = Interpreter.Get(0x16 + 2 * index);
+        ushort record = DialogueWindows[request.Window].Flags; // +0x3f4 as 8009c5a8 set it (0x81 / 1, | 0x40)
         int anchor = request.Anchor;
         var window = DialogueWindows.Open(request, owner, Interpreter.Entities[anchor].Flags4, () => ActorScreenPoint(anchor, -0x40), TransitionTicks, numbers, DialogueBlock, WindowPackets);
         bool shown = window.PortraitShown == 1, right = (window.Flags & 0x20) != 0;
@@ -512,16 +509,8 @@ public sealed partial class XenoFieldHost : IFieldHost
             if (slot >= 3 || _portraitSlots[slot] != owner.DialoguePortrait)
                 throw new InvalidOperationException($"Dialogue window {request.Window}: portrait {owner.DialoguePortrait} is not resident in cache slot {slot} (8009c154).");
         }
-        // The engine's dialogue channel stays the window's registry (its text for logs and checks); the window itself is
-        // drawn from the retail packets (WindowsDrawn), so the engine's own panel is hidden.
-        string channel = WindowChannel(request.Window);
-        var engineStyle = new DialogueStyle(new(window.BoxX, window.BoxY), new(window.BoxWidth, window.BoxHeight), new(8, 8),
-            Frameless: true, ShowPortrait: false, PortraitRight: right, DismissOnConfirm: false, Wrap: false);
-        var opened = Scene.OpenDialogue(channel, new DialogueMessage(" "), engineStyle);
-        if (opened != Godot.Error.Ok) throw new System.InvalidOperationException($"Dialogue window {request.Window} for actor {request.Owner} did not open: {opened}");
-        Scene.Dialogues[channel].Panel.Hide();
         if (WindowTrace)
-            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
+            GD.Print($"WINDOW open frame={DialogueFrames} field={ArchiveField} window={request.Window} x={request.X} y={request.Y} message={request.Message} width={request.Width} height={request.Height} owner={request.Owner} anchor={request.Anchor} mode={request.Mode} facing={request.Facing} flags={request.Flags} record={record} point={window.OpenPoint.X},{window.OpenPoint.Y} portrait={owner.DialoguePortrait} flags12c={owner.Flags12C} transition={TransitionTicks} numbers={string.Join(',', numbers)}");
     }
 
     /// <summary>The interpreter whose entities the window model reads (+0x80 portrait, +4 off screen) and writes (+0x81).</summary>
@@ -530,12 +519,29 @@ public sealed partial class XenoFieldHost : IFieldHost
     public FieldTextSource? Text { get; set; }
     /// <summary>800b21d6: the window transition length d6 sets (8 at field entry).</summary>
     public int TransitionTicks { get; private set; } = 8;
-    private static string WindowChannel(int window) => "window" + window;
+    /// <summary>Some window record is in use (its closing word +0x3f6 is 0): what a player sees as a window up.</summary>
+    public bool WindowsOpen
+    {
+        get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0) return true; return false; }
+    }
+    /// <summary>Some window in use waits for the player: its text stopped (80033cd0: a full page, 02, or the message's end)
+    /// or its choice runs (+0x364 = 0). A confirm pressed in a field frame (800c2694 bit 0x20) moves it on.</summary>
+    public bool WindowWaiting
+    {
+        get { foreach (var window in DialogueWindows.Windows) if (window.Closing == 0 && window.Transition == 0 && (window.Text.Stopped != 0 || window.Choice == 0)) return true; return false; }
+    }
+    /// <summary>The windows in use with what each shows: the lines the text renderer drew from the top line on and the
+    /// rectangle 8007e1c0 drew this frame (logs and checks read the retail records, the only dialogue path).</summary>
+    public System.Collections.Generic.IEnumerable<(int Window, string Text, (int X, int Y, int Width, int Height) Box)> OpenWindows()
+    {
+        for (int index = 0; index < FieldDialogueWindows.Count; index++)
+            if (DialogueWindows[index].Closing == 0) yield return (index, DialogueWindows[index].Text.Shown(), DialogueWindows[index].Drawn);
+    }
 
     /// <summary>
     /// After the scripts: the windows' frame (800805f4 then 8008004c) with the field frame's pressed (800c2694) and repeat
-    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>), then the presenter shows each record as it stands: closed records close, open ones show the lines
-    /// the text renderer drew from the top line on.
+    /// (800c3900) words (<see cref="FieldInputState.BeginFrame"/>); the strips it loads go to VRAM and its packets to the
+    /// presenter (<see cref="WindowsDrawn"/>).
     /// </summary>
     public void DialogueFrame()
     {
@@ -550,15 +556,6 @@ public sealed partial class XenoFieldHost : IFieldHost
         {
             if (Vram == null) throw new InvalidOperationException("The dialogue text strips have no VRAM to load into.");
             Vram.Words.Write(x, y, width, height, words);
-        }
-        for (int index = 0; index < FieldDialogueWindows.Count; index++)
-        {
-            var window = DialogueWindows[index]; string channel = WindowChannel(index);
-            if (window.Closing != 0) { if (Scene.Dialogues.ContainsKey(channel)) Scene.CloseDialogue(channel); continue; }
-            var text = window.Text; var (x, y, width, height) = window.Drawn;
-            var view = new DialogueView(text.Shown(), new Rect2(x, y, width, height), Colors.White, text.Highlight == 0xff ? -1 : text.Highlight, Colors.White, null);
-            var error = Scene.SetDialogueView(channel, view);
-            if (error != Godot.Error.Ok) throw new InvalidOperationException($"Dialogue window {index}: the registry did not take its view ({error}).");
         }
         int frame = DialogueFrames++;
         if (WindowTrace)
@@ -642,18 +639,19 @@ public sealed partial class XenoFieldHost : IFieldHost
     }
 
     /// <summary>
-    /// The frame update 80073230 (<see cref="FieldCamera.Frame"/>: tracks, follow goals, easing), then the view heading
-    /// and the screen layers; the engine draws the drawn eye and target FieldCamera leaves (its own follow camera, tracks
+    /// The view heading from the goals, the frame update 80073230 (<see cref="FieldCamera.Frame"/>: tracks, follow goals,
+    /// easing) and the screen layers, after the frame's scripts (800739c0); the engine draws the drawn eye and target FieldCamera leaves (its own follow camera, tracks
     /// and response stay off on the disc path: the scene is always in script mode).
     /// </summary>
     public void CameraFrame()
     {
-        Camera.Frame(this);
-        // 80073a80: the view heading from the goals, as the frame update stores it (the opener's camera octant reads it).
+        // 80073a80: the view heading from the goals before the camera's step (80073ae4 -> 80073230); the opener's camera
+        // octant reads it.
         if (Arctangent != null)
         {
             Camera.ViewHeading = (short)(Arctangent.Atan2(Camera.TargetGoal.Z - Camera.EyeGoal.Z, Camera.TargetGoal.X - Camera.EyeGoal.X) - 0x400);
         }
+        Camera.Frame(this);
         // 80071cb4 -> 80071a8c: the layers advance while the field loop's screen state is 2; the 800adc08 hold (b4 sets
         // it, b3 and the field entry clear it) keeps a finished layer active.
         if (Screen.Loop == 2) for (int layer = 0; layer < FieldScreen.Layers; layer++) Screen.Frame(layer, hold: Screen.Hold == 1);
@@ -663,8 +661,10 @@ public sealed partial class XenoFieldHost : IFieldHost
         // 80074108 (every frame's draw): SetGeomScreen(800af9f8): the projection plane is the camera distance word, which the
         // camera's initialisation sets to 0x200 (8007266c) and a0, b6 and the zoom step (80072dd4) change.
         if (Camera.Distance > 0 && Camera.Distance != _projectionApplied) { Camera.Projection = Camera.Distance; CameraChanged(CameraChange.Geometry); }
-        var placed = Scene.SetCameraView(ToScene(Camera.EyeDrawn), ToScene(Camera.TargetDrawn));
-        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.EyeDrawn}, target {Camera.TargetDrawn}): {placed}.");
+        Camera.TakeView(Control.StartFrames);
+        DepthCueFrame();
+        var placed = Scene.SetCameraView(ToScene(Camera.ViewEye), ToScene(Camera.ViewTarget));
+        if (placed != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused the view (eye {Camera.ViewEye}, target {Camera.ViewTarget}): {placed}.");
     }
 
     private readonly System.Collections.Generic.Dictionary<int, bool> _drawnSprites = new();
@@ -720,19 +720,55 @@ public sealed partial class XenoFieldHost : IFieldHost
             throw new InvalidOperationException($"Field change to {control.Field}: the transition owner already has one ({Field.Transition.Phase}).");
     }
     public FieldLighting Lighting => Field.Lighting;
-    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space);
-    /// e5: the depth cue colour as ambient and the fog colour between near and far (field units / 64), as the
-    /// converter's environment.fog lowering did (minimum span 100 units).</summary>
+    /// <summary>fe 3f: the back colour lights every model (the scene's ambient light, in the document's linear space).
+    /// e5 sets the depth cue (800b218e): from then on every model draws in column 4 / 5 (80073e38), where only the textured
+    /// flat records are cued and the others draw as in column 0, so the back colour stays the ambient light; the cue
+    /// itself is applied each frame by <see cref="DepthCueFrame"/>.</summary>
     public void LightingChanged(bool fog)
     {
-        var lighting = Lighting; var error = Error.Ok;
-        if (!fog) error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
-        else
-        {
-            error = Scene.SetAmbientLight(Color.Color8(lighting.CueRed, lighting.CueGreen, lighting.CueBlue), true);
-            if (error == Error.Ok) error = Scene.SetDepthFog(Color.Color8(lighting.FogRed, lighting.FogGreen, lighting.FogBlue), lighting.FogNear / 64f, lighting.FogFar / 64f, 100 / 64f);
-        }
+        var lighting = Lighting;
+        var error = Scene.SetAmbientLight(Color.Color8(lighting.AmbientRed, lighting.AmbientGreen, lighting.AmbientBlue), true);
         if (error != Error.Ok) throw new InvalidOperationException($"Field lighting: the engine refused {(fog ? "e5" : "fe 3f")} ({error}).");
+        if (fog) DepthCueFrame();
+    }
+
+    /// <summary>The GTE's DQA / DQB as the field leaves them (<see cref="GteDepthCue"/>).</summary>
+    private GteDepthCue _gteDepthCue = GteDepthCue.InitGeom;
+    private ModelDepthCue? _shownDepthCue;
+    /// <summary>
+    /// The depth cue of one frame while 800b218e is set: 80074938..80074990 put the cue colour 800b2190 in RGBC (8002c6e0 to
+    /// 80059598, loaded by every cued record), the fog colour 800b2194 as the far colour (SetFarColor 8004a10c) and run
+    /// SetFogNearFar(800b2198, 800b219a, 800af9f8). A cued record (8002ef0c / 8002f0e4 / 8002fcfc / 8002ff0c) then writes
+    /// DPCS(RGBC) with IR0 = clamp((DQB + DQA * H / SZ) &gt;&gt; 12, 0, 1000h) of its last vertex as the packet colour and clears
+    /// the raw-texture bit, so the GPU draws texel * lerp(cue, fog, IR0 / 1000h) / 80h: the engine's multiplicative model
+    /// depth cue with near = cue / 80h, far = fog / 80h and p = DQB / 2^24 + DQA * H * 2^16 / 2^24 / SZ (SZ = 64 x the scene
+    /// depth).
+    /// </summary>
+    private void DepthCueFrame()
+    {
+        var lighting = Lighting;
+        if (lighting.Fog == 0) return;
+        _gteDepthCue = _gteDepthCue.FogNearFar(lighting.FogNear, lighting.FogFar, Camera.Distance);
+        int h = Math.Max(1, Camera.Projection);
+        var cue = new ModelDepthCue(new Color(lighting.CueRed / 128f, lighting.CueGreen / 128f, lighting.CueBlue / 128f), new Color(lighting.FogRed / 128f, lighting.FogGreen / 128f, lighting.FogBlue / 128f),
+            _gteDepthCue.Dqb / 16777216f, (float)(_gteDepthCue.Dqa * (double)h * 65536 / 16777216 / 64));
+        if (_shownDepthCue == cue) return;
+        var error = Scene.SetModelDepthCue(cue);
+        if (error != Error.Ok) throw new InvalidOperationException($"Field depth cue: the engine refused {cue} ({error}).");
+        if (_shownDepthCue == null) GD.Print($"XENO_DEPTH_CUE near={lighting.CueRed:x2}{lighting.CueGreen:x2}{lighting.CueBlue:x2} far={lighting.FogRed:x2}{lighting.FogGreen:x2}{lighting.FogBlue:x2} dqa={_gteDepthCue.Dqa} dqb={_gteDepthCue.Dqb} h={h} surfaces={Scene.DepthCuedSurfaces}");
+        _shownDepthCue = cue;
+    }
+
+    /// <summary>800760ac..800760e8: with the depth cue on, a sprite's colour is DPCS(RGBC) at the IR0 of its own transform
+    /// (the RTPS at 80075e4c of its origin through the view and its model matrix), handed to 80021b98.</summary>
+    private (byte Red, byte Green, byte Blue) SpriteDepthCue(int actor)
+    {
+        var lighting = Lighting; int h = Math.Max(1, Camera.Projection);
+        var view = Camera.ViewTaken ? Camera.ViewMatrix(Camera.ViewEye, Camera.ViewTarget) : Camera.ViewMatrix(Camera.EyeDrawn, Camera.TargetDrawn);
+        var point = FieldProjection.Rtps(PsxGte.CompMatrix(view, FieldProjection.ActorMatrix(Actor(actor), ActorPosition(actor))), (0, 0, 0), h, FieldProjection.OffsetX, FieldProjection.OffsetY);
+        int ir0 = _gteDepthCue.Ir0(FieldProjection.Divide(h, point.Z));
+        static byte Channel(byte near, byte far, int ir0) => (byte)Math.Clamp(near + ((far - near) * ir0 >> 12), 0, 255);
+        return (Channel(lighting.CueRed, lighting.FogRed, ir0), Channel(lighting.CueGreen, lighting.FogGreen, ir0), Channel(lighting.CueBlue, lighting.FogBlue, ir0));
     }
     public bool MenuDisabled { get => Field.MenuDisabled; set => Field.MenuDisabled = value; }
     public bool CompassHidden { get => Field.CompassHidden; set => Field.CompassHidden = value; }
@@ -813,12 +849,9 @@ public sealed partial class XenoFieldHost : IFieldHost
                 _projectionApplied = camera.Projection;
                 break;
             case CameraChange.Shake:
-            {
-                var goal = new Fixed3(camera.Shake.X + camera.ShakeStep.X * camera.ShakeTicks, camera.Shake.Y + camera.ShakeStep.Y * camera.ShakeTicks, camera.Shake.Z + camera.ShakeStep.Z * camera.ShakeTicks);
-                var amplitude = ToScene(goal);
-                error = Scene.ShakeCamera(new Vector3(amplitude.X, -amplitude.Y, amplitude.Z), Math.Max(1, camera.ShakeTicks));
+                // The shake reaches the view through the look-at offset (FieldCamera.ShakeOffset, 80073b08), drawn with the
+                // frame's view; the engine's own camera shake is not used.
                 break;
-            }
         }
         if (error != Error.Ok) throw new InvalidOperationException($"Field camera: the engine refused {change} ({error}).");
     }

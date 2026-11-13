@@ -140,6 +140,39 @@ public sealed partial class BattlingView : Node3D
         Field.ScreenQuads[AnnounceKey].Control.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
     }
 
+    Wol.Engine.Ui.ScreenPolygonCanvas? _overlayCanvas;
+    MenuFramePresenter? _overlayPresenter;
+    bool _overlayVramChanged=true;
+
+    /// <summary>The program's 2-D layer as the GPU draws it (<see cref="BattlingOverlay.Drawn"/>) over the program's VRAM, on the
+    /// 320 x 218 screen fitted like the HUD.</summary>
+    public void ShowOverlay(BattlingOverlay overlay)
+    {
+        if (_overlayCanvas==null)
+        {
+            _overlayPresenter=new MenuFramePresenter { Vram=overlay.Vram };
+            overlay.Vram.Written+=(_,_,_,_)=>_overlayVramChanged=true;
+            _overlayCanvas=MenuFramePresenter.Canvas(); _overlayCanvas.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.TopLeft);
+            _overlayCanvas.Position=Vector2.Zero; _overlayCanvas.Size=new(320,BattlingInstallation.ScreenHeight);
+            Field.DialogueLayer.AddChild(_overlayCanvas);
+        }
+        _overlayCanvas.Scale=new(1,224f/BattlingInstallation.ScreenHeight);
+        if (_overlayVramChanged) { _overlayPresenter!.Invalidate(); _overlayVramChanged=false; }
+        if (_overlayCanvas.Show(_overlayPresenter!.Polygons(overlay.Drawn()),new Vector2(320,BattlingInstallation.ScreenHeight))!=Error.Ok) throw new InvalidOperationException("The Battling 2-D layer did not draw.");
+    }
+
+    /// <summary>Whether the 3-D arena (sky, terrain, Gears) and the HUD draw: the program's own menu loop (80084a64) draws
+    /// only the fire and the menu.</summary>
+    bool _sceneShown=true;
+    public void ShowScene(bool shown)
+    {
+        if (shown==_sceneShown) return;
+        _sceneShown=shown;
+        Sky.Visible=shown; Terrain.Visible=shown; _rigs[0].Visible=shown; _rigs[1].Visible=shown;
+        if (shown) { if (Field.ShowScreenQuads(HudKey,_hud,Vector2.Zero)!=Error.Ok) throw new InvalidOperationException("Cannot show the Battling HUD."); }
+        else { Field.HideScreenQuads(HudKey); Field.HideScreenQuads(GaugeKey); }
+    }
+
     readonly System.Collections.Generic.HashSet<string> _windows=new();
 
     /// <summary>A kernel text window of the program (the script machine's message window 800a868c, the lesson list

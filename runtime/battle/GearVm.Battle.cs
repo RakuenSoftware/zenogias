@@ -54,7 +54,10 @@ public sealed partial class GearVm
             if (f.Argument == 0xfd) c.Set8(0x2b, 0);
             // The mask 1 << slot (u16) visits slots 0..12; 800aa934 does nothing for a missing Gear or program source.
             if (slot < 13 && Host.Gear(slot) is { } target && ((word & 0xff) == 0xff ? target : Host.Gear(source)) is { } programs)
-                StartFrom(target, programs, animation);
+            {
+                try { StartFrom(target, programs, animation); }
+                catch (GearProgramException error) { throw new GearProgramException($"14 in {c.Name} (slot {c.Slot}) animation {c.Animation:x} word {word:x4} argument {f.Argument:x}, 800c3e30 {Host.Targets:x}, 800c3d40 {Host.ActingGear:x}: {error.Message}"); }
+            }
             c.Set8(0x2b, held);
             if (f.Argument == 0xfd) f.Left = true;
         });
@@ -260,7 +263,8 @@ public sealed partial class GearVm
     /// bit of +10a, fe 800c3d40, fd +20, fc +21, fa 1fh, 1..7fh slot +58-1, else slot 0). For another Gear the goal is
     /// the offset +64..+68 carried through its root drawing matrix (+0c) or, with a record +5a, that record's matrix
     /// composed on it (8004931c), as RotTrans; the root's rotation track (+70) of kind 7/8 takes it as its target. For
-    /// this Gear or a slot without one, the goal is that slot's home (800c3eb0).
+    /// this Gear or a slot without one, the goal is that slot's home (800c3eb0 + slot*1ch +0e/+12/+10, read as halfwords:
+    /// past the eleven combatants, e.g. slot 0dh for an empty +10a, those bytes lie in the action records 800c3fe8).
     /// </summary>
     private void Follow(GearController c)
     {

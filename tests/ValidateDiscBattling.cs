@@ -124,7 +124,7 @@ public partial class ValidateDiscBattling : Node
                     }
                     var windows = host.DialogueWindows.Windows;
                     var choosing = windows.FirstOrDefault(window => window.Choice == 0);
-                    bool dialogue = view.Field.Dialogues.Count > 0 || windows.Any(window => window.State >= 0);
+                    bool dialogue = host.WindowsOpen || windows.Any(window => window.State >= 0);
                     foreach (string action in Directions) Press(action, false);
                     if (choosing != null)
                     {

@@ -86,6 +86,7 @@ public sealed partial class XenoFieldHost
             }
             Scene.SetCharacterVisibility(actor, true);
             string clip = $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            ProgramMirror(Scene, actor);
             if (clip != shown.Clip && Scene.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Field sprite child {task.Name} has no frame {clip}.");
             _shownChildren[actor] = (asset, clip);
             Scene.SetActorPosition(actor, ChildPlace(task));
@@ -286,9 +287,8 @@ public sealed partial class XenoFieldHost
 
     /// <summary>
     /// 800739c0 after the actor update 8008110c: 80073a4c stores the drawn view heading 800af98e = ratan2(target.z - eye.z,
-    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230;
-    /// the facing pass then adds it (80073d98). Retail steps the camera after the scripts; the disc field steps it before
-    /// them (<see cref="CameraFrame"/>), so the drawn points here are the ones retail's 80073a4c reads.
+    /// target.x - eye.x) - 0x400 of the drawn eye and target (800af880 / 800af890) before this frame's camera step 80073230
+    /// (<see cref="CameraFrame"/>, which runs after it); the facing pass then adds it (80073d98).
     /// </summary>
     public void DrawnViewHeading()
     {
@@ -305,6 +305,14 @@ public sealed partial class XenoFieldHost
         else SpriteVm.Direction(task, (short)(Camera.DrawnViewHeading + facing));
     }
 
+    /// <summary>A sprite program chooses both the frame and its mirror (+0x3c bit 3, set by the view choice 800223b0 from the
+    /// drawn view heading and the facing), and the drawing shows exactly that: the frame clip ("frame.N" or "frame.N.m") is a
+    /// screen-space picture. The scene's own direction choice (a view bucket from its heading of the actor against the camera,
+    /// swapped under the mirrored view) must not flip it again, so the actor's sprite mirror is held clear. Without this,
+    /// whenever the camera looked across the actor's scene heading the scene added its own flip, and every sprite walking
+    /// sideways was drawn facing away from its walk.</summary>
+    public static void ProgramMirror(Wol.Engine.World.FieldScene scene, string actor) => scene.ActorSpriteMirrors[actor] = false;
+
     /// <summary>Each sprite that drew shows its frame clip (frame +0x34, mirrored with +0x3c bit 3); frame 0 draws nothing.</summary>
     private void PresentSprites()
     {
@@ -313,6 +321,7 @@ public sealed partial class XenoFieldHost
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
             string clip = $"{(task.OnAlternate && task.Alternate != null ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
             if (_shownFrames.GetValueOrDefault(actor) == clip) continue;
+            ProgramMirror(Scene, Id(actor));
             var shown = Scene.SetActorAnimation(Id(actor), clip);
             if (shown != Error.Ok) throw new InvalidOperationException($"Field actor {actor}: its drawing has no frame clip {clip} ({shown}).");
             _shownFrames[actor] = clip;

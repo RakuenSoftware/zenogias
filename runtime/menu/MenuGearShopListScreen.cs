@@ -47,7 +47,85 @@ public static class MenuGearShopListScreen
     /// <summary>The list counts (801d908c + 4*list) are made by the program's start; the lists 0..4 are the part kinds.</summary>
     public const int Rows = 8;
 
-    public static void Draw(MenuProgram program, MenuGearShopListView view, MenuOrderTable table)
+    /// <summary>
+    /// The frames a sub-screen's list takes to open (Confirm on Buy's or Tune-up's list option: 801d5a60 -> 801cfc60, then
+    /// 801d498c): 801cfc60 starts the decorations and shows frames (801cfe88) until the first blip is steady (+1ed9h = 2), then
+    /// (801cfed8) until the box is (+1edbh = 2); 801d498c builds the list and shows one frame of its own (801d4bc8); the
+    /// list's loop follows. The decorations' opening stages draw no random value, so the count is fixed by their tables.
+    /// </summary>
+    public static int EntryFrames(MenuProgram program, int entry)
+    {
+        var decorations = new MenuGearShopDecorations(); decorations.Start(); int frames = 0;
+        while (decorations.Blips[0] != 2 && frames < 1000) { decorations.Tick(program, entry, static (_, hi) => hi); frames++; }
+        while (decorations.Box != 2 && frames < 1000) { decorations.Tick(program, entry, static (_, hi) => hi); frames++; }
+        if (frames >= 1000) throw new InvalidOperationException("The Gear merchant's decorations never open.");
+        return frames + 1;
+    }
+
+    /// <summary>
+    /// A sub-screen's list opening frame by frame (<see cref="EntryFrames"/>), <paramref name="frame"/> 0 the first: the
+    /// options, text item and panel gone, the cursor's draw mode, the L1 / R1 marks, the arc dimmed, the decorations as they
+    /// open and the merchant's mark; 801d4bc8's frame without the marks; then the list (<see cref="Draw"/>, its view made when shown).
+    /// </summary>
+    public static bool Entering(MenuProgram program, XenoFont font, MenuGearShopView main, MenuGearShopDecorations decorations, Func<MenuGearShopListView> list, int frame, MenuOrderTable table, int entry) =>
+        Entering(program, main, decorations, portraits => Draw(program, list(), table, portraits), frame, table, entry);
+
+    /// <summary>A sub-screen's entry (<see cref="EntryFrames"/>, then <see cref="PortraitFrames"/>) with its own screen:
+    /// <paramref name="draw"/>(portraitsBelow) draws it (int.MaxValue once 801d0220 is done).</summary>
+    public static bool Entering(MenuProgram program, MenuGearShopView main, MenuGearShopDecorations decorations, Action<int> draw, int frame, MenuOrderTable table, int entry)
+    {
+        int frames = EntryFrames(program, entry);
+        if (frame >= frames + PortraitFrames) { draw(int.MaxValue); return true; }
+        if (frame >= frames) { draw(frame - frames + 1); return false; }
+        Between(program, main, decorations, frame < frames - 1, table);
+        return false;
+    }
+
+    /// <summary>The frames from a Cancel leaving the list to the options' loop reading the pad again.</summary>
+    public const int LeavingFrames = 2;
+
+    /// <summary>
+    /// The list left (Cancel: 801d498c returns, 801d5b78): <paramref name="frame"/> 0 is 801d5b80's frame, 1 801d5b90's, then the
+    /// options' loop (801d58e4) while the decorations retract. Returns true once the loop's own frames show.
+    /// </summary>
+    /// <param name="listed">The sub-screen was a list (801d498c's exit 801d0ec8 cleared [33ch]+3, +4, +ah: the options and the
+    /// cursor's glyph are gone until 801d5ba8); Sell and Fuel keep them.</param>
+    public static bool Leaving(MenuProgram program, XenoFont font, MenuGearShopView main, MenuGearShopDecorations decorations, int frame, bool marks, MenuOrderTable table, bool listed = true)
+    {
+        MenuGearShopScreen.Main(program, font, main, table, decorations, frame <= LeavingFrames ? (listed ? frame : LeavingFrames) : null, marks);
+        return frame > LeavingFrames;
+    }
+
+    /// <summary>
+    /// 801d0220's frames (the loop's first iteration, from 801d4e0c, before 801d04e8 and 801d06d8): eleven, s3 = 1..bh, each
+    /// building the portraits (8002675c) of the listed characters below s3 (work+30ch[c] set) and showing a frame (801d0314).
+    /// </summary>
+    public const int PortraitFrames = 11;
+
+    /// <summary>
+    /// The list cursor's ticks (801c78ec calls, 801d4cb8: one per loop iteration) on frame <paramref name="frame"/> of the list's
+    /// entry (<see cref="Entering"/>'s count): none before the loop, one from its first iteration through 801d0220's frames and
+    /// the frame after them (that iteration's own, 801d4bc0), then one more a frame.
+    /// </summary>
+    public static int Ticks(MenuProgram program, int entry, int frame)
+    {
+        int frames = EntryFrames(program, entry);
+        return frame < frames ? 0 : Math.Max(1, frame - frames - PortraitFrames + 1);
+    }
+
+    private static void Between(MenuProgram program, MenuGearShopView main, MenuGearShopDecorations decorations, bool marks, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (marks) for (int i = 0; i < 2; i++) program.Glyphs.Emit(Add, 0x164 + i, program.Word(MenuGearShopScreen.MarkX + (uint)i * 4), 0x64);
+        MenuMainScreen.Arc(program, main.Cursor, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
+        decorations.Draw(program, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
+    /// <param name="portraitsBelow">During 801d0220's frames (<see cref="PortraitFrames"/>): the portraits of the characters below
+    /// it only, and neither 801d04e8's glyphs nor 801d06d8's gold panel (built after it).</param>
+    public static void Draw(MenuProgram program, MenuGearShopListView view, MenuOrderTable table, int portraitsBelow = int.MaxValue)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         // 801cabe0: the label, item tune (801ccee8 mode 1: item 0 at (ech, 7eh), others at (ceh, 7eh)).
@@ -55,7 +133,7 @@ public static class MenuGearShopListScreen
         // 801c959c: the cursor's draw mode; its glyph is off ([work+33ch]+4 clear).
         Add(MenuPacket.DrawMode(5, false, false, 0));
         MenuShopBuyScreen.ListCursor(program, view.Cursor, view.ListTicks, Add);
-        List(program, view, Add);
+        List(program, view, Add, portraitsBelow);
         MenuShopBuyScreen.ScrollBar(program, view.Count, view.Scroll, Add);
         MenuMainScreen.Arc(program, view.Tune ? MenuGearShopScreen.TuneUp : MenuGearShopScreen.Buy, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
         MenuWindows.Link(program, table, Windows(view.Tune));
@@ -97,14 +175,18 @@ public static class MenuGearShopListScreen
     /// +1220h: the digits of 801c5298 at (6bh + 8*digit, 54h)), the arc dimmed, the window (slot 4: 42h, 46h, c0h, 40h), the
     /// decorations and the merchant's mark.
     /// </summary>
-    public static void Question(MenuProgram program, XenoFont font, int entry, GearShopQuestion question, MenuGearShopDecorations decorations, MenuOrderTable table, uint? gold = null)
+    /// <param name="windowCalls">The question window's opening (801d3b00's calls on slot 4: 0 not yet linked; below
+    /// <see cref="MenuWindows.OpeningCalls"/> grown); <paramref name="text"/>: its text shown; <paramref name="cursor"/>: its
+    /// loop runs (the small cursor).</param>
+    public static void Question(MenuProgram program, XenoFont font, int entry, GearShopQuestion question, MenuGearShopDecorations decorations, MenuOrderTable table, uint? gold = null,
+        int windowCalls = int.MaxValue, bool text = true, bool cursor = true)
     {
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         // 801cca40 mode 0 (a notice without an answer: b8h, the afh before b2h) unlinks the cursor (work[428h]+142h, +143h).
-        if (question.Cursor) Add(MenuFileScreen.SmallCursor(program, question.Yes ? 2 : 3, QuestionCursorX, QuestionCursorY));
-        MenuFileScreen.MessageLines(program, font, question.Message, Add, 0x50, 0x50);
+        if (question.Cursor && cursor) Add(MenuFileScreen.SmallCursor(program, question.Yes ? 2 : 3, QuestionCursorX, QuestionCursorY));
+        if (text) MenuFileScreen.MessageLines(program, font, question.Message, Add, 0x50, 0x50);
         Add(MenuPacket.DrawMode(5, false, false, 0));
-        if (question.Total is uint total)
+        if (question.Total is uint total && text)
         {
             Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number(total, digits);
             // 801d0c20(total, fuel): at (6bh + 8*digit, 54h), Fuel's at (53h + 8*digit, 64h).
@@ -119,7 +201,45 @@ public static class MenuGearShopListScreen
             program.Glyphs.Emit(Add, 0x10, 0xf2, 0xae);
         }
         MenuMainScreen.Arc(program, entry, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
-        MenuWindows.Link(program, table, gold == null ? [QuestionWindow] : [QuestionWindow, FuelWindow]);
+        var windows = new System.Collections.Generic.List<MenuWindow>();
+        int opened = MenuWindows.OpeningCalls(QuestionWindow);
+        if (windowCalls > 0) windows.Add(windowCalls < opened ? MenuWindows.Grown(QuestionWindow, windowCalls) : QuestionWindow);
+        if (gold != null) windows.Add(FuelWindow);
+        MenuWindows.Link(program, table, windows);
+        decorations.Draw(program, Add);
+        program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
+    }
+
+    /// <summary>
+    /// Fuel's entry (801d5398 from 801d5a60): 801cfc60's frames while the decorations open (<see cref="EntryFrames"/> less
+    /// 801d4bc8's, the marks shown), a frame with the gold window (slot 5) and the gold, then 801ccc18's question: its window
+    /// grows (801d3b00) a call a frame, its text's two frames, then its loop (true).
+    /// </summary>
+    public static bool FuelEntering(MenuProgram program, XenoFont font, MenuGearShopView main, MenuGearShopDecorations decorations, GearShopQuestion question, uint gold, int frame, MenuOrderTable table, int entry)
+    {
+        int frames = EntryFrames(program, entry) - 1, opened = MenuWindows.OpeningCalls(QuestionWindow);
+        if (frame < frames) { Between(program, main, decorations, true, table); return false; }
+        int calls = frame - frames;
+        if (calls >= opened + 3) { Question(program, font, main.Cursor, question, decorations, table, gold); return true; }
+        Question(program, font, main.Cursor, question, decorations, table, gold, windowCalls: calls, text: calls > opened, cursor: false);
+        return false;
+    }
+
+    /// <summary>The frames Fuel shows after its Yes before returning to the options (801d5398: the question closed, the gold
+    /// window with the gold left).</summary>
+    public const int PaidFrames = 2;
+
+    /// <summary>One of <see cref="PaidFrames"/>: the cursor's draw mode, the gold (801d0d4c), the arc dimmed, the gold window,
+    /// the decorations and the merchant's mark.</summary>
+    public static void Paid(MenuProgram program, int entry, MenuGearShopDecorations decorations, uint gold, MenuOrderTable table)
+    {
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        Span<int> digits = stackalloc int[MainMenuPanel.NumberDigits]; MainMenuPanel.Number(gold, digits);
+        for (int i = 0; i < digits.Length; i++) if (digits[i] != MainMenuPanel.Blank) program.Glyphs.Emit(Add, digits[i], 0xaa + 8 * i, 0xae);
+        program.Glyphs.Emit(Add, 0x10, 0xf2, 0xae);
+        MenuMainScreen.Arc(program, entry, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
+        MenuWindows.Link(program, table, [FuelWindow]);
         decorations.Draw(program, Add);
         program.Glyphs.Emit(Add, 0x166, 0x108, 0x18);
     }
@@ -134,8 +254,9 @@ public static class MenuGearShopListScreen
     /// (plane 1 at (98h, 12h)) of the part under the cursor; the gold panel (gold, sale total, gold after); the chosen counts,
     /// glyph e5h), the scroll bar, the arc dimmed on Sell, the windows (slots 2 and 3), the decorations and the mark.
     /// </summary>
-    public static void Sale(MenuProgram program, GearShopState shop, MenuGearShopDecorations decorations, int listTicks, XenoDisc disc, MenuOrderTable table)
+    public static void Sale(MenuProgram program, GearShopState shop, MenuGearShopDecorations decorations, int listTicks, XenoDisc disc, MenuOrderTable table, int portraitsBelow = int.MaxValue)
     {
+        bool built = portraitsBelow == int.MaxValue;
         void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
         var sale = shop.Sale ?? throw new InvalidOperationException("The Gear merchant shows no sale."); var text = MenuText.For(disc); var world = shop.Campaign!;
         Add(MenuPacket.DrawMode(5, false, false, 0));
@@ -143,9 +264,9 @@ public static class MenuGearShopListScreen
         int item = sale.CursorItem;
         var shown = Array.ConvertAll(Pilots(shop, sale.Kind, item, changes: false), static p => new MenuShopWearer(p.Character, p.Admits, p.Wears, 0, false, 0, false));
         MenuShopBuyScreen.Frames(program, shown, Add, PilotX);
-        MenuShopBuyScreen.Panel(program, SalePanelGlyphs, SalePanelX, SalePanelY, 2, Add);
+        if (built) MenuShopBuyScreen.Panel(program, SalePanelGlyphs, SalePanelX, SalePanelY, 2, Add);
         MenuShopBuyScreen.Marks(program, shown, Add, PilotX);
-        MenuShopBuyScreen.Portraits(program, shown, Add, PilotX);
+        MenuShopBuyScreen.Portraits(program, Array.FindAll(shown, p => p.Character < portraitsBelow), Add, PilotX);
         var chosen = new int[Rows];
         for (int row = 0; row < Rows; row++)
         {
@@ -160,7 +281,7 @@ public static class MenuGearShopListScreen
             Add(MenuItemsScreen.Description(text.Width(text.GearPartName(sale.Kind, item)), 0x2c, 0x12));
             Add(MenuItemsScreen.Description(text.Width(text.Price((int)shop.SalePrice(sale.Kind, item))), 0x98, 0x12, row: 1));
         }
-        GoldPanel(program, false, world.Gold, sale.Total, 0, sale.After, Add);
+        if (built) GoldPanel(program, false, world.Gold, sale.Total, 0, sale.After, Add);
         MenuShopBuyScreen.Chosen(program, MenuShopSellScreen.ChosenGlyph, chosen, Add);
         MenuShopBuyScreen.ScrollBar(program, sale.Items.Length, sale.Scroll, Add);
         MenuMainScreen.Arc(program, 1, packet => Add(MenuArcs.Faded(packet, 0x20)), MenuGearShopScreen.Entries, MenuGearShopScreen.ArcTable);
@@ -175,14 +296,15 @@ public static class MenuGearShopListScreen
     /// the description (+4430h), the stored count (+45b0h, Buy), the gold panel (separator +3bf0h, gold +c80h, cost +f50h, gold
     /// left +1ae0h, the trade-in +14f0h for Tune-up), the chosen counts (+1db0h) and the changes (+27b0h attack, +3020h defence).
     /// </summary>
-    public static void List(MenuProgram program, MenuGearShopListView view, Action<MenuPacket> add)
+    public static void List(MenuProgram program, MenuGearShopListView view, Action<MenuPacket> add, int portraitsBelow = int.MaxValue)
     {
         var shown = Array.ConvertAll(view.Shown, static p => new MenuShopWearer(p.Character, p.Admits, p.Wears, p.Attack, p.AttackFalls, p.Defence, p.DefenceFalls));
+        bool built = portraitsBelow == int.MaxValue;
         MenuShopBuyScreen.Frames(program, shown, add, PilotX);
         int mode = view.Tune ? 1 : 0;
-        MenuShopBuyScreen.Panel(program, PanelGlyphs + (uint)mode * 4, PanelX + (uint)mode * 0x10, PanelY + (uint)mode * 0x10, 4, add);
+        if (built) MenuShopBuyScreen.Panel(program, PanelGlyphs + (uint)mode * 4, PanelX + (uint)mode * 0x10, PanelY + (uint)mode * 0x10, 4, add);
         MenuShopBuyScreen.Marks(program, shown, add, PilotX);
-        MenuShopBuyScreen.Portraits(program, shown, add, PilotX);
+        MenuShopBuyScreen.Portraits(program, Array.FindAll(shown, p => p.Character < portraitsBelow), add, PilotX);
         for (int row = 0; row < Rows; row++)
         {
             if (view.Rows[row] is not { } item) continue;
@@ -197,7 +319,7 @@ public static class MenuGearShopListScreen
         // 801d3a80: the stored count (801c5ca8(+45b0h, 9, 80h, 82h) at (f8h, 8eh)), for Buy's kinds even on an empty row (the
         // count of id 0, 0).
         if (view.StoredShown) add(MenuItemsScreen.Strip(9, 2, true, view.StoredWidth, 0xf8, 0x8e));
-        GoldPanel(program, view, add);
+        if (built) GoldPanel(program, view, add);
         MenuShopBuyScreen.Chosen(program, MenuShopBuyScreen.ChosenGlyph, Array.ConvertAll(view.Rows, static row => row?.Chosen ?? 0), add);
         // 801d4294..801d4470: per shown pilot the changes (attack at y beh, +27b0h; defence at c6h, +3020h), the last three of
         // 801c5298's digits at 49h + 1ah*i + 8*digit, recoloured by 801d0054 (= 801cd404).

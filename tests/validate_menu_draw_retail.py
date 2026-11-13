@@ -340,7 +340,17 @@ SCRIPTS['gearpage-close']=SCRIPTS['gear']+[5]+[8]*80
 # An entry opened again after its close (Confirm once the top level runs): the screen matrix as the close left it (801d1d40
 # keeps stepping the zoom out at the top level; work+1d8h / +1e0h are not reset) until 801d1e80 restarts the zoom.
 for _name in ('status','items'):SCRIPTS[_name+'-again']=SCRIPTS[_name+'-close']+[4]+[8]*60
-ANIMATED={'main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
+# Screens recorded frame by frame from a later frame (FRAMES_FROM): 'file-ask' from the block choice's loop through the
+# question's window opening (801d2f4c: 801d3b00's growth, the text's two frames) into its loop (801caa38).
+FRAMES_FROM={'file-ask':150}
+# File closed again (Cancel once its loop runs, frame 192): 801d2cb4's close back to the top level, recorded frame by frame
+# from the press.
+SCRIPTS['file-close']=SCRIPTS['file']+[5]+[8]*80
+FRAMES_FROM['file-close']=190
+# The save's write played as retail plays it (the port writes at once): from the question's loop through the Yes (read in
+# frame 214), the write's message and bar (215..256) and "Finished".
+FRAMES_FROM['file-finished']=210
+ANIMATED={'file','file-ask','file-close','file-finished','status-equip','status-abilities','main','main-party','status','gear','equip','items','abilities','status-close','equip-close','items-close','abilities-close','gearpage-close','status-again','items-again'}
 def alphabet_rects(image):
     """The menu bundle's 8 x 8 alphabet (glyphs 10..61 of the glyph table, part 2): the VRAM rectangles its quads sample and
     their CLUT rows. Recorded with the title so the port's added Settings label (MenuTitleScreen) is checked against the
@@ -415,8 +425,9 @@ def main():
         rects=[dict(x=x,y=y,w=w,h=h,words=bytes(b for r in range(h) for b in machine.vram[((y+r)*1024+x)*2:((y+r)*1024+x+w)*2]).hex()) for x,y,w,h in sorted(set(shown))]
         gold=struct.unpack('<I',machine.cpu.mem_read(P(0x8006ef58),4))[0]
         # Animated screens: every recorded frame's lines (DrawOTag order), for the frame-by-frame contracts.
-        every=[[line for p in f for line in lines(list(struct.unpack('<%dI'%(len(p)//4),p)))] for f in machine.frames] if name in ANIMATED else None
-        screens.append(dict(name=name,script=script,frames=len(machine.frames),settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,frame_lines=every,
+        start=FRAMES_FROM.get(name,0)
+        every=[[line for p in f for line in lines(list(struct.unpack('<%dI'%(len(p)//4),p)))] for f in machine.frames[start:]] if name in ANIMATED else None
+        screens.append(dict(name=name,script=script,frames=len(machine.frames),frame_from=start,settled=settled,list_cursor_calls=ticks[1],card_calls=cards[1],lines=text,vram=rects,frame_lines=every,
             shop_inputs=[c for c in prelude if c!=8] if prelude else [],gold=gold,request_mode=REQUEST.get(name,0),
             card={n:bytes(d).hex() for n,d in ports[0].items()},save=SAVES.get(name)))
         print('MENU_DRAW_RETAIL screen=%s frames=%d settled=%s packets=%d commands=%d vram_rects=%d'%(name,len(machine.frames),settled,len(frame),len(text),len(rects)))

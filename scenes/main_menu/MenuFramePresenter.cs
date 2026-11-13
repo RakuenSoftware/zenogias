@@ -29,6 +29,8 @@ public sealed class MenuFramePresenter : IDisposable
 {
     public static readonly Vector2 Frame = new(320, 224);
     private readonly Dictionary<string, ImageTexture> _textures = new(StringComparer.Ordinal);
+    /// <summary>The VRAM words each decoded picture read (its texel rectangle and CLUT row), for <see cref="Invalidate(int, int, int, int)"/>.</summary>
+    private readonly Dictionary<string, (Rect2I Texels, Rect2I Colours)> _reads = new(StringComparer.Ordinal);
     public PsxVram? Vram { get; set; }
 
     /// <summary>A polygon canvas over a menu's whole frame that samples as the GPU does (one sample per frame pixel).</summary>
@@ -71,7 +73,10 @@ public sealed class MenuFramePresenter : IDisposable
                     int perWord = (page >> 7 & 3) switch { 0 => 4, 1 => 2, _ => 1 };
                     if ((page & 15) * 64 + (u0 + width - 1) / perWord >= 1024 && width > 1) width--;
                     int blend = page >> 5 & 3;
-                    var texture = Texture(page, clut, u0, v0, width, height, semi && blend == 0);
+                    // Semi-transparency applies to the texels with the STP bit; at rates 1..3 the others are drawn opaque, so
+                    // the quad is drawn twice: its opaque texels, then its STP texels at the page's rate.
+                    bool split = semi && blend != 0;
+                    var texture = split ? Sprite(page, 0, clut, u0, v0, width, height, true) : Texture(page, clut, u0, v0, width, height, semi && blend == 0);
                     var tints = new Color[4];
                     for (int i = 0; i < 4; i++)
                     {
@@ -82,6 +87,7 @@ public sealed class MenuFramePresenter : IDisposable
                     var corners = new[] { P(Xy(0)), P(Xy(1)), P(Xy(2)), P(Xy(3)) };
                     var uv = new Vector2[4];
                     for (int i = 0; i < 4; i++) uv[i] = new((us[i] - u0) / (float)width, (vs[i] - v0) / (float)height);
+                    if (split) polygons.Add(new(Sprite(page, 0, clut, u0, v0, width, height, false), corners, uv, raw ? tints : Unblended(tints, blend)));
                     polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += shaded ? 12 : 9;
                 }
@@ -142,6 +148,15 @@ public sealed class MenuFramePresenter : IDisposable
     }
 
     /// <summary>A segment's pixels as a quad: the pixel squares of both ends and the band between them.</summary>
+    /// <summary>The colours of a quad's opaque texels: rate 3 quartered its colours for the blended ones only.</summary>
+    private static Color[] Unblended(Color[] tints, int blend)
+    {
+        if (blend != 3) return tints;
+        var opaque = new Color[4];
+        for (int i = 0; i < 4; i++) opaque[i] = new Color(tints[i].R * 4, tints[i].G * 4, tints[i].B * 4, tints[i].A);
+        return opaque;
+    }
+
     private static CanvasPolygon Segment(Vector2 from, Vector2 to, Color colour, CanvasItemMaterial.BlendModeEnum blend)
     {
         var direction = to - from; bool steep = Math.Abs(direction.Y) > Math.Abs(direction.X);
@@ -169,6 +184,9 @@ public sealed class MenuFramePresenter : IDisposable
         if (_textures.TryGetValue(key, out var texture)) return texture;
         var vram = Vram ?? throw new InvalidOperationException("The menu presenter has no VRAM.");
         var picture = vram.DecodePage(page & 0x1ff, clut, u, v, width, height, semi);
+        int depth = page >> 7 & 3, perWord = depth switch { 0 => 4, 1 => 2, _ => 1 }, pageX = (page & 0xf) * 64, pageY = (page >> 4 & 1) * 256;
+        _reads[key] = (new Rect2I(pageX + u / perWord, pageY + v, (u + width - 1) / perWord - u / perWord + 1, height),
+            depth < 2 ? new Rect2I((clut & 0x3f) * 16, clut >> 6 & 0x3ff, depth == 0 ? 16 : 256, 1) : default);
         texture = FieldDiscDocument.Texture(picture); _textures[key] = texture; return texture;
     }
 
@@ -197,10 +215,23 @@ public sealed class MenuFramePresenter : IDisposable
                 Xeno.Disc.PsxVram.Color((ushort)colour, picture.Pixels.AsSpan((j * width + i) * 4, 4));
                 picture.Pixels[(j * width + i) * 4 + 3] = 255;
             }
+        // The texture window can fold the rectangle anywhere in the page: the whole page's words are its reads.
+        _reads[key] = (pageX + 256 / perWord > PsxVram.Width ? new Rect2I(0, pageY, PsxVram.Width, 256) : new Rect2I(pageX, pageY, 256 / perWord, 256), perWord == 1 ? default : new Rect2I(clutX, clutY, perWord == 4 ? 16 : 256, 1));
         texture = FieldDiscDocument.Texture(picture); _textures[key] = texture; return texture;
     }
 
     /// <summary>Forget the decoded pictures (the VRAM changed under them).</summary>
-    public void Invalidate() { foreach (var texture in _textures.Values) texture.Dispose(); _textures.Clear(); }
+    public void Invalidate() { foreach (var texture in _textures.Values) texture.Dispose(); _textures.Clear(); _reads.Clear(); }
+
+    /// <summary>Forget only the decoded pictures that read a word of the written rectangle (a VRAM upload); the others still
+    /// show what the VRAM holds.</summary>
+    public void Invalidate(int x, int y, int width, int height)
+    {
+        var written = new Rect2I(x, y, width, height); List<string>? stale = null;
+        foreach (var (key, (texels, colours)) in _reads)
+            if (texels.Intersects(written) || colours.Size.X > 0 && colours.Intersects(written)) (stale ??= new()).Add(key);
+        if (stale == null) return;
+        foreach (string key in stale) { _textures[key].Dispose(); _textures.Remove(key); _reads.Remove(key); }
+    }
     public void Dispose() => Invalidate();
 }

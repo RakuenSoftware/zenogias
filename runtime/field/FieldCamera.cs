@@ -56,6 +56,9 @@ public sealed partial class FieldCamera
     /// amplitude here is the value f2 read, not the advanced one.</summary>
     public int ShakeActive, ShakeTicks, ShakeEnds;
     public Fixed3 Shake, ShakeStep;
+    /// <summary>800af8e0..800af8e8 (16.16 words): the frame's shake offset, rand() * the amplitude's integer part per axis
+    /// (8007313c..800731fc), 0 without a shake; 80073b08..80073b78 add it to both the drawn eye and target of the look-at.</summary>
+    public Fixed3 ShakeOffset;
     /// <summary>800b21cd (fe 25, 0 on field entry): zero holds the follow camera's height while the camera layer
     /// stops its target (80072a38).</summary>
     public int TrackHeight;
@@ -207,13 +210,15 @@ public sealed partial class FieldCamera
             TargetRate = 1; EyeRate = 1; Release--;
         }
         Ease();
+        ShakeOffset = default; // 80073070..80073084: the frame's offset starts at 0
         if ((short)ShakeActive != 0)
         {
             if ((short)ShakeTicks != 0) Shake = new Fixed3(unchecked(Shake.X + ShakeStep.X), unchecked(Shake.Y + ShakeStep.Y), unchecked(Shake.Z + ShakeStep.Z));
             else if ((short)ShakeEnds != 0) { Shake = default; ShakeActive = 0; ShakeEnds = 0; }
             // 8007313c..800731fc: offset = rand() * amplitude (integer part) per axis; a negative offset zeroes the axis.
-            int x = host.KernelRandom() * (short)(Shake.X >> 16), y = host.KernelRandom() * (short)(Shake.Y >> 16), z = host.KernelRandom() * (short)(Shake.Z >> 16);
+            int x = unchecked(host.KernelRandom() * (short)(Shake.X >> 16)), y = unchecked(host.KernelRandom() * (short)(Shake.Y >> 16)), z = unchecked(host.KernelRandom() * (short)(Shake.Z >> 16));
             Shake = new Fixed3(x < 0 ? 0 : Shake.X, y < 0 ? 0 : Shake.Y, z < 0 ? 0 : Shake.Z);
+            ShakeOffset = new Fixed3(System.Math.Max(0, x), System.Math.Max(0, y), System.Math.Max(0, z));
             if ((short)ShakeTicks > 0) ShakeTicks = (short)(ShakeTicks - 1);
         }
         Heading &= 0xfff;
@@ -247,6 +252,27 @@ public sealed partial class FieldCamera
     {
         int dx = (short)(goal.X >> 16) - (short)(drawn.X >> 16), dz = (short)(goal.Z >> 16) - (short)(drawn.Z >> 16);
         return Xeno.Battling.BattlingMath.Length(new Xeno.Battling.BattlingVector(dx, dz, 0)) < 0x80;
+    }
+
+    /// <summary>The eye and target of the frame's view matrix 800af990. 80073b5c..80073c3c: while 800adc18 counts the field's
+    /// first frames the look-at of this frame's drawn eye and target (after the step 80073230) is the view and is kept at
+    /// 800af8f4; afterwards the view is the one kept the frame before and this frame's look-at is kept for the next, so
+    /// the field is drawn through the camera of the previous frame.</summary>
+    public Fixed3 ViewEye, ViewTarget;
+    private Fixed3 _keptEye, _keptTarget;
+    private bool _kept;
+    /// <summary>Whether a frame's view was taken (before the first frame the drawn points stand for it).</summary>
+    public bool ViewTaken => _kept;
+
+    /// <summary>The frame's view (80073b5c..80073c3c) after the camera's step; <paramref name="startFrames"/> is 800adc18.</summary>
+    public void TakeView(int startFrames)
+    {
+        // 80073af4..80073b78: the look-at points are the drawn eye and target plus the shake offset.
+        var eye = new Fixed3(unchecked(EyeDrawn.X + ShakeOffset.X), unchecked(EyeDrawn.Y + ShakeOffset.Y), unchecked(EyeDrawn.Z + ShakeOffset.Z));
+        var target = new Fixed3(unchecked(TargetDrawn.X + ShakeOffset.X), unchecked(TargetDrawn.Y + ShakeOffset.Y), unchecked(TargetDrawn.Z + ShakeOffset.Z));
+        if (startFrames != 0 || !_kept) { ViewEye = eye; ViewTarget = target; }
+        else { ViewEye = _keptEye; ViewTarget = _keptTarget; }
+        _keptEye = eye; _keptTarget = target; _kept = true;
     }
 
     /// <summary>800af8a0: the up vector of the look-at (16.16; (0, 0x1000, 0) at field entry, 80072658).</summary>

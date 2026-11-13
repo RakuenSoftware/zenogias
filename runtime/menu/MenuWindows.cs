@@ -37,8 +37,9 @@ public readonly record struct MenuWindow(int Slot, int X, int Y, int Width, int 
 /// without +714h is projected through an identity rotation and translation (0, 0, 200h) of its own (801d0cd8..801d0d1c),
 /// one with +714h through the screen's matrix (801d1d40: RotMatrix of work+1d8h, translation work+1e0h), which is the same
 /// identity at z 200h once the screen's zoom (work+329h) has finished. With SetGeomOffset(160, 112) and SetGeomScreen(512)
-/// (8001be14) the projection is then exactly (160 + vx, 112 + vy): that settled case is what is drawn here. The opening
-/// growth (801d3b00, +20h a frame in each axis about the centre) and the screen's zoom are not modelled.
+/// (8001be14) the projection is then exactly (160 + vx, 112 + vy). A window opened with the opening flag grows through
+/// 801d3b00 (<see cref="Grown"/>); one with +714h follows the screen's zoom (<see cref="Link(MenuProgram, MenuOrderTable,
+/// IEnumerable{MenuWindow}, MenuScreenMatrix?)"/>).
 /// </summary>
 public static class MenuWindows
 {
@@ -110,6 +111,23 @@ public static class MenuWindows
         Add(MenuPacket.DrawMode(MenuPacket.Page(0, 0, top.PageX, top.PageY), false, false, 0));
     }
 
+    /// <summary>
+    /// 801d3b00, the windows' opening element (one call a frame while [33ch]+27h+slot is set and the record's +11h is clear):
+    /// the current width (+8) and height (+ah) each grow by 20h up to the window's (+4, +6), and the window is rebuilt
+    /// (801d4d1c) at that size about the rectangle's centre: x + w/2 - current w/2, y + h/2 - current h/2 (halfword shifts).
+    /// <paramref name="calls"/>: the element's calls so far (1 on the first frame the window shows).
+    /// </summary>
+    public static MenuWindow Grown(MenuWindow window, int calls)
+    {
+        if (calls <= 0) throw new ArgumentOutOfRangeException(nameof(calls), "A growing window shows from the element's first call.");
+        int w = Math.Min(window.Width, 0x20 * calls), h = Math.Min(window.Height, 0x20 * calls);
+        return window with { X = (ushort)(window.X + (window.Width >> 1) - (w >> 1)), Y = (ushort)(window.Y + (window.Height >> 1) - (h >> 1)), Width = w, Height = h };
+    }
+
+    /// <summary>The call of 801d3b00 that finds both axes grown and sets +11h (the window open; 801d2fd8 stops waiting):
+    /// the first call k with 20h*k reaching both the width and the height.</summary>
+    public static int OpeningCalls(MenuWindow window) => Math.Max((window.Width + 0x1f) / 0x20, (window.Height + 0x1f) / 0x20);
+
     /// <summary>(n - 16) / 2, rounded toward zero (801d3ff8: srl 31, addu, sra 1).</summary>
     private static int Half(int size) { int span = (short)(size - 16); return (span + (int)((uint)span >> 31)) >> 1; }
 
@@ -142,21 +160,13 @@ public static class MenuWindows
         return new MenuPacket(words);
     }
 
-    /// <summary>The one packet of a one-quad glyph: 8002675c, or 800263e4 with its vertical mirror (the corners are then
-    /// listed bottom first, and the texels start one row before, as 800263e4 decides from the drawn corners).</summary>
+    /// <summary>The one packet of a one-quad glyph: 8002675c, or 800263e4 with its vertical mirror (<see cref="GlyphTable.EmitMirrored"/>).</summary>
     private static MenuPacket GlyphPacket(MenuProgram program, int glyph, int x, int y, bool mirrorY)
     {
         var pieces = program.Glyphs[glyph];
         if (pieces.Length != 1) throw new InvalidDataException($"Window glyph {glyph:#x} has {pieces.Length} quads; the window keeps one packet for it.");
-        if (!mirrorY) { MenuPacket? packet = null; program.Glyphs.Emit(p => packet = p, glyph, x, y); return packet!; }
-        var q = pieces[0];
-        int left = q.FlipX ? x + q.X + q.Width : x + q.X, right = q.FlipX ? x + q.X : x + q.X + q.Width;
-        int dy = -q.Y, height = -q.Height;
-        int y0 = q.FlipY ? y + dy + height : y + dy, y2 = q.FlipY ? y + dy : y + dy + height;
-        int u = q.U, v = q.V, w = q.Width, h = q.Height;
-        if (right < left) { u -= 1; if ((short)u < 0) { u = 0; w -= 1; } }
-        if (y2 < y0) { v -= 1; if ((short)v < 0) { v = 0; h -= 1; } }
-        return MenuPacket.TexturedQuad([(left, y0), (right, y0), (left, y2), (right, y2)], [(u, v), (u + w, v), (u, v + h), (u + w, v + h)],
-            MenuPacket.Clut(q.ClutX, q.ClutY), MenuPacket.Page(q.Depth, 0, q.PageX, q.PageY), 0, semi: false, raw: true);
+        MenuPacket? packet = null;
+        if (!mirrorY) program.Glyphs.Emit(p => packet = p, glyph, x, y); else program.Glyphs.EmitMirrored(p => packet = p, glyph, x, y, 0x1000, false, true);
+        return packet!;
     }
 }

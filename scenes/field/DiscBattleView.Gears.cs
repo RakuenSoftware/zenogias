@@ -26,6 +26,9 @@ public partial class DiscBattleView
         var root = GearRigScene.Build(rig, Field); _gearBodies[slot] = root;
         if (Field.PrepareRigBank(id, bank, root) != Error.Ok || Field.ActivateRig(Field.RigBanks[(id, bank)]) != Error.Ok) throw new System.InvalidOperationException($"Slot {slot} cannot take its Gear rig.");
         Field.Rigs[id].Visible = true;
+        // The body faces by its root drawing matrix alone (8009fb70), not by the actor's heading (a sprite's facing before
+        // a boarding): the rig node keeps heading 0.
+        Field.UpdateCharacterDirection(id, false, 0f);
     }
 
     private void PoseGears()
@@ -87,6 +90,7 @@ public partial class DiscBattleView
             }
             body.Transform = frame;
         }
+        DumpGears();
     }
     private readonly System.Collections.Generic.HashSet<int> _gearFrameReported = new();
 

@@ -11,21 +11,15 @@ public sealed partial class BattleEncounter
         get
         {
             if (!ReferenceEquals(World.Battle,State) || State.Cycle.Slot is <0 or >2) return ReadOnlySpan<int>.Empty;
-            var actor=State[State.Cycle.Slot];int loadout=actor.Character.CommandLoadout;
-            if ((uint)loadout>=_menuMappings.Length) throw new InvalidOperationException("No original command mapping exists for this character.");
-            if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return _menuMappings[loadout];
+            var actor=State[State.Cycle.Slot];int loadout=actor.Character.CommandLoadout,character=actor.Character.Id;
+            if ((uint)character>=_menuMappings.Length || (uint)loadout>=_menuMappings[character].Length) throw new InvalidOperationException("No original command mapping exists for this character.");
+            if(!actor.Mounted || _gearAttacks[actor.Slot] is not { } table)return _menuMappings[character][loadout];
             // Retail 8007ff14 (Gear turn setup): after the turn snapshot it writes the three basic records' fuel
             // costs (low byte of table 800d2c0c) into the slot's selector bytes 10h..12h, 14h..16h and 18h..1ah as
             // left-aligned digit glyphs 83h+digit; unused cells stay ffh. The attack page layout (18) reads them.
-            _menuMappings[loadout].CopyTo(_gearMapping,0);
-            for(int record=0;record<3;record++)
-            {
-                int cost=table[record].Fuel&255,cell=16+4*record,written=0;
-                _gearMapping[cell]=_gearMapping[cell+1]=_gearMapping[cell+2]=255;
-                if(cost>=100){_gearMapping[cell+written++]=0x83+cost/100;cost%=100;}
-                if(cost>=10 || written!=0){_gearMapping[cell+written++]=0x83+cost/10;cost%=10;}
-                _gearMapping[cell+written]=0x83+cost;
-            }
+            _menuMappings[character][loadout].CopyTo(_gearMapping,0);
+            Span<int> costs=stackalloc int[3];for(int record=0;record<3;record++)costs[record]=table[record].Fuel;
+            GearTurnCells.Write(_gearMapping,costs);
             return _gearMapping;
         }
     }
@@ -43,11 +37,23 @@ public sealed partial class BattleEncounter
         controls.TargetMask=State.SelectedTarget<0?0:1<<State.SelectedTarget;return CommandResult.Success;
     }
     /// <summary>Consume original button edges on the game thread, including input received during playback.</summary>
+    /// <summary>The page one press of a ring direction (0 right, 1 down, 2 left, 3 up) turns to from the current page, as the ring
+    /// shows it (a command the slot's table disables is greyed and not reached), or the current page when the press goes nowhere.
+    /// Changes nothing.</summary>
+    public int RingTarget(int direction)
+    {
+        var controls=State.Controls;
+        if ((uint)direction>3 || (uint)State.Cycle.Slot>=BattleState.SlotCount || controls.Menu is not (1 or 2 or 3 or 4 or 7 or 8 or 9 or 10 or (>=0x10 and <=0x13) or (>=0x15 and <=0x18))) return controls.Menu;
+        var route=_menuRoutes[controls.Menu,direction];
+        return route.Destination!=0 && (route.Disabled==0 || (State[State.Cycle.Slot].CommandTable&route.Disabled)==0) ? route.Destination : controls.Menu;
+    }
+
     public bool SetButtons(int buttons)
     {
         if ((uint)buttons>65535) throw new ArgumentOutOfRangeException(nameof(buttons));
         if (!ReferenceEquals(World.Battle,State)) return false;
         var controls=State.Controls;int pressed=buttons&(~controls.Buttons&65535);controls.Buttons=buttons;
+        State.Message.Pressed=pressed!=0;
         if (pressed==0 || !PlayerCanAct) return false;
         if (State.Selection.Stage is BattleSelectionStage.List or BattleSelectionStage.Targeting) return SetSelectionButtons(pressed);
         if (!controls.Ready) return false;

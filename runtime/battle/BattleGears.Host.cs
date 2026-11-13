@@ -30,6 +30,12 @@ public sealed partial class BattleGears
     /// <summary>800c3eb0 + slot*1ch (+0e x, +12 y, +10 z): the combatant's home in retail units.</summary>
     public (int X, int Y, int Z) Home(int slot)
     {
+        if ((uint)slot >= BattleState.SlotCount)
+        {
+            // Past the eleven combatants the table's bytes are the action records (800c3fe8..): what retail reads there.
+            try { var bytes = _encounter.State.Records.Home(slot, $"The home of slot {slot:x} (800c3eb0 + {slot:x} * 1ch)"); return ((short)bytes.X, (short)bytes.Y, (short)bytes.Z); }
+            catch (InvalidOperationException error) { throw new GearProgramException(error.Message); }
+        }
         var home = _encounter.State[slot].Home;
         return ((int)Math.Round(home.X * 64), (int)Math.Round(-home.Y * 64), (int)Math.Round(home.Z * 64));
     }

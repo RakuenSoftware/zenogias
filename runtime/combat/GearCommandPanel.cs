@@ -169,9 +169,15 @@ public static class GearCockpit
     /// work2 +c7h (<paramref name="shown"/>: a player's turn is open, until the command phase closes, 800800e8) and +adh
     /// (<paramref name="decorated"/>: until the first action commit, 80085c88) for the encounter's current frame.
     /// </summary>
-    public static void Flags(BattleEncounter encounter,out bool shown,out bool decorated)
+    public static void Flags(BattleEncounter encounter,out bool shown,out bool decorated)=>Flags(encounter,out shown,out decorated,out _);
+
+    /// <summary>The same, with the slot whose cockpit is up: the turn's slot, or the slot a battle event opened it for
+    /// (<see cref="BattleState.EventCockpit"/>, 8007ff14 sets both flags).</summary>
+    public static void Flags(BattleEncounter encounter,out bool shown,out bool decorated,out int slot)
     {
         var state=encounter.State;
+        if(state.EventCockpit is >=0 and <3){shown=decorated=true;slot=state.EventCockpit;return;}
+        slot=state.Cycle.Slot;
         shown=state.Phase==BattlePhase.Player && state.Cycle.Stage==TurnStage.Active && state.Cycle.Slot is >=0 and <3 && state.Cycle.Requested!=state.Cycle.Completed;
         decorated=shown && encounter.PlayerCanAct && state.GearStep==0 && state.PlayerPlan.Count==0 && state.Selection.Stage!=BattleSelectionStage.Committed;
     }

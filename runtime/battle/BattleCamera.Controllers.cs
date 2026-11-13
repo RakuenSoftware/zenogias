@@ -55,13 +55,14 @@ public sealed partial class BattleCamera
         if (IsEye(task)) EyeController = position; else TargetController = position;
     }
 
-    /// <summary>800bbee0, a controller's end: the registered controller of its kind, unless the camera is locked
-    /// (800c37c8), gives up its place and the goal saved when it took over returns; the task is released; when the last
-    /// controller ended the camera returns to the restore mode 800c367c.</summary>
+    /// <summary>800bbee0, a controller's end: the registered controller of its kind gives up its place (the register is cleared
+    /// in the branch's delay slot, 800bbf30 / 800bbf74, so also while the camera is locked) and, unless the camera is locked
+    /// (800c37c8), the goal saved when it took over returns; the task is released; when the last controller ended the camera
+    /// returns to the restore mode 800c367c.</summary>
     public void EndController(BattleEffectTask task)
     {
-        if (IsEye(task)) { if (ReferenceEquals(EyeTask, task) && !Locked) { EyeTask = null; EyeGoal = _savedEyeGoal; } }
-        else if (ReferenceEquals(TargetTask, task) && !Locked) { TargetTask = null; TargetGoal = _savedTargetGoal; }
+        if (IsEye(task)) { if (ReferenceEquals(EyeTask, task)) { EyeTask = null; if (!Locked) EyeGoal = _savedEyeGoal; } }
+        else if (ReferenceEquals(TargetTask, task)) { TargetTask = null; if (!Locked) TargetGoal = _savedTargetGoal; }
         ReleaseController?.Invoke(task);
         ControllerCount = (ControllerCount - 1) & 0xff;
         if (ControllerCount == 0) SetMode(RestoreMode);

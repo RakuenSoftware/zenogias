@@ -735,6 +735,8 @@ def main():
             if op in (0xb3, 0xb4) and not int(case['code'][2:6], 16) & 0x80:   # a variable operand: give it frames
                 offset = struct.unpack('<H', bytes.fromhex(case['code'][2:6]))[0]; vars_ = bytearray.fromhex(case['vars'])
                 vars_[offset:offset + 2] = struct.pack('<H', rng.randrange(1, 0x8000)); case['vars'] = vars_.hex()
+            if op == 0x116:   # some entities hold a zone buffer (17 sets +0x12c bit 0x1000)
+                for entity in case['entities']: entity['flags12c'] |= rng.choice([0, 0x1000, 0x1000 | 0x400])
             if op in (0x126, 0x127):   # distortion words: parameters in range, buffers built or not
                 block = bytearray(rng.randrange(256) for _ in range(WARP_SIZE))
                 struct.pack_into('<hhh', block, 0, rng.choice([0, 1, 1]), rng.choice([0, 1]), rng.choice([0, 1, 5, -1]))

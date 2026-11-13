@@ -39,6 +39,43 @@ public sealed class FileSaveChoice
     /// <summary>The question's answer (801caa38's s0): Yes with cursor 2, No with cursor 3.</summary>
     public bool Yes { get; private set; }
     private int _idle;
+    /// <summary>
+    /// The frames 801d2f4c shows before its caller's loop reads the pad: the window's opening (801d3b00 on slot 2, bch x 40h:
+    /// six calls, the frames 801d2fd8 shows) and its text's two frames (801d3274, 801d327c). Presses are lost meanwhile.
+    /// </summary>
+    public const int MessageOpening = 8;
+    private int _message = -1;
+    /// <summary>Frames shown since the current message's 801d2f4c call, before the one being drawn (0 on its first).</summary>
+    public int MessageShown { get; private set; }
+    /// <summary>The current message's window is open and its loop reads the pad.</summary>
+    public bool MessageOpen => Message < 0 || MessageShown >= MessageOpening;
+
+    /// <summary>One frame shown (call once per drawn frame, after drawing it): the message's window steps; while writing the
+    /// write's frames step and end in "Finished" (<see cref="WritingFrames"/>).</summary>
+    public void Frame()
+    {
+        Track(); MessageShown++;
+        if (Stage == FileSaveStage.Writing && ++WritingShown >= WritingFrames) { Stage = FileSaveStage.Finished; _idle = 0; }
+        Track();
+    }
+
+    /// <summary>
+    /// The write's frames as retail shows them over the port's write (the oracle's file-finished, frames 215..256 after the Yes
+    /// read in 214): a frame with the question gone (801cc1a4), 801d2f4c(32h)'s window opening (six calls) and its text,
+    /// a frame more, then the bar filling (801d018c: work[44ch]+7b0h += +7b4h (8) each frame while [33ch]+52h = 1, back to 0
+    /// past 100h: the bar runs while the card is written, not to its progress) for 32 frames (to f8h); the message's window is
+    /// closed on that last frame (801d32b4), and "Finished" (801cb098: the bar full and green, 801cbfd0: message 5ch) follows.
+    /// The count of the bar's frames is the write's time in the oracle (its card answers at once, as the port's save code
+    /// does); a real card takes longer.
+    /// </summary>
+    public const int WritingFrames = 42, WritingProgressFrom = 10, WritingFillStep = 8;
+    /// <summary>Frames shown since the Yes that writes (0 the first), while <see cref="FileSaveStage.Writing"/>.</summary>
+    public int WritingShown { get; private set; }
+    /// <summary>The bar's fill on the frame drawn (-1: not shown yet).</summary>
+    public int WritingFill => Stage == FileSaveStage.Writing ? (WritingShown >= WritingProgressFrom ? (WritingShown - WritingProgressFrom) * WritingFillStep : -1) : 0x100;
+
+    /// <summary>A new message restarts the window's opening.</summary>
+    private void Track() { if (Message != _message) { _message = Message; MessageShown = 0; } }
 
     /// <param name="cards">Per port whether a formatted card is in it (work[32ch]+4fe4h).</param>
     /// <param name="files">Per card its files' count (they take its first blocks).</param>
@@ -72,13 +109,22 @@ public sealed class FileSaveChoice
     public int Message => Stage switch
     {
         FileSaveStage.Question => ChosenFile == Free ? FreeQuestion : OverwriteQuestion,
-        FileSaveStage.Writing => SavingMessage,
+        FileSaveStage.Writing => WritingShown is >= 1 and < WritingFrames - 1 ? SavingMessage : -1,
         FileSaveStage.Finished => FinishedMessage,
         _ => -1,
     };
 
     /// <summary>One pad code (0 right, 1 down, 2 left, 3 up, 4 confirm, 5 cancel; others nothing).</summary>
     public FileSaveResult Press(int code)
+    {
+        Track();
+        if (!MessageOpen) return FileSaveResult.None;
+        var result = Step(code);
+        Track();
+        return result;
+    }
+
+    private FileSaveResult Step(int code)
     {
         switch (Stage)
         {
@@ -100,7 +146,7 @@ public sealed class FileSaveChoice
                 if (code == 5) Yes = false;
                 if (code is not (4 or 5)) return FileSaveResult.None;
                 if (!Yes) { Stage = FileSaveStage.Blocks; return FileSaveResult.Moved; }
-                Stage = FileSaveStage.Writing; return FileSaveResult.Write;
+                Stage = FileSaveStage.Writing; WritingShown = 0; return FileSaveResult.Write;
             case FileSaveStage.Finished:
                 if (code == 8) { if (++_idle < FinishedFrames) return FileSaveResult.None; }
                 Stage = FileSaveStage.Done; return FileSaveResult.Closed;
@@ -108,10 +154,10 @@ public sealed class FileSaveChoice
         }
     }
 
-    /// <summary>The card is written: the bar is full and "Finished" shows (801cb098, 801cbfd0).</summary>
+    /// <summary>The write's frames shown at once (no frames to show): the bar is full and "Finished" shows (801cb098, 801cbfd0).</summary>
     public void Written()
     {
         if (Stage != FileSaveStage.Writing) throw new InvalidOperationException("Nothing is being written.");
-        Stage = FileSaveStage.Finished; _idle = 0;
+        Stage = FileSaveStage.Finished; _idle = 0; Track();
     }
 }

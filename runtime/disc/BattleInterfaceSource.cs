@@ -46,11 +46,9 @@ public static class BattleInterfaceSource
 
     /// <summary>The combat interface: glyphs, Item descriptors (records part +4),
     /// party window columns (800c3068, 72 s16) and offsets (800c3254, 9 s16), and the labels: the enemy set's attack names
-    /// (directory 13 file 2s, name bundle at u16 +0x30), Item names/descriptions/labels, Chi/Ether names and description lines
-    /// for every character (form 0: system bank c, lines file 35/-1) and every piloted Gear (form 1: system bank 20 at
-    /// pilot*16+n, lines file 35/0), Special Option names (system bank 52 at Gear*4+i) and lines (file 35/+1). The party
+    /// (directory 13 file 2s, name bundle at u16 +0x30). The lists' texts are rendered into VRAM by BattleHudLists. The party
     /// window columns start at 800c3068 (24 per slot: on foot 0..6, mounted 7..11).</summary>
-    public static BattleInterfaceData Combat(XenoDisc disc, int enemySet, IReadOnlyDictionary<int, int> pilots, XenoFont font)
+    public static BattleInterfaceData Combat(XenoDisc disc, int enemySet, XenoFont font)
     {
         var banks = ResourceContainer.Split(disc.DirectoryFile(CombatDirectory, CombatFile), maxCount: 1024);
         var (textures, glyphs) = Glyphs(XenoDisc.Unpack(banks[0]), XenoDisc.Unpack(banks[1]), "battle.ui.");
@@ -68,33 +66,11 @@ public static class BattleInterfaceSource
         int start = BinaryPrimitives.ReadUInt16LittleEndian(set.AsSpan(0x30));
         var names = set.AsSpan(start).ToArray();
         for (int index = 0; index < Entries(names, 256); index++) if (Entry(names, index) is { } text) labels[index.ToString(System.Globalization.CultureInfo.InvariantCulture)] = text;
-        var system = ResourceContainer.Split(XenoDisc.Unpack(disc.DirectoryFile(SystemDirectory, SystemFile)), maxCount: 1024);
-        var descriptions = XenoDisc.Unpack(banks[15]);
-        Add(labels, "item.name.", system[22], Range(1, 48));
-        Add(labels, "item.description.", descriptions, Range(1, 48));
-        Add(labels, "item.label.", system[18], [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 15, 17, 18, 19, 22, 23, 31]);
-        labels["technique.label.slash"] = [21];
-        var lines = new[] { disc.DirectoryFile(35, -1), disc.DirectoryFile(35, 0) };
-        for (int character = 0; character < 11; character++)
-            for (int ability = 0; ability < 16; ability++) Technique(labels, 0, character, ability, system[character], ability, lines[0]);
-        var options = disc.DirectoryFile(35, 1);
-        foreach (var (gear, pilot) in pilots)
-        {
-            if ((uint)gear >= 38 || (uint)pilot >= 11) continue;
-            for (int ability = 0; ability < 16; ability++) Technique(labels, 1, gear, ability, system[20], pilot * 16 + ability, lines[1]);
-            for (int option = 0; option < 4; option++)
-            {
-                if (Entry(system[52], gear * 4 + option) is { } name) labels[$"option.name.{gear}.{option}"] = name;
-                for (int line = 0; line < 2; line++) if (Entry(options, (gear * 4 + option) * 2 + line) is { } text) labels[$"option.description{line}.{gear}.{option}"] = text;
-            }
-        }
         var rasters = new Dictionary<string, RgbaImage>(StringComparer.Ordinal);
         foreach (var (key, text) in labels)
         {
             var image = LabelRaster.Render(font, text, disc);
             if (image == null) continue;
-            // 80090a18 / 800930ac sample a 96-pixel-wide name strip.
-            if ((key.StartsWith("item.name.", StringComparison.Ordinal) || key.StartsWith("option.name.", StringComparison.Ordinal)) && image.Width > 96) image = image.Crop(0, 0, 96, 13);
             rasters[key] = image;
         }
         return new() { Textures = textures, Glyphs = glyphs, Names = rasters, Descriptors = descriptors, PartyColumns = columns, PartyOffsets = offsets };
@@ -232,24 +208,6 @@ public static class BattleInterfaceSource
         return new MeshModel { Blocks = [new MeshBlock { Groups = [group] }] };
     }
 
-    private static IEnumerable<int> Range(int from, int to) { for (int i = from; i < to; i++) yield return i; }
-
-    private static void Add(Dictionary<string, byte[]> labels, string prefix, byte[] table, IEnumerable<int> ids)
-    {
-        int count = Entries(table, 512);
-        foreach (int id in ids)
-        {
-            if (id >= count) throw new InvalidDataException($"Missing label {prefix}{id}.");
-            if (Entry(table, id) is { } text) labels[prefix + id.ToString(System.Globalization.CultureInfo.InvariantCulture)] = text;
-        }
-    }
-
-    private static void Technique(Dictionary<string, byte[]> labels, int form, int identity, int ability, byte[] names, int name, byte[] lines)
-    {
-        if (Entry(names, name) is { } text) labels[$"technique.name.{form}.{identity}.{ability}"] = text;
-        for (int line = 0; line < 2; line++) if (Entry(lines, (identity * 16 + ability) * 2 + line) is { } description) labels[$"technique.description{line}.{form}.{identity}.{ability}"] = description;
-    }
-
     /// <summary>Entries of a text table (u32 last index + 1), refused beyond <paramref name="limit"/>.</summary>
     public static int Entries(byte[] table, int limit)
     {
@@ -306,7 +264,23 @@ public static class LabelRaster
     public static int[,] Cells(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, out int width)
     {
         const int Words = 60;
-        var strip = new ushort[Words * Rows]; int cursor = 0, position = 0;
+        var strip = new ushort[Words * Rows];
+        width = Render(font, encoded, disc, strip, Words, 0, 228);
+        var pixels = new int[Rows, 240];
+        for (int y = 0; y < Rows; y++)
+            for (int x = 0; x < 240; x++) pixels[y, x] = strip[y * Words + x / 4] >> (x % 4 * 4) & 3;
+        return pixels;
+    }
+
+    /// <summary>
+    /// 80034eac(text, buffer, words, plane) over a strip the caller keeps (the battle's label buffers): each character
+    /// stamped (<see cref="Stamp"/>, 80034ffc) into <paramref name="plane"/> of the <paramref name="rowWords"/>-word rows at its
+    /// 4-pixel column, the strip's other bits kept; returns the advance drawn. Characters stop once the next would pass
+    /// <paramref name="limit"/> pixels.
+    /// </summary>
+    public static int Render(XenoFont font, ReadOnlySpan<byte> encoded, XenoDisc? disc, Span<ushort> strip, int rowWords, int plane, int limit)
+    {
+        int cursor = 0, position = 0;
         byte[]? fallback = null;
         while (position < encoded.Length)
         {
@@ -320,15 +294,11 @@ public static class LabelRaster
                 advance = lead == font.Lead && code < font.Trail ? 8 : 12;
                 if (lead == 255 && code == 255) fallback ??= Fallback(disc ?? throw new InvalidDataException("The fallback glyph needs the boot executable."));
             }
-            if (cursor + advance > 228) break;
-            Stamp(strip, Words, cursor / 4, 0, Glyph(font, lead, code, fallback));
+            if (cursor + advance > limit) break;
+            Stamp(strip, rowWords, cursor / 4, plane, Glyph(font, lead, code, fallback));
             cursor += advance;
         }
-        width = cursor;
-        var pixels = new int[Rows, 240];
-        for (int y = 0; y < Rows; y++)
-            for (int x = 0; x < 240; x++) pixels[y, x] = strip[y * Words + x / 4] >> (x % 4 * 4) & 3;
-        return pixels;
+        return cursor;
     }
 
     /// <summary>Rows of a glyph cell: the font's 11 rows with the outline row above and below.</summary>

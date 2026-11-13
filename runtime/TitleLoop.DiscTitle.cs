@@ -48,8 +48,12 @@ public partial class TitleLoop
         if (Boot != boot) return;
         GD.Print($"XENO_BOOT movie_end skipped={boot.Skipped} next_mode={XenoBootProgram.NextMode}");
         Boot = null;
-        if (XenoBootProgram.NextMode != 1) { FieldFailed($"Game mode {XenoBootProgram.NextMode} after the boot movie has no disc-path program."); return; }
-        EnterDiscFieldMode();
+        if (boot.Next != 1) { FieldFailed($"Game mode {boot.Next} after the boot movie has no disc-path program."); return; }
+        // Game mode 1 starts from the save record's resume words (80078044..80078084): the kernel's initial record at power-on,
+        // the campaign's record after a battle's movie (battle event op 26 wrote them).
+        if (Campaign == null) { EnterDiscFieldMode(); return; }
+        if (Campaign.Resume.Field < 0 || Campaign.Resume.Entry < 0) { FieldFailed("The save record has no resume field after the movie."); return; }
+        ChangeField(Campaign.Resume.Field, Campaign.Resume.Entry);
     }
 
     /// <summary>Game mode 1 (8001808c entry 1, 80077e88) from power-on: the field and variable 2 from the save record's

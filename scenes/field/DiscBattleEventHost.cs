@@ -144,8 +144,17 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     public void GearAnimation(int gear, int targetMask, int animation) =>
         (_playback.Gears ?? throw Missing($"800aa320 (Gear animation {animation} of actor state {gear}) in a battle without Gears"))!.Animate(gear, targetMask, animation);
     /// <summary>OP26 stored the destination on <see cref="BattleCinematicState.ReturnDestination"/>, which the battle's return reads.</summary>
-    public void ReturnDestination(int field, int yaw, int entry, int mode) => Calls.Add($"ReturnDestination field={field} entry={entry}");
-    public void Movie(int mode, int file, int fade, int frames) => throw Missing($"8004fe44/80062514 (movie {file} from a battle)");
+    /// <summary>801e7770 also writes 8006f94e..8006f954, the save record's resume words +0x231a (field), +0x231c (camera),
+    /// +0x231e and +0x2320 (variable 2 of the field mode's start), which game mode 1 after a battle movie enters from.</summary>
+    public void ReturnDestination(int field, int yaw, int entry, int mode)
+    {
+        Calls.Add($"ReturnDestination field={field} entry={entry}");
+        var resume = _encounter.World.Resume;
+        resume.Field = field & 0xffff; resume.Camera = yaw & 0xffff; resume.Position = entry & 0xffff; resume.Entry = mode & 0xffff;
+    }
+    /// <summary>801e77e4: the movie request game mode 6 plays when the battle ends (<see cref="TitleLoop.DiscBattleMovie"/>);
+    /// <paramref name="fade"/> is 8004fe47, the pad lock.</summary>
+    public void Movie(int mode, int file, int fade, int frames) => ((SceneTree)Engine.GetMainLoop()).Root.GetNode<TitleLoop>("/root/TitleLoop").DiscBattleMovie = (mode, file, fade, frames);
 
     /// <summary>800b3658 (from 801e78f8): the battle's one scene shake task moves its amplitude to (x, y, z) over ticks * 2
     /// steps; the camera adds its alternating offset (800c354c) to the view (<see cref="BattleCamera.Shake"/>).</summary>
@@ -236,7 +245,10 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         Play(attacker, animation, target, "SpriteAttack");
     }
     public void AbilityCast(int caster, int target, int ability) => throw Missing($"801e9700/801e9760 (ability {ability} cast by participant {caster})");
-    public void PartyStatus(bool open) => throw Missing($"{(open ? "8007ff14" : "800800e8")} (the party status window)");
+    /// <summary>Event ops 42 / 43: 8007ff14(0), the Gear turn setup of slot 0 (its latch, command panel and fuel line,
+    /// work2 +adh / +c7h set), and 800800e8(0), which clears the flags again; the cockpit is the battle HUD's
+    /// (<see cref="BattleState.EventCockpit"/>).</summary>
+    public void PartyStatus(bool open) => _encounter.State.EventCockpit = open ? 0 : -1;
     /// <summary>800d3368[slot]+0x35 = 0: the disc path draws no sprite highlight, so every one is already clear.</summary>
     public void ClearSpriteHighlights() => Calls.Add("ClearSpriteHighlights");
     /// <summary>800b838c(set, clip): the voice plays through the one sound service (<see cref="Sound.XenoSound.StartVoice"/>); the

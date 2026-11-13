@@ -275,6 +275,7 @@ public sealed partial class FieldInterpreter
             // 8001b044, 8001b3a8): drawings are decoded on demand here, so the mode words are the whole effect.
             vm.Host.Control.Field |= 0xc000;
             vm.Host.PartyGearGraphics = vm.U8(2) != 0;                                         // 800b2268 = byte +2
+            vm.Host.PartyGearMode = vm.U8(2);
             vm.Advance(3);
         });
         Register(0x2d, static vm =>                                                          // 8009a024: an actor's drawn position into variables
@@ -733,8 +734,22 @@ public sealed partial class FieldInterpreter
             }
             Host.SetPartyActor(slot, Actor);                                  // 8005a444 + 4*slot
             bool gears = Host.PartyGearGraphics;                              // 800b2268
-            DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a09fc / 800a0afc)
-            actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, gears ? 0x80 : slot, 1); actor.DrawnAsMember = gears;
+            if (gears)
+            {
+                // 800a09a4..800a09fc: 80076ac0(actor, s, table + table[1 + s + mode], 0, 0, (s + mode) | 0x80, 1) with s the
+                // character's VRAM slot (overlay bytes 800ae294 + character) and mode 800b2268: the field's own sprite member
+                // s + mode, CLUT bank 0.
+                int at = unchecked((int)0x800ae294u) + character, vramSlot = Host.OverlayHalf(at & ~1) >> (8 * (at & 1)) & 0xff, member = vramSlot + Host.PartyGearMode;
+                var setup = new FieldSpriteSetup(vramSlot, member, 0, 0, member | 0x80, 1);
+                Host.ActorSprite(Actor, setup); DrawingsMade++;
+                actor.Drawing = setup;
+            }
+            else
+            {
+                DrawPartySprite(Actor, character, slot);                   // 80076ac0 (800a0afc)
+                actor.Drawing = new FieldSpriteSetup(slot, slot, 1, 0, slot, 1);
+            }
+            actor.DrawnAsMember = gears;
             entity.Flags0 = (entity.Flags0 | 0x400) & ~0x300u;   // 800a0a04: -0x301 is ~0x300 (bit 0 kept)
             if (gears && Host.PartySlotInGear(slot))                          // +0x22b1 + slot
             {
@@ -746,12 +761,29 @@ public sealed partial class FieldInterpreter
                 entity.Flags0 = (entity.Flags0 | 0x200) & ~0x500u;   // 800a0ac8: -0x501 is ~0x500
             }
             entity.ObjectFlags &= 0xffdf;
-            Host.PlaceAtEntry(Actor, Get(2));                                 // 8009fa54(variable 2), 800a0c94
+            EnterAtEntry(Get(2));                                             // 8009fa54(variable 2), 800a0c94
             entity.Flags4 &= ~0x800u;
         }
         entity.Flags0 |= 0x20000;
         entity.Flags4 |= 0x400;
         Advance(3);
+    }
+
+    /// <summary>
+    /// 8009fa54(entry): the actor stands at the entrance row (x, z, walk layer); the row's camera byte (+5; 0xff: variable 8,
+    /// 800a3018) turns the camera to sector ((c + 4) &amp; 7) &lt;&lt; 9 (800af9e6, its goal 800afa0c and 800af9f0 = heading
+    /// &lt;&lt; 16, 8009fac4..8009fb24) and its facing byte (+6; 0xff: variable 6) gives the actor's directions +0x104, +0x106
+    /// and +0x108 (((f - 2) &amp; 7) &lt;&lt; 9 | 0x8000, 8009fb28..8009fb78). A script without the entrance table does nothing.
+    /// </summary>
+    private void EnterAtEntry(int entry)
+    {
+        if (Host.PlaceAtEntry(Actor, entry) is not { } row) return;
+        int heading = FieldEntranceView.Heading((byte)row.Camera, Get);
+        var camera = Host.Camera;
+        camera.Heading = (short)heading; camera.HeadingGoal = (short)heading; camera.HeadingFixed = heading << 16;
+        ushort direction = FieldEntranceView.Facing((byte)row.Facing, Get);
+        var actor = Host.Actor(Actor); actor.Direction = direction; actor.Direction106 = direction; actor.Direction108 = direction;
+        Host.ActorChanged(Actor, ActorChange.Direction);
     }
 
     /// <summary>

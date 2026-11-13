@@ -44,17 +44,48 @@ public static class MenuShopSellScreen
     }
 
     /// <summary>
+    /// The Sell list's entry frame by frame (801d0e68 from the categories' Confirm), <paramref name="frame"/> 0 the first: as
+    /// Buy's (<see cref="MenuShopBuyScreen.Entering"/>), 801d10a4's frame with the categories gone and the arc dimmed on Sell,
+    /// then the list, its cursor, bar and windows through the screen matrix zooming in (801caed4 / 801cb340) while 801cd5d0
+    /// builds the portraits (eleven frames at 801cd6cc), then the zoom's frames (801d120c); unlike Buy, the panel and its marks
+    /// (801cd7e4 at 801d1230) and the gold panel (801cd8d0) are built after the zoom: they show with the loop (801d10c0). Returns true once the loop's frame is drawn.
+    /// </summary>
+    public static bool Entering(MenuProgram program, MenuShopSellView view, int frame, MenuOrderTable table)
+    {
+        const int Portraits = 11, Build = 1;
+        if (frame >= MenuShopBuyScreen.EntryFrames) { Draw(program, view, table); return true; }
+        var matrix = MenuEntry.Matrix(frame, Build);
+        void Add(MenuPacket packet) => table.Add(MenuMainScreen.ElementEntry, packet);
+        Add(MenuPacket.DrawMode(5, false, false, 0));
+        if (frame >= Build)
+        {
+            var through = matrix.Through(Add);
+            MenuShopBuyScreen.ListCursor(program, view.Cursor, 0, through);
+            List(program, view, through, portraitsBelow: Math.Min(frame, Portraits), panel: false, gold: false, portraits: Add);
+            MenuShopBuyScreen.ScrollBar(program, view.Count, view.Scroll, through);
+        }
+        MenuMainScreen.Arc(program, MenuShopScreen.Sell, packet => Add(MenuArcs.Faded(packet, 0x20)), 3, MenuShopScreen.ArcTable);
+        if (frame >= Build) MenuWindows.Link(program, table, Windows, matrix);
+        MenuMainScreen.Backdrop(table);
+        return false;
+    }
+
+    /// <summary>
     /// 801ccff4 over Sell's buffers: the wearers' frame pairs, the panel glyphs, the wearers' marks, the portraits, the rows
     /// (801d05bc: the name strip plane 1 at (24h, 32h + row*dh) and the quantity strip plane 2 at (8ch, ..), both bright),
     /// the name (+4430h, texels (0, 4eh) plane 0 at (2ch, 12h)) and the sale price (+44b0h, plane 1 at (98h, 12h)) of the
     /// item under the cursor, the gold panel and the chosen counts.
     /// </summary>
-    public static void List(MenuProgram program, MenuShopSellView view, Action<MenuPacket> add)
+    /// <param name="portraitsBelow">801cd5d0's unfold: only the shown characters below this id have their portrait.</param>
+    /// <param name="panel">801cd7e4 has built the panel's glyphs and the marks.</param>
+    /// <param name="gold">The gold panel is built.</param>
+    /// <param name="portraits">Where the portraits, the panel's glyphs and the marks go (built at their places, not through
+    /// the screen matrix).</param>
+    public static void List(MenuProgram program, MenuShopSellView view, Action<MenuPacket> add, int portraitsBelow = int.MaxValue, bool panel = true, bool gold = true, Action<MenuPacket>? portraits = null)
     {
         MenuShopBuyScreen.Frames(program, view.Shown, add);
-        MenuShopBuyScreen.Panel(program, PanelGlyphs, PanelX, PanelY, 2, add);
-        MenuShopBuyScreen.Marks(program, view.Shown, add);
-        MenuShopBuyScreen.Portraits(program, view.Shown, add);
+        if (panel) { MenuShopBuyScreen.Panel(program, PanelGlyphs, PanelX, PanelY, 2, portraits ?? add); MenuShopBuyScreen.Marks(program, view.Shown, portraits ?? add); }
+        MenuShopBuyScreen.Portraits(program, Array.FindAll(view.Shown, w => w.Character < portraitsBelow), portraits ?? add);
         for (int row = 0; row < MenuShopBuyScreen.Rows; row++)
         {
             if (view.Rows[row] is not { } item) continue;
@@ -67,7 +98,7 @@ public static class MenuShopSellScreen
             add(MenuItemsScreen.Description(view.NameWidth, 0x2c, 0x12));
             add(MenuItemsScreen.Description(view.PriceWidth, 0x98, 0x12, row: 1));
         }
-        MenuShopBuyScreen.GoldPanel(program, view.Gold, view.Total, view.After, add);
+        if (gold) MenuShopBuyScreen.GoldPanel(program, view.Gold, view.Total, view.After, add);
         MenuShopBuyScreen.Chosen(program, ChosenGlyph, Array.ConvertAll(view.Rows, static row => row?.Chosen ?? 0), add);
     }
 

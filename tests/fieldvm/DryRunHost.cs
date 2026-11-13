@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using System;
 using Xeno.Field;
 
@@ -9,6 +10,13 @@ internal sealed class DryRunHost : UnboundFieldHost, IFieldHost
 {
     public required Func<int, byte[]> FieldFile { get; init; }
     public FieldGearRigs Rigs { get; }
+
+    /// <summary>Each drawing in call order (the sprite table of the dry run): a field bank member, a party slot's bank, or the
+    /// absent drawing (80076ac0 with party slot 0's bank, 8005a414).</summary>
+    public readonly Dictionary<int, string> Drawn = new();
+    public override void ActorSprite(int actor, in FieldSpriteSetup setup) { base.ActorSprite(actor, setup); Drawn[actor] = setup.ClutBank == 0 ? $"m{setup.BankMember}" : $"party{setup.VramSlot}"; }
+    public override void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1) { base.PartyMemberSprite(actor, character, slot, clutBank); Drawn[actor] = $"party{slot}"; }
+    public override void AbsentPartyMember(int actor) { base.AbsentPartyMember(actor); Drawn[actor] = "party0"; }
 
     public DryRunHost(Xeno.Battling.BattlingArctangent arctangent, int party0, int party1, int party2) : base(party0, party1, party2)
     {

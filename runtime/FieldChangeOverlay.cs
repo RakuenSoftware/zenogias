@@ -23,10 +23,18 @@ namespace Xeno;
 /// With N = 0 the fader is left black (80071e58 divides by zero into a step of +1 with no frames left) until a script
 /// fades the screen in.</item>
 /// </list>
-/// The old field does not update while it leaves. A field frame is 1/30 s.</summary>
+/// The old field does not update while it leaves. A field frame is 1/30 s.
+/// <para>The disc read of the new field takes its time (<see cref="Read"/>): field init (80070cc8) reads the field's
+/// archive while nothing is drawn, then 80070488 streams its texture file (the archive's next disc file, through the CD
+/// callback 8002bb50 that loads each sector into VRAM) and the routine waits for the drive (800286cc): modes 2 and 4 draw
+/// and grow the picture once a pass of 800a6924 (VSync(2)) while it reads (800a6070), modes 0 and 1 wait at 80070508,
+/// modes 3 and 5 start the stream before field init (800a61dc / 800a62b0) and wait for it after. The drive reads at double
+/// speed (mode byte 0xa0, 800298e8): 150 sectors of 2048 bytes a second.</para></summary>
 public sealed partial class FieldChangeOverlay : CanvasLayer
 {
     public const int SourceHz = 30, Still = 4, ZoomStep = 0x20, ZoomLimit = 0x22c0;
+    /// <summary>Data sectors a second of the double-speed drive, and the bytes of one.</summary>
+    public const int SectorsPerSecond = 150, SectorBytes = 2048;
     public enum Stage : byte { Leaving, Loading, Entering, Done }
     public int Mode { get; }
     public int Ticks { get; }
@@ -52,6 +60,42 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
     private readonly ColorRect _fader = new() { MouseFilter = Control.MouseFilterEnum.Ignore };
     private double _elapsed;
     private int _step;
+    private Action? _read;
+    private int _initLeft, _streamLeft;
+    /// <summary>Field frames the read of the new field's archive takes (field init draws nothing meanwhile).</summary>
+    public int InitFrames { get; private set; }
+    /// <summary>Field frames the texture stream's read takes (in modes 2 and 4 a growing frame each).</summary>
+    public int StreamFrames { get; private set; }
+    /// <summary>Field frames of wall time the new field took to build (counted against <see cref="InitFrames"/>).</summary>
+    public int BuildFrames { get; private set; }
+    private ulong _loadingSince;
+
+    /// <summary>Field frames (1/30 s) the drive takes for <paramref name="bytes"/> of one file (whole sectors).</summary>
+    public static int DiscFrames(int bytes)
+    {
+        if (bytes < 0) throw new ArgumentOutOfRangeException(nameof(bytes));
+        int sectors = (bytes + SectorBytes - 1) / SectorBytes;
+        return (sectors * SourceHz + SectorsPerSecond - 1) / SectorsPerSecond;
+    }
+
+    /// <summary>
+    /// The new field is built: the routine now reads it from the disc, <paramref name="archiveBytes"/> in field init and
+    /// the <paramref name="streamBytes"/> of its texture stream after (modes 3 and 5: during), then
+    /// <paramref name="done"/> runs and the new field may start (<see cref="Entered"/> / <see cref="Enter"/>).
+    /// </summary>
+    public void Read(int archiveBytes, int streamBytes, Action done)
+    {
+        if (Phase != Stage.Loading || _read != null) throw new InvalidOperationException("The field change read the new field twice or outside its load.");
+        InitFrames = DiscFrames(archiveBytes); StreamFrames = DiscFrames(streamBytes);
+        if (Mode is 3 or 5) { StreamFrames = Math.Max(0, StreamFrames - InitFrames); }
+        // Building the new field is this port's part of field init: the frames it took since the old field left count
+        // against the archive's read, during which retail draws nothing new either, so the held picture lasts the longer
+        // of the two instead of both.
+        BuildFrames = (int)Math.Min(int.MaxValue, (Time.GetTicksUsec() - _loadingSince) * (ulong)SourceHz / 1_000_000UL);
+        _initLeft = Math.Max(0, InitFrames - BuildFrames); _streamLeft = StreamFrames; _read = done;
+        if (_initLeft == 0 && _streamLeft == 0) Finish();
+    }
+    private void Finish() { var done = _read; _read = null; done?.Invoke(); }
 
     /// <summary>Validate a mode/duration pair as 800a5c40 serves it.</summary>
     public static bool Valid(int mode, int ticks) => mode is >= 0 and <= 6 && ticks is >= 0 and <= 0x7fff && (ticks > 0 || mode is 3 or 5 or 6);
@@ -88,16 +132,21 @@ public sealed partial class FieldChangeOverlay : CanvasLayer
         switch (Phase)
         {
             case Stage.Leaving:
-                if (Frame >= LeavingFrames) { Phase = Stage.Loading; Frame = 0; Left?.Invoke(); break; }
+                if (Frame >= LeavingFrames) { Phase = Stage.Loading; Frame = 0; _loadingSince = Time.GetTicksUsec(); Left?.Invoke(); break; }
                 Frame++;
                 // 80071a8c steps the fader before 80071cb4 draws it.
                 if (Mode is 0 or 1 or 6) Fader = Math.Min(0xff00, Frame * _step) >> 8;
                 break;
             case Stage.Loading:
-                // 800a6070: each frame of the disc read draws the picture and then grows it.
-                if (Mode is 2 or 4) Grow();
+                // Until the new field is built and read nothing is drawn (field init); then 800a6070: each pass of the
+                // stream's read draws the picture and grows it.
+                if (_read == null) break;
+                if (_initLeft > 0) _initLeft--;
+                else if (_streamLeft > 0) { if (Mode is 2 or 4) Grow(); _streamLeft--; }
                 Frame++;
-                break;
+                Apply(); Stepped?.Invoke(this);
+                if (_initLeft == 0 && _streamLeft == 0) Finish();
+                return;
             case Stage.Entering:
                 if (Frame >= EnteringFrames) { Phase = Stage.Done; Completed?.Invoke(); Stepped?.Invoke(this); QueueFree(); return; }
                 if (Mode is 2 or 4)

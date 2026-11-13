@@ -40,8 +40,8 @@ public partial class MovieView : Control
         var sound = _assets.Sound(disc);
         sound.RampCdVolume(0, 0);                                                             // 8007384c: game mode 6 starts with the CD-input volume at 0
         boot.CdVolume = sound.RampCdVolume;                                                   // the skip's fade (80076a74 / 80076acc)
-        PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = XenoBootProgram.LastFrame }, XenogearsAssets.MovieKey(1, boot.MovieFile), sound);
-        GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={XenoBootProgram.LastFrame}");
+        PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = boot.FinalFrame }, XenogearsAssets.MovieKey(1, boot.MovieFile), sound);
+        GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={boot.FinalFrame} skip_locked={boot.SkipLocked}");
     }
 
     /// <summary>Shows <paramref name="stream"/> full screen through the one movie player (the boot movie and the field movie
@@ -73,7 +73,7 @@ public partial class MovieView : Control
         // One pass of the boot movie loop per field-rate frame (two vertical blanks: 8004b54c(1) twice per pass).
         if ((_bootTicks++ & 1) != 0) return;
         if (Disc.CurrentFrame >= 0) _boot.Frame(Disc.CurrentFrame);
-        if (!Disc.Playing && _boot.Ending == 0) _boot.Frame(XenoBootProgram.LastFrame); // the stream ended before the last frame
+        if (!Disc.Playing && _boot.Ending == 0) _boot.Frame(_boot.FinalFrame); // the stream ended before the last frame
         if (_boot.Pass(TitleLoop.SourceButtons())) { Leaving = true; Disc.Stop(); Player.Stop(); _loop.BootFinished(_boot); }
     }
 }

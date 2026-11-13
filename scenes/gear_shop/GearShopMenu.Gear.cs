@@ -104,18 +104,16 @@ public partial class GearShopMenu
     }
 
     /// <summary>
-    /// 801d5d38's light on the Gear (<see cref="GearShopGear.LightDirection"/>): the back colour as the scene's ambient and
-    /// light 0 as a directional light toward (546h, e39h, 546h) in the converted world (retail y flipped). Retail lights in
-    /// the texture's own (gamma) space: texel x RGBC/80h x (BK + LCM max(0, L.n)); the engine lights in linear space, so the
-    /// ambient is BK^2.2 and the light (BK + LCM)^2.2 - BK^2.2, which gives retail's brightness on the faces that face the light
-    /// and on those that face away. RGBC is taken as 80h each: the merchant program never writes the GTE colour register
-    /// (no mtc2/lwc2 to it in 16/8) and the field's lit routine 8002f2e0 leaves it too; 80h is the colour code of an unshaded
-    /// texel.
+    /// 801d5d38's light on the Gear (<see cref="GearShopGear.LightDirection"/>): BK 3c0h and light 0 (600h) toward (546h, e39h,
+    /// 546h), lit as retail lights it by NCS / NCT (RGBC not read: menudraw12-work/gear3d/nclight.py) through the one GTE light
+    /// (<see cref="GteLight"/>): per vertex in the texture's own (gamma) space over the rig's light normals (Gouraud records'
+    /// vertex normals, the others' 8002db84 face normals), with the GTE's steps. The domain contract XENO_GEAR_SHOP_LIGHT_PASS
+    /// checks every NCS / NCT of the oracle's last frame (normal and colour) against it.
     /// </summary>
     private static void LightGear(FieldScene scene)
     {
         const string Light = "gear-merchant-light-0";
-        double back = GearShopGear.BackColour / 4096.0, colour = GearShopGear.LightColour / 4096.0;
+        double back = GearShopGear.BackColour / (double)GearShopGear.ColourUnit, colour = GearShopGear.LightColour / (double)GearShopGear.ColourUnit;
         var (x, y, z) = GearShopGear.LightDirection;
         if (GteLight.Apply(scene, Light, (back, back, back), (colour, colour, colour), new Vector3(x, y, z)) != Error.Ok)
             throw new InvalidOperationException("Cannot light the Gear merchant's Gear.");

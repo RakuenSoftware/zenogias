@@ -5,11 +5,11 @@ using Xeno.Field;
 
 namespace Xeno.Tests.FieldVm;
 
-/// <summary>run --field=N [--frames=K] [--pad=HEX]: field start and K frames on a host with no engine (the pad word held every
+/// <summary>run --field=N [--frames=K] [--pad=HEX] [--entry=E]: field start and K frames on a host with no engine (the pad word held every
 /// frame); reports where it stops and the first random encounter the field's own scripts request.</summary>
 internal static class DryRun
 {
-    public static int Run(string image, int field, int frames, int pad = 0)
+    public static int Run(string image, int field, int frames, int pad = 0, int entry = 0)
     {
         using var disc = XenoDisc.OpenImage(image);
         var archive = new FieldArchive(disc.Field(field));
@@ -24,6 +24,7 @@ internal static class DryRun
         for (int actor = 0; actor < script.ActorCount; actor++) host.Positions[actor] = default;
         // The field load's interpreter: object flags from the archive and the entity-creation draws (ForArchive).
         var vm = FieldInterpreter.ForArchive(archive, new FieldVariableBank(new ScriptVariables(0, 0x400), new ScriptVariables(0x400, 0x400)), host);
+        vm.Set(2, entry);   // +0x2320: the entrance the field is entered by (variable 2)
         var missing = new System.Collections.Generic.SortedDictionary<string, int>();
         if (Environment.GetEnvironmentVariable("FIELDVM_SKIP") == "1")
             foreach (var info in FieldOpcodes.All)
@@ -68,11 +69,21 @@ internal static class DryRun
             foreach (var call in host.Calls)
                 if (call.StartsWith("walk(", StringComparison.Ordinal) && !call.EndsWith(",0,0,0)", StringComparison.Ordinal)) { int actor = int.Parse(call[5..call.IndexOf(',')]); walks[actor] = walks.GetValueOrDefault(actor) + 1; }
             Console.WriteLine($"  actor flags: surfaces (+4 0x80) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x80) != 0))}] boxes (+0 0x2000) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags0 & 0x2000) != 0))}] talk (+4 0x180) [{string.Join(",", System.Linq.Enumerable.Where(System.Linq.Enumerable.Range(0, vm.Entities.Length), a => (vm.Entities[a].Flags4 & 0x180) != 0))}]");
+            Console.WriteLine($"  sprites: {string.Join(" ", System.Linq.Enumerable.Select(host.Sprites, s => $"{s.Actor}:m{s.Setup.BankMember}/s{s.Setup.VramSlot}/c{s.Setup.ClutBank}.{s.Setup.ClutX}"))} | {string.Join(" ", System.Linq.Enumerable.Where(host.Calls, c => c.StartsWith("member(", StringComparison.Ordinal) || c.StartsWith("absent(", StringComparison.Ordinal)))}");
             Console.WriteLine($"  walking frames per actor: {string.Join(" ", System.Linq.Enumerable.Select(walks, kv => $"{kv.Key}:{kv.Value}"))}");
             for (int actor = 0; actor < vm.Entities.Length; actor++)
             {
                 var entity = vm.Entities[actor];
                 Console.WriteLine($"  actor {actor}: slot {entity.CurrentSlot} pc {entity.Pc:x4} op {FieldOpcodes.Bytes(vm.Code, entity.Pc, 6)} +0 {entity.Flags0:x8} +4 {entity.Flags4:x8} objflags {entity.ObjectFlags:x4} dir {vm.Host.Actor(actor).Direction:x4}");
+            }
+            // The sprite table: each sprite actor's drawing and whether the draw pass shows it (80075ee0: +0x58 bit 0x20 and
+            // +4 bit 0x2000000 clear), as tests/fieldvm's retail actor tool prints it.
+            for (int actor = 0; actor < vm.Entities.Length; actor++)
+            {
+                var entity = vm.Entities[actor];
+                if ((entity.ObjectFlags & 0x40) == 0) continue;
+                bool visible = (entity.ObjectFlags & 0x20) == 0 && (entity.Flags4 & 0x2000000) == 0;
+                Console.WriteLine($"SPRITE actor={actor} bank={host.Drawn.GetValueOrDefault(actor, "none")} visible={(visible ? 1 : 0)} flags58={entity.ObjectFlags:x4}");
             }
             if (missing.Count > 0) Console.WriteLine("skipped (analysis only): " + string.Join(" ", System.Linq.Enumerable.Select(missing, kv => $"{kv.Key}x{kv.Value}")));
             return 0;

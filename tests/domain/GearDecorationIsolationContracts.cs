@@ -10,7 +10,7 @@ namespace Xeno.Tests.Domain;
 /// drawing it never reads or advances <c>XenoWorld.RandomSeed</c>, so battle results do not depend on how long a player
 /// stays in the command menu. Each run fights the same battle three ways with the route qualifier's Gear policy
 /// (GearCombatContracts.Policy, ordinary button edges only): without the cockpit, with the cockpit presented every tick
-/// as BattleInterface.DrawFuelLine does (turn reset, Update while +adh, GearCockpit.Append), and with the cockpit plus
+/// as the HUD frame does (DiscBattleView.PrepareCockpit, BattleCockpitFrame: turn reset, Update while +adh, GearCockpit.Append), and with the cockpit plus
 /// <c>wait</c> idle ticks in the menu before every press. The battle seed must be unchanged by every presented frame, and
 /// all three must end identically (phase, every slot's HP, fuel and status words, the battle seed). A control fight
 /// advances the battle seed once per decorated frame instead (as retail's shared 8005a1fc would, with fewer rolls) and

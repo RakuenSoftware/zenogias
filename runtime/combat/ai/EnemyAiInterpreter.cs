@@ -109,6 +109,8 @@ public sealed partial class EnemyAiInterpreter
     public void Run(int start)
     {
         Array.Clear(Battle.Decisions.Contexts);
+        // 80079a18 (turn routine 800799c8) / 80079d0c (end-of-turn routine 80079c24): every action record kind ffh.
+        if (Phase is BattleProgram.Turn or BattleProgram.EndTurn) Battle.Records.ResetKinds();
         Cursor = 0; EndsTurn = false; Pc = start;
         while (true)
         {

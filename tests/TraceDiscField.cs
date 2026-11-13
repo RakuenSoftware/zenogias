@@ -83,6 +83,8 @@ public partial class TraceDiscField : Node
                             log.WriteLine($"f{frame} s a{actor} x={sx} y={sy} t={at.X >> 16},{at.Y >> 16},{at.Z >> 16} lift={lift}");
                         }
                 }
+                if (frame >= detailFrom && frame <= detailTo)
+                    log.WriteLine($"f{frame} t pressed={view.Host.PressedButtons:x} held={view.Host.PlayerControlHeld} suspended={view.Host.PartyActorsSuspended} controlled={view.Host.ControlledActor} slots7={string.Join(',', System.Linq.Enumerable.Select(vm.Entities[7].Slots, x => $"{(x.IsFree ? "f" : "u")}{(x.Reserved ? "r" : "")}"))}");
                 var por = view.Host.DialogueWindows.Portraits;
                 string portraits = $"{string.Join(',', por.Ids)} {string.Join(',', por.States)} {string.Join(',', por.Seconds)} cursor {por.Cursor}";
                 if (portraits != lastPortraits) { lastPortraits = portraits; log.WriteLine($"f{frame} portraits {portraits}"); }

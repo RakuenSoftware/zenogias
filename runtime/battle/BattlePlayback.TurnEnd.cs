@@ -137,9 +137,11 @@ public sealed partial class BattlePlayback
         var turnEnd = _encounter.State.TurnEnd;
         if (Bodies[slot] is not { } record) { turnEnd.ResultSlot = -1; _turnEndStep = 0; return; }
         _resultPose = (sbyte)record.U8(0xaf); Vm.StartAnimation(record, 0xa);
-        var p = _encounter.State[slot];
+        // 800be598: 800c3780 = 1 while the popup runs (no total object, no total rebuild).
+        var displays = _encounter.State.Displays; displays.Suppressed = true;
+        var place = HitBody(slot)!.Value;
         foreach (var (kind, amount) in ResultNumbers(turnEnd.ResultHp, turnEnd.ResultEp, turnEnd.ResultFuel))
-            if (!_encounter.State.Displays.Begin(slot, kind, amount & 0xffff, p.Position, p.SourceMirror))
+            if (!displays.Begin(slot, kind, amount & 0xffff, place))
                 throw new BattleEffectException($"800bd3ac: slot {slot}'s turn-end number (kind {kind}) did not start.");
     }
 
@@ -158,12 +160,16 @@ public sealed partial class BattlePlayback
     {
         if (++_settleFrames > 0x800) throw new BattleEffectException($"800be604: the turn-end popup of slot {slot} does not end after {_settleFrames} frames.");
         if ((_encounter.State.Displays.ActiveMask & (1 << slot)) != 0) return false;
-        if (Bodies[slot] is not { } record) { _settleFrames = 0; return true; }
+        if (Bodies[slot] is not { } record) { _settleFrames = 0; EndResults(); return true; }
         if ((sbyte)record.U8(0xaf) == 0xa) return false;
         _settleFrames = 0;
         Vm.StartAnimation(record, _resultPose);
+        EndResults();
         return true;
     }
+
+    /// <summary>800be65c: the total object ends (800be0dc), 800c3780 = 0.</summary>
+    private void EndResults() { var displays = _encounter.State.Displays; displays.EndTotal(); displays.Suppressed = false; }
 
     /// <summary>800baeb8(slot): unless lying dead (15h), the sprite faces by its side byte (+0a): heading and view 800h when set,
     /// else 0 (800223b0, 80021fe0).</summary>

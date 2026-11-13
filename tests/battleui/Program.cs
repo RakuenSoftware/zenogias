@@ -28,6 +28,11 @@ internal static class Program
                 using var disc = XenoDisc.OpenImage(image);
                 return HudFrames.Run(disc, Option("--cases", "../battlehud1-work/hud_cases.json"));
             }
+            case "hitnumbers":
+            {
+                using var disc = XenoDisc.OpenImage(image);
+                return HitNumbers.Run(disc, Option("--cases", "../battlehud5-work/hit_cases.json"));
+            }
             case "shakecases": return ShakeCases.Run(Option("--cases", "../battlehost2-work/shake_cases.json"));
             case "interface":
             {

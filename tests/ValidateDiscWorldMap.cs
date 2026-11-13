@@ -28,7 +28,7 @@ public partial class ValidateDiscWorldMap : Node
     private static readonly Dictionary<string, string> Buttons = new() { ["confirm"] = "ui_accept", ["cancel"] = "ui_cancel", ["l1"] = "field_camera_left", ["r1"] = "field_camera_right", ["l2r2"] = "field_l2+field_r2", ["start"] = "field_start", ["select"] = "field_select" };
     private string _capture = ""; private int _captures;
     private string? _held;
-    private int _dismountTick = -1, _boardTick = -1, _objectCaptures;
+    private int _dismountTick = -1, _boardTick = -1, _objectCaptures, _spinCaptures;
     /// <summary>The map's start pause as a player sees it: when it began, the play time and party place it found.</summary>
     private int _pauseTick = -1, _pauses; private uint _pausePlayTime; private (int X, int Z) _pausePlace;
 
@@ -142,6 +142,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg == "--map") map = true;
                 else if (arg == "--cycle") cycle = true;
                 else if (arg == "--map-menu") _mapMenu = true;
+                else if (arg.StartsWith("--map-gear-menu=", StringComparison.Ordinal)) foreach (string visit in arg[16..].Split(';')) { var parts = visit.Split('@'); _gearMenus.Add((parts[0].Split(',').Select(int.Parse).ToArray(), parts.Length > 1 ? int.Parse(parts[1]) : 200)); }
             }
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.Paused = true; loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
@@ -169,7 +170,7 @@ public partial class ValidateDiscWorldMap : Node
                     {
                         inBattle = true; battles++; battleField = lastField; var request = loop.DiscBattleRequest!.Value;
                         goldBefore = world!.Gold; expBefore = world.Roster.Get(0).PhysicalExpRemaining;
-                        GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} gold={goldBefore} fei_exp_to_next={expBefore}");
+                        GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world, slot) ? 1 : 0))} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
                     // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
@@ -241,7 +242,7 @@ public partial class ValidateDiscWorldMap : Node
                     if (IsInstanceValid(loop.DiscField) && loop.DiscField!.Interpreter.Executed > 0 && ++mapTicks == 120) await Capture("field-after-map");
                     if (mapTicks >= 120 && fieldWins >= fieldBattles) { code = 0; break; }
                 }
-                bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Field.Dialogues.Count > 0;
+                bool window = IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.WindowsOpen;
                 bool control = IsInstanceValid(loop.DiscField) ? loop.DiscField!.State.Control.PlayerHold == 0 : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
                 if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null)
                 {
@@ -260,6 +261,12 @@ public partial class ValidateDiscWorldMap : Node
                         }
                     }
                     var owner = loop.WorldMapView.State!.WorldMap!;
+                    // --map-gear-menu: the main menu's Gear entry once the map is under control, before its battle.
+                    if (_gearMenus.Count > 0 && stage == 1 && mapTicks >= _gearMenus[0].Tick && loop.WorldMapView.Tasks.Cutscene == null && owner.Trail != null && !loop.MainMenu.IsOpen)
+                    {
+                        var slots = _gearMenus[0].Slots; _gearMenus.RemoveAt(0); await MapGearMenu(loop, slots); summary += $" gear_menu=[{string.Join(',', slots)}]:in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world!, slot) ? 1 : 0))}";
+                        mapOwner = owner; continue;
+                    }
                     // 8007634c: start pauses the map; nothing moves and the play time stands until start again.
                     if (loop.WorldMapView.Tasks.Paused && _pauseTick < 0) { _pauseTick = tick; _pausePlayTime = world!.PlayTime; _pausePlace = (owner.X, owner.Z); GD.Print($"DISC_WORLDMAP paused tick={tick} play_time={world.PlayTime} at=({owner.X >> 12},{owner.Z >> 12})"); }
                     if (_pauseTick >= 0 && loop.WorldMapView.Tasks.Paused && tick - _pauseTick == 30) await Capture("paused");
@@ -282,6 +289,15 @@ public partial class ValidateDiscWorldMap : Node
                     }
                     if (_boardTick >= 0 && tick - _boardTick is 30 or 240) { GD.Print($"DISC_WORLDMAP in Gear tick={tick} gear=({owner.Gear?.X >> 12},{owner.Gear?.Z >> 12}) state={owner.Gear?.State}"); await Capture("boarded"); }
                     if (tick % 120 == 0) GD.Print($"DISC_WORLDMAP map tick={tick} gear={owner.Gear?.State ?? -1} ship={owner.Ship?.State ?? -1} group={owner.ExitGroup} at=({owner.X >> 12},{owner.Z >> 12}) region={owner.Package.EncounterRegion(owner.X, owner.Z)} steps={owner.Steps} countdown={owner.Countdown} timer={owner.Timers[0]} period={owner.Period} enabled={owner.Enabled} particles={owner.Effects?.Live ?? -1} packets={owner.Packets.Count} configuration={owner.Package.Configuration} groups=[{string.Join(',', (owner.Effects?.GroupsOn() ?? []).Select(g => g.ToString("x")))}] camera=({owner.Camera?.Yaw ?? -1},{owner.Camera?.Pitch ?? 0},{(owner.Camera?.Distance ?? 0) >> 12},{owner.Camera?.Index ?? -1}) prompt=\"{(loop.WorldMapView.Field.InputPrompt.Visible ? loop.WorldMapView.Field.InputPrompt.Text : "")}\"");
+                    // Slot 8's turning instances 2 and 3 (actors 102 / 103) on the hull and slot 11's screen centre: logged every 30
+                    // ticks while the hull's parts spin, captured once at full spin and once while spinning up or down.
+                    if (owner.Ship is { } hullShip && owner.ShipParts is { } spin && (tick % 120 == 0 || spin.State is 1 or 2 && tick % 30 == 0))
+                    {
+                        var eye = loop.WorldMapView.GetViewport().GetCamera3D(); var screen = loop.WorldMapView.GetViewport().GetVisibleRect();
+                        string Part(string id) => loop.WorldMapView.Field.Actors.TryGetValue(id, out var node) ? $"{id}:{(node.Visible ? "shown" : "hidden")}:({node.GlobalPosition.X:0.00},{node.GlobalPosition.Y:0.00},{node.GlobalPosition.Z:0.00}):screen={(eye != null && !eye.IsPositionBehind(node.GlobalPosition) ? eye.UnprojectPosition(node.GlobalPosition).ToString("0") : "behind")}" : id + ":none";
+                        GD.Print($"DISC_WORLDMAP parts tick={tick} ship=({hullShip.X >> 12},{hullShip.Z >> 12}) state={hullShip.State} riders={hullShip.Riders} spin={spin.State}:{spin.AngleTwo & 0xfff},{spin.AngleThree & 0xfff}:{spin.SpeedTwo},{spin.SpeedThree} centre={owner.ScreenOffset?.CentreY ?? -1} {Part("100")} {Part("102")} {Part("103")} view={screen.Size}");
+                        if (!hullShip.PartsHidden && (spin.State == 1 && spin.SpeedTwo >= 0x40 && _spinCaptures == 0 || spin.State == 3 && _spinCaptures == 1)) { _spinCaptures++; await Capture("spin"); }
+                    }
                     // The object tasks' instances (WorldMapSeaObjectSet.Owned) as the scene draws them: shown, and where on the screen.
                     if (tick % 120 == 0 && owner.SeaObjects is { } seaObjects)
                     {
@@ -305,12 +321,12 @@ public partial class ValidateDiscWorldMap : Node
                             return $"{index}:{(node.IsVisibleInTree() ? "shown" : "hidden")}:{(behind ? "behind" : screen.HasPoint(p) ? $"on_screen({p.X:0},{p.Y:0})" : $"off_screen({p.X:0},{p.Y:0})")}{extent}:turn={seaObjects.Instances[index].Rotation.M01}:{Handedness(seaObjects.Instances[index], at)}";
                         }
                         // Handedness: the instance's place through retail's view 8009c808 (rows of the draw task's matrix over the
-                        // place relative to the target 8009be28, y absolute) against the scene camera's view of the drawn node.
+                        // draw-space place: x and y relative to the target 8009be28 / absolute, z = -(z - target z) as 800848f4 forms it) against the scene camera's view of the drawn node.
                         // Both are the horizontal tangent x / depth; the same sign is the same side of the screen as retail.
                         string Handedness(WorldMapLandmarkInstance instance, Vector3 drawn)
                         {
                             var camera = owner.Camera!; var v = camera.View;
-                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = instance.Z - (camera.Target[2] >> 12);
+                            long px = instance.X - (camera.Target[0] >> 12), py = instance.Y, pz = -(instance.Z - (camera.Target[2] >> 12));   // 800848f4: z negated (80084a38, 80084be4)
                             double vx = (v.M00 * px + v.M01 * py + v.M02 * pz) / 4096.0 + v.Tx, vz = (v.M20 * px + v.M21 * py + v.M22 * pz) / 4096.0 + v.Tz;
                             var local = eye.GetCameraTransform().AffineInverse() * drawn; var p2 = eye.UnprojectPosition(drawn);
                             double ours = (p2.X - screen.Size.X / 2) / (screen.Size.Y / 2) * Math.Tan(eye.Fov * Math.PI / 360);
