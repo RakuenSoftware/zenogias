@@ -26,10 +26,10 @@ public partial class FieldCompass : Control
     public Vector2 Center => _center;
     /// <summary>World heading the pointer currently shows, after the original 0x40-per-tick turn limit.</summary>
     public float PointerHeading { get; private set; }
-    /// <summary>The actor whose facing the pointer shows: 80074108 reads the actor 800b233e names (its +0x106 plus the
-    /// view heading 800af98e), whether or not the player has control, so the pointer is drawn in events too. Empty: the
-    /// field's player.</summary>
-    public string PointerActor = "";
+    /// <summary>The world heading (radians, the scene's rotation about y) the pointer turns to: 80074108 reads the facing +0x106
+    /// of the actor 800b233e names (with the view heading 800af98e it takes the camera-relative angle), whether or not the
+    /// player has control, so the pointer is drawn in events too. Null: the field player's scene heading.</summary>
+    public float? PointerWorldHeading;
 
     public static FieldCompass? Install(FieldScene field,GDictionary document,GDictionary textures)
     {
@@ -65,8 +65,9 @@ public partial class FieldCompass : Control
         var viewport=GetViewport().GetVisibleRect().Size;float shape=4f/3*_field.DialoguePixelAspect;
         var fitted=new Vector2(Math.Min(viewport.X,viewport.Y*shape),Math.Min(viewport.Y,viewport.X/shape));
         Scale=fitted/new Vector2(320,224);Position=(viewport-fitted)/2;
-        string pointer=PointerActor!=""?PointerActor:_field.PlayerId;
-        if(pointer!="" && _field.ActorHeadings.TryGetValue(pointer,out float heading))
+        float heading=0;bool known=PointerWorldHeading.HasValue;
+        if(known)heading=PointerWorldHeading!.Value;else known=_field.PlayerId!="" && _field.ActorHeadings.TryGetValue(_field.PlayerId,out heading);
+        if(known)
         {
             // 80073988 turns the drawn angle toward the player's camera-relative facing by at most 0x40 a field tick.
             float relative=heading-CameraYaw();

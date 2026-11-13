@@ -279,7 +279,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
-        if (Compass != null) { Compass.Visible = !State.CompassHidden; Compass.PointerActor = Host.Camera.Actor.ToString(System.Globalization.CultureInfo.InvariantCulture); } // 800b21d1 as the frame's draw finds it; the pointer's actor 800b233e
+        if (Compass != null) { Compass.Visible = !State.CompassHidden; Compass.PointerWorldHeading = Host.Camera.Actor >= 0 && Host.Camera.Actor < Interpreter.Entities.Length ? (short)(Host.Actor(Host.Camera.Actor).Direction106 + 0x400) * Mathf.Tau / 4096 : null; } // 800742ec..800742f4: +0x106 + 0x400 // 800b21d1 as the frame's draw finds it; the pointer's actor 800b233e
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
