@@ -78,6 +78,9 @@ public partial class ValidateDiscOpening : Node
                             route.Add((int.Parse(parts[0]), SaveStep, 0, false)); continue;
                         }
                         if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
+                        // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
+                        // goals, not hand-walked points).
+                        if (parts[1] == "nav") { route.Add((int.Parse(parts[0]), NavStep, 0, false)); continue; }
                         // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
                         // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
                         // scene's floor area), as a player walks into a doorway.
@@ -319,6 +322,7 @@ public partial class ValidateDiscOpening : Node
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
                     if (route[routeIndex].Field != field)
                         for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
+                    if (route[routeIndex].Field == field && route[routeIndex].X == NavStep) { navigate = true; routeIndex++; GD.Print($"DISC_OPENING route navigation on field={field} tick={tick}"); continue; }
                     if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)
                     {
                         // The section ends here. In a field the talk to the save point before this step should have raised
@@ -452,7 +456,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
@@ -633,12 +637,13 @@ public partial class ValidateDiscOpening : Node
         // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
         // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
         // above its feet in the air (a jump, 0x80). 0 free, 1 a jump (up to 48 units), -1 not taken.
+        // Walking only: a steep climb or a higher surface is not taken (the retail jumps that join regions are the route's
+        // own ":j" steps, found with the retail jump oracle: route8-work/tools/jumpexplore.py).
         int Climb(int from, int to)
         {
-            if (from >> 16 == to >> 16) return Steep(from, to) ? 1 : 0;
+            if (from >> 16 == to >> 16) return Steep(from, to) ? -1 : 0;
             double rise = Centroid(from).Y - Centroid(to).Y;
-            if (rise <= 2 || (Word(from) & 4) != 0) return 0;
-            return rise <= 48 ? 1 : -1;
+            return rise <= 2 || (Word(from) & 4) != 0 ? 0 : -1;
         }
         IEnumerable<int> Next(int node)
         {
@@ -656,14 +661,13 @@ public partial class ValidateDiscOpening : Node
             {
                 if (Blocked(n)) continue;
                 int climb = Climb(node, n); if (climb < 0) continue;
-                if (Steep(node, n)) climb++;
                 var cn = Centroid(n); double step = cost[node] + Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z)) + 1 + climb * 60;
                 if (cost.TryGetValue(n, out double known) && known <= step) continue;
                 cost[n] = step; from[n] = node;
                 open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
             }
         }
-        NavNote += $" searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
+        NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
         if (reached < 0) return null;
         var path = new List<int> { reached };
         while (path[^1] != start) path.Add(from[path[^1]]);
