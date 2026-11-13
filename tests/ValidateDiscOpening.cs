@@ -43,6 +43,12 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
+            // --frames=N [--frames-from=T] [--frames-to=T]: a capture every N ticks of the run (PATH-NN-tTICK.png), in fields,
+            // battles and on the map alike, to set beside footage at matching moments.
+            int frameEvery = 0, framesFrom = 0, framesTo = int.MaxValue;
+            // --read=N: the player reads: while a dialogue window is up, confirm is pressed only once its text has stood still
+            // for N frames (every page is shown, logged and captured, as a player reading the footage's pages does).
+            int readTicks = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -51,6 +57,10 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
+                else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
+                else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frameEvery = int.Parse(arg[9..]);
+                else if (arg.StartsWith("--frames-from=", StringComparison.Ordinal)) framesFrom = int.Parse(arg[14..]);
+                else if (arg.StartsWith("--frames-to=", StringComparison.Ordinal)) framesTo = int.Parse(arg[12..]);
                 else if (arg == "--no-menu-heal") heals = false;
                 // --navigate: route points are walked to over the walkmesh (NavigateAim) instead of straight at them; the
                 // routes written for straight walking (fields 1..21) keep it off.
@@ -86,6 +96,9 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
                         // goals, not hand-walked points).
                         if (parts[1] == "nav") { route.Add((int.Parse(parts[0]), NavStep, 0, false)); continue; }
+                        // FIELD:cam:N turns the field camera as a player does with L1 / R1: N presses of field_camera_right (N > 0)
+                        // or of field_camera_left (N < 0), one octant each, before walking on (the footage's player turns it).
+                        if (parts[1] == "cam") { route.Add((int.Parse(parts[0]), CameraStep, int.Parse(parts[2]), false)); continue; }
                         // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
                         // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
                         // scene's floor area), as a player walks into a doorway.
@@ -185,6 +198,7 @@ public partial class ValidateDiscOpening : Node
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null;
             for (int tick = 0; tick < ticks; tick++)
             {
+                if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
                     if (!battles) { GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}"); break; }
@@ -207,7 +221,7 @@ public partial class ValidateDiscOpening : Node
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; }
                         tap = battlePlayer.Step(encounter);
                     }
-                    else { confirmAge++; tap = confirmAge % 12 < 2 ? "ui_accept" : null; }
+                    else { confirmAge++; tap = confirmAge % 12 < RouteBattlePlayer.Tap ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -338,6 +352,14 @@ public partial class ValidateDiscOpening : Node
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
                     if (route[routeIndex].Field != field)
                         for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
+                    if (route[routeIndex].Field == field && route[routeIndex].X == CameraStep)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        int turns = route[routeIndex].Z; string button = turns > 0 ? "field_camera_right" : "field_camera_left";
+                        for (int turn = 0; turn < Math.Abs(turns); turn++) { Press(button, true); await Step(loop, 8); Press(button, false); await Step(loop, 40); }
+                        GD.Print($"DISC_OPENING route camera field={field} turns={turns} tick={tick} heading={view?.State.Camera.Heading}");
+                        routeIndex++; learnField = -1; continue;
+                    }
                     if (route[routeIndex].Field == field && route[routeIndex].X == NavStep) { navigate = true; routeIndex++; GD.Print($"DISC_OPENING route navigation on field={field} tick={tick}"); continue; }
                     if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)
                     {
@@ -460,7 +482,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks) want = "ui_accept"; }
+                else if (want == null && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
@@ -481,7 +503,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)

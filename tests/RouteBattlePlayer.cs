@@ -35,6 +35,13 @@ public sealed class RouteBattlePlayer
     private int _pressedMenu = -1, _pressedDirection = -1, _pressedCost; private long _pressedQueue; private int _pressedAp; private int _refusedCosts;
     public int Turns, Attacks, Deathblows, Items, Ethers, Escapes, Ends;
 
+    /// <summary>Ticks a confirm tap is held while the party cannot act (event windows, result screens): at least as long as
+    /// the longest drawn battle frame (the title loop reads the buttons once per frame, TitleLoop -> DiscBattleView.Tick per
+    /// FrameVblanks; a frame lasts its elapsed blanks + 1, at most 5), so every tap is read whatever the frame cadence. A
+    /// 2-tick tap in a 12-tick cycle fell between the reads of 3- and 4-blank frames every time when the cycle's phase met
+    /// them so (battle 2.1's first window never closed in one run); a player's press lasts longer.</summary>
+    public const int Tap = 6;
+
     public RouteBattlePlayer(Action<string> log) { _log = log; }
 
     /// <summary>The button held this frame (null: none).</summary>
@@ -42,7 +49,7 @@ public sealed class RouteBattlePlayer
     {
         if (_hold > 0) { _hold--; return _button; }
         if (_rest > 0) { _rest--; return null; }
-        if (!encounter.PlayerCanAct) { _tapAge++; return _tapAge % 12 < 2 ? "ui_accept" : null; }
+        if (!encounter.PlayerCanAct) { _tapAge++; return _tapAge % 12 < Tap ? "ui_accept" : null; }
         _tapAge = 0;
         var state = encounter.State; var actor = state[state.Cycle.Slot]; var controls = state.Controls;
         Observe(encounter);
