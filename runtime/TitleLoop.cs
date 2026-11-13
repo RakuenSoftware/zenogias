@@ -16,6 +16,9 @@ public partial class TitleLoop : Node
     private static readonly StringName AcceptAction = "ui_accept", CancelAction = "ui_cancel", JumpAction = "field_jump", MediumAction = "battle_medium", UpAction = "ui_up", RightAction = "ui_right", DownAction = "ui_down", LeftAction = "ui_left";
     public bool Paused;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
+    /// <summary>The installed disc currently in the drive (80028530 / directory word 60), separate from a save's disc word.</summary>
+    public int DiscNumber { get; private set; } = 1;
+    public Xeno.Disc.XenoDisc Disc => DiscFieldView.Discs(DiscRoot).Disc(DiscNumber);
     /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against the program's thresholds
     /// (0x8009b566). Disc 1 and Disc 2 carry the same world-map program and map files, so the map reads Disc 1.</summary>
     public const int WorldMapDisc = 1;
@@ -79,7 +82,7 @@ public partial class TitleLoop : Node
     /// <summary>Vertical blanks per second (NTSC): the clock a field's frames are counted in.</summary>
     public const int VblankHz = 60;
     /// <summary>The one sound service.</summary>
-    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(DiscFieldView.Discs(DiscRoot).Disc(1));
+    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(Disc);
     public DiscFieldView? DiscField;
 
     public void DiscFieldReady(DiscFieldView view)
@@ -113,7 +116,7 @@ public partial class TitleLoop : Node
         if ((id & 0x3fff) != WorldMapField)
         {
             FieldId = id & 0x3fff;
-            FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1), FieldId); // decoded while the scene changes
+            FieldPreload.Begin(Disc, FieldId); // decoded while the scene changes
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
             return;
         }

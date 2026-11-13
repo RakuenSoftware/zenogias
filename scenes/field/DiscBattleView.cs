@@ -96,7 +96,7 @@ public partial class DiscBattleView : Node3D
             var request = loop.DiscBattleRequest ?? throw new InvalidOperationException("The disc battle scene has no request.");
             LoadTimings.Start();
             FieldId = request.Field & 0x3fff; Formation = request.Formation;
-            var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+            var disc = loop.Disc;
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             // The formation buffer 800658dc: the field's encounter section, or the world-map region the map chose (80075e7c).
             var encounters = request.EncounterBlock(disc);

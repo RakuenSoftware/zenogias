@@ -35,6 +35,8 @@ public sealed class DiscMenuCatalogs
     /// <summary>fe da's two questions (menu request 6, module 11): 801cacf8 -> 801d2f4c draws menu text rows 0x7d..0x7f
     /// ("Do you want to save?" and the answers) and, after a left answer or cancel, 0x80..0x82.</summary>
     public SavePromptPlan SavePrompt { get; }
+    /// <summary>801c8730: three menu-text rows per required disc, starting at 0x83 (Disc 1) and 0x86 (Disc 2).</summary>
+    public string[] InsertDisc { get; }
 
     private DiscMenuCatalogs(XenoDisc disc)
     {
@@ -52,6 +54,7 @@ public sealed class DiscMenuCatalogs
         NameEntry = tables.NameEntry(Enumerable.Range(0, names.Length).Where(slot => names[slot].Length != 0));
         CharacterNames = names[..11];
         var menuText = tables.MenuText();
+        InsertDisc = Enumerable.Range(0, XenoDiscSet.DiscCount).Select(index => string.Join("\n", menuText.Skip(0x83 + index * 3).Take(3).Select(line => line.Trim()).Where(line => line.Length != 0))).ToArray();
         SavePromptQuestion Question(int first)
         {
             if (first + 2 >= menuText.Length) throw new InvalidOperationException($"Save prompt text {first:x} lies outside the menu text.");

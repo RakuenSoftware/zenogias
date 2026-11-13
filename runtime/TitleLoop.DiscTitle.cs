@@ -33,7 +33,7 @@ public partial class TitleLoop
         Campaign = null;
         if (powerOn)
         {
-            var boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1));
+            var boot = new XenoBootProgram(Disc);
             GD.Print($"XENO_BOOT mode={XenoBootProgram.Mode} movie_file={boot.MovieFile} plays={boot.Plays} next_mode={XenoBootProgram.NextMode}");
             // Power-on: the launch splash is followed straight by the movie, with no "Loading…" label between.
             if (boot.Plays) { Boot = boot; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0, showLoading: false); return; }
@@ -60,7 +60,7 @@ public partial class TitleLoop
     /// +0x231a / +0x2320 (80078044..80078084), here the kernel's initial record.</summary>
     private void EnterDiscFieldMode()
     {
-        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        var disc = Disc;
         ChangeField(XenoNewGame.InitialField(disc), XenoNewGame.InitialEntry(disc));
     }
 
@@ -135,7 +135,7 @@ public partial class TitleLoop
         var discs = DiscFieldView.Discs(DiscRoot);
         var opening = MovieView.TitleMovies["opening_movie"];
         bool attract = view.FieldId == TitleField && file == opening.File && !view.State.Control.RecordFrozen;
-        if (!attract) return (discs.Disc(1), file);
+        if (!attract) return (Disc, file);
         bool stars = _titleExtraAmvNext; _titleExtraAmvNext = !stars;
         var (disc, played) = stars ? MovieView.TitleMovies["stars_movie"] : opening;
         string name = stars ? "star_of_tears" : "eldridge";
@@ -165,6 +165,13 @@ public partial class TitleLoop
 
     /// <summary>The load screen returns its result (800594d0): 0 New Game, 2 a save was loaded.</summary>
     public void DiscLoadSelected(int result)
+    {
+        // 801c6388: New Game checks disc word 0; Continue checks the restored record's variable 0xa4.
+        int required = result == 2 ? checked((int)(Campaign ?? throw new InvalidOperationException("Continue restored no campaign.")).Variables.Read(XenoMemoryCard.DiscWord - XenoSaveRecord.Variables, false) + 1) : 1;
+        RequireDisc(required, () => CompleteDiscLoadSelected(result));
+    }
+
+    private void CompleteDiscLoadSelected(int result)
     {
         var view = _discLoadOwner; if (view == null || !IsInstanceValid(view)) return;
         view.Host.ResultByte = result; // 800594d0

@@ -106,7 +106,7 @@ public partial class TitleLoop
         if (DiscBattleMovie is { } movie)
         {
             DiscBattleMovie = null; _discSuspendedField = null; _discSuspendedMap = null;
-            Boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1), movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
+            Boot = new XenoBootProgram(Disc, movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
             GD.Print($"XENO_BOOT battle_movie file={Boot.MovieFile} plays={Boot.Plays} last={Boot.FinalFrame} next_mode={Boot.Next}");
             if (!Boot.Plays) { FieldFailed($"Battle movie {movie.Selector} is not on the disc."); return; }
             _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return;

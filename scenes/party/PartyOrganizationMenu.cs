@@ -50,7 +50,7 @@ public partial class PartyOrganizationMenu : CanvasLayer
     /// with the small portraits, the text palette and every character pair's name strip (801c99d4..801c99ec).</summary>
     private void Prepare()
     {
-        var disc=DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+        var disc=GetNode<TitleLoop>("/root/TitleLoop").Disc;
         if(_program==null || _disc!=disc){_program=MenuProgram.Load(disc,4);_vram=new MenuVram(_program,XenoFont.Load(disc),disc);_disc=disc;_presenter.Vram=_vram.Vram;}
         var installed=XenoNames.Load(disc);var world=_state!.Campaign!;
         _vram!.PartyOrderNames(id=>world.Names.Resolve(id,installed[id]));
