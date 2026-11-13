@@ -36,6 +36,9 @@
     <Compile Include="GearPlayerPolicyContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Input.cs" />
     <Compile Include="InputJournalContracts.cs" />
+    <Compile Include="../RouteFieldTrigger.cs" />
+    <Compile Include="../battlevm/FieldReach.cs" />
+    <Compile Include="FieldTriggerNavigationContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Shop.cs" />
     <Compile Include="ShopPlayerContracts.cs" />

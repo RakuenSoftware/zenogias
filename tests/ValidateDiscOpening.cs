@@ -57,7 +57,7 @@ public partial class ValidateDiscOpening : Node
             var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
-            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -693,24 +693,29 @@ public partial class ValidateDiscOpening : Node
                                     actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
-                            if (gx0 >= QuadTarget && gx0 < QuadTarget + 256 && view != null)
+                            int quad = gx0 >= QuadTarget && gx0 < QuadTarget + 256 ? gx0 - QuadTarget : -1;
+                            if (quad >= 0 && view != null) (gx0, gz0) = RouteFieldTrigger.Center(view.Host.TriggerBlock, quad);
+                            if (view != null && (navigate || quad >= 0) && !jumps.Contains(routeIndex))
                             {
-                                var block = view.Host.TriggerBlock; int at = (gx0 - QuadTarget) * Xeno.Field.FieldInterpreter.TriggerQuadSize;
-                                if (at + Xeno.Field.FieldInterpreter.TriggerQuadSize > block.Length) throw new ArgumentException($"Field {field} has no trigger quad {gx0 - QuadTarget}.");
-                                int sx = 0, sz = 0;
-                                for (int corner = 0; corner < 4; corner++) { sx += BitConverter.ToInt16(block, at + corner * 6); sz += BitConverter.ToInt16(block, at + corner * 6 + 4); }
-                                gx0 = sx / 4; gz0 = sz / 4;
+                                if (tick >= navTick || navGoal != (gx0, gz0) || quad >= 0 && navQuadStep != routeIndex)
+                                {
+                                    var previousGoal = navQuadGoal;
+                                    navAim = NavigateAim(view.Host.Walkmesh, view.Host, view.Interpreter, me, gx0, gz0, quad, out navQuadGoal);
+                                    if (quad >= 0 && (navQuadStep != routeIndex || previousGoal != navQuadGoal))
+                                    {
+                                        GD.Print($"DISC_OPENING trigger_goal field={field} quad={quad} {NavNote}"); navQuadStep = routeIndex;
+                                    }
+                                    navTick = tick + 6; navGoal = (gx0, gz0);
+                                }
+                                if (quad >= 0 && navQuadGoal is { } goal) { gx0 = goal.X; gz0 = goal.Z; }
                             }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
-                            // The way there over the walkmesh (a player knows the room): the aim is the farthest point of the
-                            // triangle path in a straight walkable line; the distance stays the goal's.
                             double aimDx = gx, aimDz = gz;
-                            // A jump step (":j") is the route's own way across a gap the walkmesh does not join: walked straight.
-                            if (view != null && navigate && !jumps.Contains(routeIndex))
-                            {
-                                if (tick >= navTick || navGoal != (gx0, gz0)) { navAim = NavigateAim(view, me, gx0, gz0); navTick = tick + 6; navGoal = (gx0, gz0); }
-                                if (navAim is { } aim) { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
-                            }
+                            if (navigate && !jumps.Contains(routeIndex) && navAim is { } aim)
+                            { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
+                            bool inQuad = quad >= 0 && view != null && RouteFieldTrigger.Contains(view.Host.TriggerBlock, quad,
+                                me.X >> 16, me.Y >> 16, me.Z >> 16, view.Host.Actor(view.Host.ControlledActor).Height,
+                                navQuadGoal?.Height ?? RouteFieldTrigger.Mode(view.Interpreter.Script, quad) is RouteFieldTrigger.HeightMode.Height or RouteFieldTrigger.HeightMode.Mixed);
                             if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
@@ -724,7 +729,7 @@ public partial class ValidateDiscOpening : Node
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if (distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8) || stuck > 1200 && !facingActor)
+                            if ((quad >= 0 ? inQuad : distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
                             {
                                 if (stuck > 1200 && journal != null)
                                 {
@@ -745,6 +750,7 @@ public partial class ValidateDiscOpening : Node
                                     }
                                     routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
+                            else if (quad >= 0 && navQuadGoal == null) { want = null; }
                             else
                             {
                                 // Held against something for 4 s (an actor standing in the way), the player steps aside for a
@@ -942,10 +948,10 @@ public partial class ValidateDiscOpening : Node
     /// up to the first change of layer) in a straight line inside the path's triangles, the body's width either side.
     /// Null when the goal is under the actor or no path is known (the walk then heads straight).
     /// </summary>
-    private static (double X, double Z)? NavigateAim(DiscFieldView view, Fixed3 me, int gx, int gz)
+    internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad)
     {
-        NavNote = "no walkmesh"; NavJump = false;
-        var mesh = view.Host.Walkmesh; int controlled = view.Host.ControlledActor, layer = view.Host.ActorLayer(controlled);
+        NavNote = "no walkmesh"; NavJump = false; resolvedQuad = null;
+        int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return null;
         int bodies = mesh.Layers.Length - 1;
         (double X, double Y, double Z) Vertex(int l, int index) { var v = mesh.Layers[l].Vertices; return (v[index * 3], v[index * 3 + 1], v[index * 3 + 2]); }
@@ -981,7 +987,7 @@ public partial class ValidateDiscOpening : Node
                 }
         }
         double x = me.X >> 16, z = me.Z >> 16;
-        var held = view.Host.Actor(controlled).Triangles;
+        var held = host.Actor(controlled).Triangles;
         int startTri = layer < held.Length ? held[layer] : -1, start = layer << 16 | (startTri & 0xffff);
         if ((uint)startTri >= (uint)mesh.Layers[layer].Triangles.Length || !Inside(start, x, z))
         {
@@ -990,10 +996,26 @@ public partial class ValidateDiscOpening : Node
             start = layer << 16 | startTri;
         }
         var goals = new HashSet<int>();
-        for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
+        Dictionary<int, RouteFieldTrigger.Goal>? quadGoals = null;
+        var mode = RouteFieldTrigger.HeightMode.Unknown;
+        if (quad >= 0)
+        {
+            mode = RouteFieldTrigger.Mode(interpreter.Script, quad);
+            quadGoals = RouteFieldTrigger.Candidates(mesh.Layers, host.TriggerBlock, quad, host.Actor(controlled).Height, mode);
+            // Preserve the old center whenever it is valid and reachable; other interiors are fallback goals.
+            foreach (var pair in quadGoals) if (pair.Value.X == gx && pair.Value.Z == gz) goals.Add(pair.Key);
+            if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
+        }
+        else for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
         NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
-        if (goals.Count == 0 || goals.Contains(start)) return null;
-        var body = view.Interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
+        if (quad >= 0) NavNote += $" quad={quad} height={mode} interiors={quadGoals!.Count}";
+        if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return null; }
+        if (goals.Contains(start))
+        {
+            if (quadGoals != null) resolvedQuad = quadGoals[start];
+            return null;
+        }
+        var body = interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
         uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
         bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
         bool Blocked(int node) { if (Free(node >> 16)) return false; uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0; }
@@ -1032,6 +1054,17 @@ public partial class ValidateDiscOpening : Node
             }
         }
         NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
+        if (quadGoals != null)
+        {
+            if (reached < 0)
+            {
+                reached = RouteFieldTrigger.ReachableFallback(quadGoals, cost);
+            }
+            if (reached < 0) { NavNote += " no reachable grounded trigger interior"; return null; }
+            resolvedQuad = quadGoals[reached]; gx = resolvedQuad.Value.X; gz = resolvedQuad.Value.Z;
+            goals.Add(reached);
+            NavNote += $" trigger-goal=({gx},{gz}) height-test={resolvedQuad.Value.Height}";
+        }
         if (reached < 0)
         {
             // The goal is not on the walk (an actor standing on a closed surface, a quad over a wall): the player walks to
