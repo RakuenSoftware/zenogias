@@ -379,7 +379,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         // 800be790: the Gear controllers (800be89c 800a9a50 -> 800a9d88) run before the update list (800be8cc 8001c964).
-        Gears?.Frame();
+        _gearFrames++; Gears?.Frame();
         Vm.Frame();
         if (!Vm.FrameHeld) FrameAfterTasks(state, playback);
     }
@@ -673,6 +673,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
     }
 
+    /// <summary>The battle frames run so far (800be790's 800a9a50 calls), for the Gears' pulse 800c3b7c.</summary>
+    private int _gearFrames;
+
     /// <summary>800c3df0 and the ability resource 800b7c34 loaded (word &amp; 1ffh, directory 14) by a PrepareAbility.</summary>
     public int PreparedVariant, LoadedAbility = -1;
     /// <summary>800b7e10..800b7e44: the ability resource's second file (retail directory 0x0c file 2a + 23h, the engine's
@@ -687,7 +690,28 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (resource == 0xe3)
             for (int n = 0; n < 3; n++) MoveImage(BattleEffectVm.GearTexturePlaces[n].X, BattleEffectVm.GearTexturePlaces[n].Y, 0x40, 0x100, BattleEffectVm.GearTextureStores[n], 0x100);
         LoadedAbility = resource;
+        // 800b7d54..800b7df8: the resource's kind, its part 1's first u16 &gt;&gt; 12 &amp; 3 (800594f0 holds the bank, retail
+        // directory 0ch file 2a + 22h). 0 leaves the party as it is.
+        var bank = _abilityBank is { } loaded && _abilityBankNumber == resource ? loaded : BattleEffectBanks.Ability(_disc, resource);
+        _abilityBank = bank; _abilityBankNumber = resource;
+        var data = bank.Data; int part = BitConverter.ToInt32(data, 4);
+        if (part < 0 || part + 2 > data.Length) throw new BattleEffectException($"800b7d54: ability resource {resource:x}'s part 1 at {part:#x} lies outside its {data.Length:#x} bytes.");
+        int kind = BitConverter.ToUInt16(data, part) >> 12 & 3;
+        if (kind != 0) ClearParty(resource, kind);
         LoadAbilityPictures?.Invoke(resource);
+    }
+
+    /// <summary>800b7d78..800b7df8, an ability resource of kind 1..3: 800c362c = the kind, the camera frames nothing
+    /// (800bc404(0)); kind 1: 800bb080(-1) and every party texture place free (800c3666 = 0); kind 2 / 3: the bit of the
+    /// actor's slot (800c3e1c +a8 / +ac bits 30..33) cleared in 800c3666 (a slot number, though 800bb540 sets place numbers)
+    /// and 800bb080(that slot). 800bb080(keep): the party sprites but keep's (800c3eb0 + 8c8ch + 4 slot, those with +48 0)
+    /// end, and 800b14cc(keep) plays animation 5 on the other party Gears, runs battle frames (800be790) until their +34 / +38
+    /// clear and releases them (800a9ff0).</summary>
+    private void ClearParty(int resource, int kind)
+    {
+        int keep = kind == 1 ? -1 : (Vm.Actor ?? throw new BattleEffectException($"800b7db4: ability resource {resource:x} (kind {kind}) without an actor (800c3e1c).")).Slot;
+        Gears?.ReleaseTexturePlaces(keep);
+        throw new BattleEffectException($"800b7c34: ability resource {resource:x} has kind {kind} (800b7d70): 800bb080({keep}) (the party's sprites end, 800b14cc's Gear exits with animation 5 and their release) is not modelled.");
     }
 
     /// <summary>800b9fb4 -> 800b7e94: the loaded ability (directory 14, <see cref="LoadedAbility"/>) is cast on the actor

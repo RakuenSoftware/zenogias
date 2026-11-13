@@ -7,6 +7,10 @@ public sealed partial class BattleEncounter
 {
     public bool PlayerCanAct=>ReferenceEquals(World.Battle,State) && State.Script is not {CombatActive:false} && State.Phase==BattlePhase.Player && State.Cycle.Stage==TurnStage.Active && State.Cycle.Kind==TurnKind.Command && State.Cycle.Slot is >=0 and <3 && State.Cycle.Requested!=State.Cycle.Completed && State.Queue.Requested==State.Queue.Completed && _boardingSlot<0;
 
+    /// <summary>800c3d14, the mask 800bcd98 last set: the target-selection slots that carry a marker (800bd098) and draw
+    /// with the pulsing back colour (800a9e84). The command phase's choices set it (80080674, 800818f4, 80084bdc ...); it is
+    /// 0 outside a party command phase (800720f0 sets 0 when the phase returns; 8008adf4, 8008b92c, 8008c52c, 800819dc).</summary>
+    public int MarkerMask=>PlayerCanAct?State.Controls.TargetMask&0xffff:0;
     /// <summary>Use the player target policy, distinct from enemy script target selection.</summary>
     public bool IsPlayerTarget(int target)
     {

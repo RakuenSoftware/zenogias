@@ -21,12 +21,14 @@ have a zero rotation there), and the GTE's colour matrix and back colour by fixe
 routines themselves are retail's; the comparison is routine against port on the same inputs.
 
 usage: retail_gear_packets.py disc1.bin OUT.json --field=F --formation=N [--party=0,1] [--mounted=1,1] [--frames=N]
-       [--draws=N] [--orbit=F] [--record-from=F]
+       [--draws=N] [--orbit=F] [--record-from=F] [--lights=F]
+--lights=F: from frame F the point lights are the oracle's (retail_gear_lights.write_lights), so 8009f844 lights by them.
 """
 import json, struct, sys, os
 from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import retail_battle_heap as rbh
+import retail_gear_lights
 
 P = rbh.P
 
@@ -36,12 +38,16 @@ class Packets(rbh.Battle):
         super().__init__(*a, **k)
         self.orbit_from = None; self.record_from = 0
         self.out = []; self.models = {}; self.pending_build = None; self.pending_draw = None; self.gear = None; self.draws_wanted = draws_wanted; self.draws = 0
-        hooks = {0x8002cb8c: self.on_packets_taken, 0x8002c934: self.on_work_taken, 0x8009ec4c: self.on_skeleton_build,
+        self.lights_from = None
+        hooks = {0x800a9a50: self.on_draw_frame, 0x8002cb8c: self.on_packets_taken, 0x8002c934: self.on_work_taken, 0x8009ec4c: self.on_skeleton_build,
                  0x8009ee7c: self.on_build, 0x8009ee84: self.on_built, 0x8009f844: self.on_gear_draw, 0x800a0064: self.on_draw, 0x800a006c: self.on_drawn}
         for address, f in hooks.items():
             old = self.watch.get(address)
             self.watch[address] = (lambda f, old: (lambda m: (old(m) if old else None, f(m))))(f, old)
             self.hook(address)
+
+    def on_draw_frame(self, m):
+        if self.lights_from is not None and self.frames >= self.lights_from: retail_gear_lights.write_lights(self)
 
     def rd(self, at, n): return bytes(self.cpu.mem_read(P(at), n))
     def reg(self, r): return self.cpu.reg_read(getattr(rbh, 'UC_MIPS_REG_' + r.upper()))
@@ -155,6 +161,7 @@ def main():
     b = Packets(image, int(o['--field']), int(o['--formation']), party, mounted, int(o.get('--frames', '160')), draws_wanted=int(o.get('--draws', 10 ** 9)))
     if '--orbit' in o: b.orbit_from = int(o['--orbit'])
     b.record_from = int(o.get('--record-from', '0'))
+    if '--lights' in o: b.lights_from = int(o['--lights'])
     b.boot(); b.run(99)
     json.dump(dict(field=b.field, formation=b.formation, party=party, mounted=mounted, frames=b.frames, events=b.out), open(out, 'w'))
     kinds = {}
