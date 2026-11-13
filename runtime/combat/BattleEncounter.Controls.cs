@@ -92,7 +92,8 @@ public sealed partial class BattleEncounter
         {
             var navigation=State.Navigation;navigation.Current=State.SelectedTarget;navigation.Direction=direction;navigation.Requested=checked(navigation.Requested+1);
             var moved=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.NavigateTarget));if (!moved.Succeeded) throw new InvalidOperationException(moved.Error);
-            State.SelectedTarget=navigation.Selected;controls.CameraActor=State.Cycle.Slot;controls.CameraTarget=navigation.Selected;controls.TargetMask=1<<navigation.Selected;return true;
+            // 8008189c (each attack-page frame before the first input): 800bc404 frames the page's target alone (+2e8h).
+            State.SelectedTarget=navigation.Selected;controls.CameraActor=-1;controls.CameraTarget=navigation.Selected;controls.TargetMask=1<<navigation.Selected;return true;
         }
         if (controls.AttackPage && (pressed&0x40)!=0 && (pressed&0xf020)==0)
         {

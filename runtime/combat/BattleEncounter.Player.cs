@@ -17,7 +17,9 @@ public sealed partial class BattleEncounter
     public bool Approach(int target)
     {
         if (!IsPlayerTarget(target) || State.FormationCommitted || State.RemainingAp<=0 || (State[State.Cycle.Slot].CommandTable&0x40)!=0) return false;
-        State.Controls.Menu=State[State.Cycle.Slot].Mounted?0x19:5;State.SelectedTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
+        State.Controls.Menu=State[State.Cycle.Slot].Mounted?0x19:5;State.SelectedTarget=target;
+        // 8008189c (80081b58 / 80083948 before the first input): 800bc404(80089c08(+2e8h)), the target alone.
+        State.Controls.CameraActor=-1;State.Controls.CameraTarget=target;State.PlayerPlan.Add(new(BattleActionKind.Approach,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=State[State.Cycle.Slot];queue.ExpectedProgram=BattleProgram.PlayerApproach;queue.Requested=checked(queue.Requested+1);return true;
     }
     /// <summary>80087af0..80087b9c: the command phase's first input (800c3e18 clear) moves an on-foot fighter into its target's
@@ -56,6 +58,8 @@ public sealed partial class BattleEncounter
         // 800861d0 appends every accepted on-foot input's code after the trigger test.
         if(!actor.Mounted)State.InputCodes[State.InputCount++]=FootDeathblowPatterns.InputCode(cost);
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
+        // 800819a4 (the first input) / each input: 800bc404(actor | target) (80081a3c).
+        State.Controls.CameraActor=actor.Slot;State.Controls.CameraTarget=target;
         if(!actor.Mounted && !State.FormationCommitted) {if(JoinsTargetRow(actor))State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target));State.FormationCommitted=true;}
         if(row>=0)State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:_footDeathblows[actor.Slot]![row].DamageRecord,Animation:_footDeathblows[actor.Slot]![row].Animation,TargetMask:1<<target));
         else State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
@@ -115,6 +119,8 @@ public sealed partial class BattleEncounter
         if((uint)State.GearStep<(uint)State.GearInputs.Length)State.GearInputs[State.GearStep]=(byte)(cost-1);
         State.GearStep++;State.RemainingAp=continues?actor.Character.ApPerTurn:0;
         State.SelectedTarget=target;actor.CurrentTarget=target;State.PlayerHitMask=1<<target;State.Controls.TargetMask=0;
+        // 8008afa0: 800bc404(800d2c94 | actor), the hit target and the actor.
+        State.Controls.CameraActor=actor.Slot;State.Controls.CameraTarget=target;
         FirstGearInput(actor,target);   // 80083f00 -> 80087af0
         State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:attack.DamageRecord,Animation:attack.Animation,TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
