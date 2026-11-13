@@ -26,7 +26,7 @@ public partial class ValidateDiscBattling : Node
     static readonly string[][] Pads = [["ui_up"], ["ui_up", "ui_right"], ["ui_right"], ["ui_down", "ui_right"], ["ui_down"], ["ui_down", "ui_left"], ["ui_left"], ["ui_up", "ui_left"]];
     static void Hold(string[] actions, bool pressed) { foreach (string action in actions) Press(action, pressed); }
     static readonly string[] Directions = ["ui_up", "ui_right", "ui_down", "ui_left"];
-    static readonly string[] Held = ["ui_up", "ui_right", "ui_down", "ui_left", "ui_accept", "battle_medium"];
+    static readonly string[] Held = ["ui_up", "ui_right", "ui_down", "ui_left", "ui_accept", "battle_medium", "field_start"];
 
     static void Press(string action, bool pressed) { if (pressed) Input.ActionPress(action); else Input.ActionRelease(action); }
     static void ReleaseAll() { foreach (string action in Held) Input.ActionRelease(action); }
@@ -73,27 +73,13 @@ public partial class ValidateDiscBattling : Node
                     if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
                     if (mode == null) throw new InvalidOperationException("The Battling program did not start.");
                     mode.Driven = true; var match = mode.Match;
-                    ushort[] masks = [0x1000, 0x2000, 0x4000, 0x8000, 0x3000, 0x6000, 0xc000, 0x9000];
-                    int direction = 0, step = 0, start = 0, nearest = int.MaxValue; bool settled = false;
+                    var player = new RouteBattlePlayer.BattlingPlayer();
                     for (int frame = 0; frame < maxBout && !mode.Finished; frame++)
                     {
-                        // The pad like a player: in a fight, try each stick direction for a while and keep the one that brought the
-                        // opponent nearest; near it, press attack strings (triangle, triangle, circle); on the result table circle.
-                        ushort held = 0;
-                        if (match.Program == 1)
-                        {
-                            int distance = match.State.DistanceXZ;
-                            if (distance > 0x1c0)
-                            {
-                                if (!settled && frame - start >= 20) { if (distance < nearest) { nearest = distance; direction = step; } step++; start = frame; if (step == masks.Length) { settled = true; step = direction; } }
-                                held = masks[settled ? direction : step];
-                                if (settled && frame % 240 == 0) { settled = false; step = 0; start = frame; nearest = int.MaxValue; }
-                            }
-                            else { int phaseOf = frame % 12; held = phaseOf is 0 or 4 ? (ushort)0x10 : phaseOf == 8 ? (ushort)0x20 : (ushort)0; }
-                        }
-                        else if (frame % 2 == 0) held = 0x20;
+                        ushort held = player.Step(mode.Session);
                         Press("ui_up", (held & 0x1000) != 0); Press("ui_right", (held & 0x2000) != 0); Press("ui_down", (held & 0x4000) != 0); Press("ui_left", (held & 0x8000) != 0);
                         Press("battle_medium", (held & 0x10) != 0); Press("ui_accept", (held & 0x20) != 0);
+                        Press("field_start", (held & 0x800) != 0);
                         mode.Step(); boutFrames++;
                         if (frame == 900) await Capture(capture, "bout");
                         if (frame % 100 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
