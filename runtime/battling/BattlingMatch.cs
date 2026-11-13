@@ -25,7 +25,7 @@ public enum BattlingStage
 /// 80079df0 runs, then (program state 1) the fight camera 800796b8, then the draw's hierarchy traversal 8008a7e0 of
 /// both models.
 /// </summary>
-public sealed class BattlingMatch
+public sealed partial class BattlingMatch
 {
     public readonly BattlingContent Content;
     public readonly BattlingMatchState State;
@@ -168,7 +168,7 @@ public sealed class BattlingMatch
     /// <summary>
     /// 800751c8: round ticks count; the scripted bout's event may start (StartEvent). Once a
     /// round is decided the announcer holds for 61 ticks and the program moves to the between-rounds state (retail
-    /// shows the knock-out replay, state 4, before it; the replay is not ported). Otherwise a knocked-out player 1
+    /// shows the knock-out replay, state 4, first). Otherwise a knocked-out player 1
     /// with a knocked-out player 2 is a draw, player 1 alone loses (player 2's wins + 1, result 80075060(0)), player 2
     /// alone loses (player 1's wins + 1, result 80075060(1)); control stops. The countdown shows ROUND n, READY,
     /// FIGHT!! and enables control below 0x1e. Last the distance, XZ distance and bearing of the fighters are stored.
@@ -188,7 +188,7 @@ public sealed class BattlingMatch
         {
             int before=DecidedTicks++;
             // 80083c0c(2) after a draw, 80083c0c(4) (the knock-out replay) otherwise.
-            if (before>=0x3d) Program=Outcome==2?2:4;
+            if (before>=0x3d) Request(Outcome==2?2:4);
             Announce(Outcome==2?BattlingAnnouncement.Draw:BattlingAnnouncement.KnockOut);
         }
         else if ((First.Flags&F.KnockedOut)!=0)
@@ -254,6 +254,7 @@ public sealed class BattlingMatch
         switch (stage)
         {
             case BattlingStage.ProjectilesFirst:
+                AdvanceRing();
                 // 80079e84..80079ec4: the computer flags follow 80099d9d / 80099d9e.
                 First.Flags=First.Flags&~F.Computer|((FirstComputer&1)!=0?F.Computer:0);
                 Second.Flags=Second.Flags&~F.Computer|((SecondComputer&1)!=0?F.Computer:0);
@@ -299,7 +300,7 @@ public sealed class BattlingMatch
                 // 80072170 runs the give-up self-destruct only while [80092900] is set; not ported (see GiveUp).
                 BattlingAttackRules.AnimationClock(First,Content,match.AnimationTypes); break;
             case BattlingStage.AnimationSecond: BattlingAttackRules.AnimationClock(Second,Content,match.AnimationTypes); break;
-            case BattlingStage.Replay: break;
+            case BattlingStage.Replay: RecordFlags(First); RecordFlags(Second); break;
             case BattlingStage.BodyFirst: BattlingAttackRules.BodyPoints(First,match); break;
             case BattlingStage.BodySecond: BattlingAttackRules.BodyPoints(Second,match); break;
             case BattlingStage.EventsFirst: BattlingAttackRules.Events(First,match,Content,First.AnimationFrame,First.FramesAdvanced); break;
@@ -336,7 +337,7 @@ public sealed class BattlingMatch
     public void Frame(ReadOnlySpan<BattlingPadSample> samples)
     {
         if (Program!=1) throw new InvalidOperationException("The Battling fight frame runs in program state 1 only.");
-        State.FrameCounter++;
+        State.FrameCounter++; ProjectionDistance=0xc0;
         Update(samples);
         if (Program==1) UpdateCamera();
         Traverse();

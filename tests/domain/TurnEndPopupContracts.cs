@@ -39,7 +39,7 @@ internal static class TurnEndPopupContracts
             var result = encounter.AdvanceTick(); if (!result.Succeeded) throw new Exception(result.Error);
             if (stage != TurnStage.Poses && state.Cycle.Stage == TurnStage.Poses && slot == 0 && state.TurnEnd.ResultSlot == 0 && before < 0)
                 before = (sbyte)playback.Bodies[0]!.U8(0xaf);
-            playback.Frame(); if ((ticks & 1) == 0) playback.UpdateCamera();
+            playback.Frame(); playback.UpdateCamera();
             if (before >= 0 && after < 0)
             {
                 var sprite = playback.Bodies[0]!; int now = (sbyte)sprite.U8(0xaf);

@@ -69,7 +69,7 @@ public partial class ValidateBattlingScene : Node
                 gearPixels+=found;
             }
             // Gauge frame of player 1 (common TIM 21 at (6, 7)) and its mirror.
-            var frameColour=At(Screen(BattlingView.FirstFrame.X+2,BattlingView.FirstFrame.Y+20));
+            var frameColour=At(Screen(6+2,7+20));
             GD.Print($"BATTLING_SCENE_HUD frame={frameColour.ToHtml(false)}");
             GD.Print($"XENO_BATTLING_SCENE_PASS window={size.X}x{size.Y} palette={palette} gear_samples={gearPixels} sky_top={top.ToHtml(false)}");
             GetTree().Quit();

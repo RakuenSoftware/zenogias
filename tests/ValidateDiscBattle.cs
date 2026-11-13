@@ -7,7 +7,7 @@ namespace Xeno.Tests;
 
 /// <summary>
 /// A battle on the disc path: New Game's campaign from the kernel, then formation B of field F
-/// started with StartDiscBattle and run at 60 Hz with real (simulated) input. Prints the arena, the combatants (party =
+/// started with StartDiscBattle and run on the title loop's battle clock (a tick is one vertical blank) with real (simulated) input. Prints the arena, the combatants (party =
 /// live roster records) and their drawings, captures the first frame where the party may act, presses the confirm button
 /// and prints the first stop. A formation with an event program runs it at the battle loop's calls: every engine routine
 /// it calls is printed (DISC_BATTLE_EVENT), its dialogue windows are read and confirmed like a player (a press every 16
@@ -94,7 +94,7 @@ public partial class ValidateDiscBattle : Node
                 var body = view.Field.Actors[actor.ActorId];
                 GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
-            int tick = 0, stage = 0, turnTick = -1, gearInputs = 0; long lastRequest = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false; int reported = 0, eventFrames = 0;
+            int tick = 0, stage = 0, turnTick = -1, gearInputs = 0; long lastRequest = -1; bool captured = false, pressed = false, returned = false, dialogueCaptured = false, windowShown = false, traceEvent = OS.GetEnvironment("XENO_TRACE_EVENT") != ""; string lastTrace = ""; int reported = 0, eventFrames = 0;
             var host = view.Host;
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
@@ -132,6 +132,17 @@ public partial class ValidateDiscBattle : Node
                     GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", $"-t{tick}.png"));
                     GD.Print($"DISC_BATTLE_SHOT tick={tick} tasks={view.Playback.Vm.Tasks.Count} effect_actors={view.EffectActorsDrawing} primitives={view.PrimitivesDrawn} arena_hidden={view.Playback.Vm.ArenaHidden} tint={view.Playback.Vm.ArenaTint?.Shown ?? 0} camera_mode={view.Camera.Mode} controllers={view.Camera.ControllerCount} playback=\"{view.Playback.Describe()}\"");
                 }
+                // XENO_TRACE_EVENT: each event actor's routine cursor and opcode whenever one changes (timing comparisons).
+                if (traceEvent && IsInstanceValid(view) && view.Encounter.Event is { } traced)
+                {
+                    var parts = new System.Collections.Generic.List<string>();
+                    for (int a = 0; a < traced.Program.ActorCount; a++) { var st = traced.Actors[a]; int pc = st.Pc[st.Current]; parts.Add(pc == 0xffff ? "-" : $"{pc:x4}:{(pc < traced.Code.Length ? traced.Code[pc] : 0):x2}{(st.Waiting ? "w" + st.WaitTicks : "")}"); }
+                    string line = string.Join(' ', parts);
+                    if (line != lastTrace) { GD.Print($"DISC_BATTLE_TRACE tick={tick} {line}"); lastTrace = line; }
+                }
+                // Every dialogue window's open and close tick (timing comparisons against footage).
+                bool windowNow = IsInstanceValid(view) && view.Field.Dialogues.ContainsKey(DiscBattleEventHost.DialogueChannel);
+                if (windowNow != windowShown) { GD.Print($"DISC_BATTLE_WINDOW tick={tick} frame={(IsInstanceValid(view) ? view.Clock.Frames : -1)} {(windowNow ? "open" : "close")}"); windowShown = windowNow; }
                 if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {
                     if (window.Label.VisibleCharacters < 0 || window.Label.VisibleCharacters >= window.Label.GetTotalCharacterCount())
