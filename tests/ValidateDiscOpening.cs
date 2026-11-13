@@ -43,7 +43,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = ""; int continueSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
-            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -55,6 +55,7 @@ public partial class ValidateDiscOpening : Node
                 // --navigate: route points are walked to over the walkmesh (NavigateAim) instead of straight at them; the
                 // routes written for straight walking (fields 1..21) keep it off.
                 else if (arg == "--navigate") navigate = true;
+                else if (arg == "--model-surfaces") modelSurfaces = true;
                 // --dump-materials=DIR: the live walkmesh material words of each field once the player first has control
                 // there (DIR/fFIELD-materials.txt), for the route planning tools (scripts rewrite them with 80).
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
@@ -319,6 +320,29 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
                     healRetry = leader.Hp * 4 < leader.MaxHp * 3 ? tick + 3600 : 0;
                     continue;
+                }
+                // --model-surfaces: once per field, every actor that is a model surface (+4 0x80, 80083288) with the area its
+                // polygons cover (a 16-unit grid around it) and its top's range, for the route planning tools.
+                if (control && modelSurfaces && IsInstanceValid(loop.DiscField) && surfacedFields.Add(loop.DiscField!.FieldId))
+                {
+                    var mv = loop.DiscField!;
+                    for (int a = 0; a < mv.Interpreter.Entities.Length; a++)
+                    {
+                        var e = mv.Interpreter.Entities[a];
+                        if ((e.Flags4 & 0x80) == 0 || !mv.Host.TryActorPosition(a, out var ap)) continue;
+                        int cx = ap.X >> 16, cz = ap.Z >> 16, minX = int.MaxValue, maxX = int.MinValue, minZ = int.MaxValue, maxZ = int.MinValue, lo = int.MaxValue, hi = int.MinValue, hits = 0;
+                        var cells = new List<string>();
+                        for (int gx = cx - 1024; gx <= cx + 1024; gx += 16)
+                            for (int gz = cz - 1024; gz <= cz + 1024; gz += 16)
+                            {
+                                bool on; int t;
+                                try { on = mv.Interpreter.ModelSurface(a, gx, gz, out t, out _); } catch { on = false; t = 0; }
+                                if (!on) continue;
+                                hits++; minX = Math.Min(minX, gx); maxX = Math.Max(maxX, gx); minZ = Math.Min(minZ, gz); maxZ = Math.Max(maxZ, gz); lo = Math.Min(lo, t); hi = Math.Max(hi, t);
+                                if (gx % 64 == 0 && gz % 64 == 0) cells.Add($"{gx},{gz},{t}");
+                            }
+                        GD.Print($"DISC_OPENING model_surface field={mv.FieldId} actor={a} at=({cx},{ap.Y >> 16},{cz}) f0={e.Flags0:x} f4={e.Flags4:x} hits={hits} x={minX}..{maxX} z={minZ}..{maxZ} top={lo}..{hi} cells={string.Join(";", cells)}");
+                    }
                 }
                 if (control && materialDump != "" && IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.Walkmesh is { } liveMesh && dumpedFields.Add(loop.DiscField.FieldId))
                 {
