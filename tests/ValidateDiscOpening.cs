@@ -387,7 +387,8 @@ public partial class ValidateDiscOpening : Node
                             // The way there over the walkmesh (a player knows the room): the aim is the farthest point of the
                             // triangle path in a straight walkable line; the distance stays the goal's.
                             double aimDx = gx, aimDz = gz;
-                            if (view != null && navigate)
+                            // A jump step (":j") is the route's own way across a gap the walkmesh does not join: walked straight.
+                            if (view != null && navigate && !jumps.Contains(routeIndex))
                             {
                                 if (tick >= navTick || navGoal != (gx0, gz0)) { navAim = NavigateAim(view, me, gx0, gz0); navTick = tick + 6; navGoal = (gx0, gz0); }
                                 if (navAim is { } aim) { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
