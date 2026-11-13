@@ -54,7 +54,7 @@ public sealed partial class WorldMapTasks
     public WorldMapCutscene? Cutscene => _cutscene;
     /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
-    public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
+    public bool MinimapDrawn => _cutscene == null || _cutscene.MinimapBuilt && Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoFieldState field, FieldScene scene, WorldMapEncounters owner, WorldMapBanks banks, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
@@ -222,7 +222,7 @@ public sealed partial class WorldMapTasks
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
-        PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
+        if (cutscene.TerrainDrawn) PresentTerrain(cutscene.View, cutscene.Target[0], cutscene.Target[2], cutscene.TerrainClock, cutscene.CentreY); else HideTerrain();
         PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
@@ -256,26 +256,6 @@ public sealed partial class WorldMapTasks
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
     /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
-    private readonly HashSet<int> _shownChunks = new();
-    /// <summary>The terrain chunks the draw 800983a0 draws this frame (<see cref="WorldMapScene.TerrainWindow"/>) shown, every
-    /// other chunk hidden; a window cell past the record's edge shows the wrapped chunk a map width / depth over.</summary>
-    private void PresentTerrain(int targetX, int targetZ)
-    {
-        var record = _map.Program.MapRecords[_map.Configuration];
-        if (record.ChunksX != 16 || record.ChunksZ != 16) throw new NotSupportedException($"World-map record {_map.Configuration} is {record.ChunksX} x {record.ChunksZ} chunks; the terrain is laid out 16 x 16 (WorldMapScene.BuildTerrain).");
-        var shown = new HashSet<int>();
-        foreach (var (chunk, shiftX, shiftZ) in WorldMapScene.TerrainWindow(targetX, targetZ, record.ChunksX, record.ChunksZ))
-        {
-            if (!_scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) throw new InvalidOperationException($"Terrain chunk {chunk} has no scene object.");
-            node.Visible = true; node.Position = new Vector3(shiftX * record.ChunksX * 2048, 0, -shiftZ * record.ChunksZ * 2048) / 64f; shown.Add(chunk);
-        }
-        foreach (int chunk in _shownChunks) if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
-        if (_shownChunks.Count == 0)
-            for (int chunk = 0; chunk < 256; chunk++)
-                if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
-        _shownChunks.Clear(); _shownChunks.UnionWith(shown);
-    }
-
     private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)

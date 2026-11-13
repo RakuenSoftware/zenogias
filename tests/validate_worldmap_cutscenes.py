@@ -43,6 +43,8 @@ FADE_STEP,FADE_COLOUR,FADING,DISTANCE,HOOK,CLOCK=0x8009d3cc,0x8009cca4,0x8009c17
 MINIMAP_HIDDEN=STATE+0x1842
 DESTINATION=STATE+0x231a     # +0x231a field, +0x231c heading, +0x2320 entry
 SCRATCH_PAD=0x1f800000
+CLOUDS=True   # --no-clouds keeps 800863e0 / 80086798 stubbed
+MINIMAP_BUILD=0x80073e30   # the minimap's packet build (the playable set-up's 80072464)
 # Calls a task makes that only draw or talk to the GPU, CD or sound unit, with the role each has (wm.asm, exe.asm).
 STUBS={
     0x80085cdc:'sprite draw',0x8008615c:'sprite draw',0x800747dc:'object draw',
@@ -398,7 +400,9 @@ class Cutscene:
         if ALLOCATE in targets:
             self.saved.setdefault(ALLOCATE,box.read(ALLOCATE,8));box.write(ALLOCATE,struct.pack('<2I',0x08000000|(CLEAR>>2&0x3ffffff),0))
         box.word(TASKS,LIST);box.write(LIST,bytes(0x2000))
-        self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[]
+        # 80073e30 (the minimap's packet build): whether the set-up reaches it (its body is stubbed like every other call).
+        built=[];hook=self.cpu.hook_add(UC_HOOK_CODE,lambda *_:built.append(1),begin=MINIMAP_BUILD,end=MINIMAP_BUILD)
+        self.log=[];self.call(setup);self.restore();calls=self.log;self.log=[];self.cpu.hook_del(hook)
         # 80097bc0 (the window start, retail code here) clears the chunk table 8009c184..8009c580; the chunk loader it calls
         # (stubbed) fills it again around the window before a frame reads the terrain: the whole record's table is put back.
         box.write(CHUNK_TABLE,struct.pack('<256I',*(TERRAIN+index*2048 for index in range(256))))
@@ -408,7 +412,7 @@ class Cutscene:
         for slot in range(64):
             record=box.read(LIST+slot*0x80,0x80)
             if struct.unpack_from('<I',record,0x1c)[0]:tasks.append(struct.unpack_from('<2I',record,0x18))
-        return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls)
+        return dict(init=init,setup=setup,free=free,tasks=tasks,calls=calls,minimap_built=int(bool(built)))
 
     def effects(self):
         """The emitters and particles as two digests (SHA-1 of the retail bytes, first 16 hex digits) and the live particle
@@ -452,6 +456,7 @@ class Cutscene:
         words['calls']=self.log;self.log=[]
         words['effects']=self.effects()
         words['draw']=self.packets()
+        if getattr(self,'cloud_draw',None):words['clouds']=self.cloud_quads()
         words['packets']=self.packet_lists()
         return slots,words
 
@@ -470,6 +475,57 @@ class Cutscene:
                     if memory[at:at+4]!=self.memory[at:at+4] and not any(a<=address<b for a,b in compared):self.written.add(address)
         self.memory=memory
 
+    def enable_clouds(self):
+        """The clouds as retail runs them in a cutscene whose set-up calls 800863e0 / 800865a0 (stubbed with every other set-up
+        call): both run here right after the set-up (they draw from the kernel generator only, so the draws land where the
+        set-up would have made them), and the draw 80086798 runs live each frame with its coprocessor instructions computed
+        by validate_worldmap_clouds.CloudGte, the depth cue SetFogNearFar(0x800 or 0xb00 when the record's exit code 8009d7cc is
+        2, 0xe80, H) as the set-up's 80072bb0 leaves it. Each frame's linked cloud quads go to words['clouds']."""
+        from tests.validate_worldmap_clouds import CloudGte,fog,INIT,TEMPLATES,DRAW,DRAW_END,LINKS
+        box=self.box;self.call(INIT);self.call(TEMPLATES)
+        self.cloud_gte=gte=CloudGte();gte.h=PROJECTION;gte.ofx=OFFSET_X<<16
+        gte.dqa,gte.dqb=fog(0xb00 if box.word(EXIT_CODE)==2 else 0x800,0xe80,PROJECTION)
+        for pc in range(DRAW,DRAW_END,4):
+            word=self.code(pc);op=word>>26
+            if op in (0x12,0x32,0x3a):box.write(pc,bytes(4));self.cpu.hook_add(UC_HOOK_CODE,self.cloud_coprocessor,begin=pc,end=pc,user_data=word)
+        self.cpu.ctl_remove_cache(DRAW,DRAW_END)
+        self.cpu.hook_add(UC_HOOK_CODE,self.cloud_start,begin=DRAW,end=DRAW)
+        for pc in LINKS:self.cpu.hook_add(UC_HOOK_CODE,self.cloud_link,begin=pc,end=pc)
+        self.cloud_draw=DRAW;self.cloud_links=[]
+
+    def cloud_start(self,cpu,address,size,data):
+        # The GTE offset y the draw projects with: the screen offset 8009be0c the frame's SetGeomOffset set.
+        self.cloud_gte.ofy=struct.unpack('<h',self.box.read(CENTRE_Y,2))[0]<<16
+
+    def cloud_coprocessor(self,cpu,address,size,word):
+        from unicorn.mips_const import UC_MIPS_REG_0
+        gte=self.cloud_gte;operation=word>>26;target=UC_MIPS_REG_0+(word>>16&31);register=word>>11&31
+        if operation==0x12:
+            kind=word>>21&31
+            if word&1<<25:gte.command(word)
+            elif kind==0:cpu.reg_write(target,gte.read_data(register)&0xffffffff)
+            elif kind==2:cpu.reg_write(target,gte.read_control(register)&0xffffffff)
+            elif kind==4:gte.write_data(register,cpu.reg_read(target))
+            elif kind==6:gte.write_control(register,cpu.reg_read(target))
+            else:raise NotImplementedError(f'COP2 {word:#x}')
+        else:
+            memory=(cpu.reg_read(UC_MIPS_REG_0+(word>>21&31))+((word&0xffff)^0x8000)-0x8000)&0xffffffff
+            if operation==0x32:gte.write_data(word>>16&31,struct.unpack('<I',self.box.read(memory,4))[0])
+            else:self.box.write(memory,struct.pack('<I',gte.read_data(word>>16&31)&0xffffffff))
+
+    def cloud_link(self,cpu,address,size,data):
+        from unicorn.mips_const import UC_MIPS_REG_T3
+        self.cloud_links.append((cpu.reg_read(UC_MIPS_REG_T3),self.box.word(SCRATCH_PAD+0x2d8)))
+
+    def cloud_quads(self):
+        """The cloud quads 80086798 linked this frame, in link order: depth, corners, colour, code, draw word, CLUT, texels."""
+        rows=[]
+        for at,depth in self.cloud_links:
+            prim=self.box.read(at,0x28)
+            rows.append([depth,*(v for o in (8,0x10,0x18,0x20) for v in struct.unpack_from('<2h',prim,o)),prim[4],prim[5],prim[6],prim[7],
+                         struct.unpack_from('<H',prim,0x16)[0],struct.unpack_from('<H',prim,0xe)[0],*(struct.unpack_from('<H',prim,o)[0] for o in (0xc,0x14,0x1c,0x24))])
+        self.cloud_links=[];return rows
+
     def frame(self,held,pressed):
         box=self.box
         box.half(HELD,held);box.half(PRESSED,pressed)
@@ -481,7 +537,7 @@ class Cutscene:
             update=struct.unpack_from('<I',record,0x1c)[0]
             if update:
                 for routine in struct.unpack_from('<2I',record,0x18):targets|=set(self.reach(routine))
-        for target in ((targets&set(STUBS))|(self.setup_stubs-PURE))-set(LOGGED):self.stub(target)
+        for target in ((targets&set(STUBS))|(self.setup_stubs-PURE))-set(LOGGED)-{getattr(self,'cloud_draw',None)}:self.stub(target)
         self.call(RUN);self.restore()
 
     def reach(self,routine,seen=None):
@@ -533,6 +589,8 @@ def run(disc,mode,script,progress,audit=False):
     # 80070ff4: the entry selects the map record (80071b9c: its files and the exit code 8009d7cc) before the loop.
     box.call(0x80071b9c,mode,progress)
     plan=cut.setup(mode,bytes(state),disc)
+    # 800863e0 / 800865a0: a set-up that makes the clouds gets them made here, and its draw task draws them live.
+    if 0x800863e0 in cut.calls(plan['setup'])[0] and CLOUDS:cut.enable_clouds()
     # 80097bc0 (run in the set-up) clears the chunk table 8009c184..8009c580 (80097c1c..80097c34) and the terrain window keep
     # 800980d4 (stubbed: its CD requests) would load the chunks around the window into it; every chunk stays resident here.
     box.write(0x8009c184,struct.pack('<256I',*(0x80100000+index*2048 for index in range(256))))
@@ -702,7 +760,7 @@ def main():
             box=Sandbox(disc);cut=Cutscene(box);box.call(0x80071b9c,mode,0)
             plan=cut.setup(mode,bytes(0x2400),disc)
             words={f'{address:08x}':box.word(address)&0xffffffff for address in (FADE_COLOUR,FADE_STEP,0x8009d804,0x8009d144,HOOK,FOCUS,FOCUS+4,FOCUS+8,EXIT_CODE)}
-            setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words))
+            setups.append(dict(mode=mode,setup=plan['setup'],tasks=[[a,b] for a,b in plan['tasks']],words=words,minimap_built=plan['minimap_built']))
             print(f'XENO_WORLDMAP_CUTSCENE_SETUP mode={mode} setup={plan["setup"]:08x} tasks={len(plan["tasks"])} fade={words[f"{FADE_COLOUR:08x}"]}/{words[f"{FADE_STEP:08x}"]} focus=({box.word(FOCUS)>>12},{box.word(FOCUS+4)>>12},{box.word(FOCUS+8)>>12})',flush=True)
         # 80093a5c (the sea surface) alone over the cutscene records' terrain: random points, draw clocks and wave phases,
         # run as retail code with the coprocessor routines computed (OuterProduct0, VectorNormal).

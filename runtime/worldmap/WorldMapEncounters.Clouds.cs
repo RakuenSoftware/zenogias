@@ -21,7 +21,7 @@ public sealed partial class WorldMapEncounters
         var camera = Camera ?? throw new InvalidOperationException("The clouds are drawn before the camera tasks start.");
         int h = Package.Program.Projection;
         CloudQuads.Clear();
-        clouds.Draw(Package.Program, WorldMapClouds.MoverAddress, camera.View, camera.Camera, camera.Pitch, camera.Yaw, camera.Target[0], camera.Target[2], h, centreY, WorldMapClouds.Cue(h), CloudQuads);
+        clouds.Draw(Package.Program, WorldMapClouds.MoverAddress, camera.View, camera.Camera, camera.Pitch, camera.Yaw, camera.Target[0], camera.Target[2], h, centreY, WorldMapTrees.Cue(Package), CloudQuads);
         WorldMapQuadOrder.DrawOrder(CloudQuads);
     }
 }

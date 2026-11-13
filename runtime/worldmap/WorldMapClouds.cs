@@ -224,7 +224,4 @@ public sealed class WorldMapClouds
         return unchecked((int)(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1));
     }
 
-    /// <summary>The cloud draw's depth cue: 80072bb0's SetFogNearFar(0x800, 0xe80, H) at the set-up (0xb00 when the exit code
-    /// 8009d7cc is 2, which only a leaving map has) over InitGeom's registers.</summary>
-    public static GteDepthCue Cue(int h) => GteDepthCue.InitGeom.FogNearFar(0x800, 0xe80, h);
 }

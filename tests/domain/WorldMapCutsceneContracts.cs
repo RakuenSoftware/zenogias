@@ -19,13 +19,15 @@ internal static class WorldMapCutsceneContracts
         var program = WorldMapProgram.Load(set.Disc(1));
         var packages = new System.Collections.Generic.Dictionary<int, WorldMapPackage>();
         WorldMapPackage Package(int mode) { int record = program.MapRecord(mode, 0); if (!packages.TryGetValue(record, out var package)) packages[record] = package = WorldMapPackage.Load(set, 1, record, program); return package; }
-        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0, drawFrames = 0, packetFrames = 0, writtenFrames = 0; long liveParticles = 0, drawnPackets = 0; var modes = new System.Collections.Generic.SortedSet<int>();
+        int cases = 0, frames = 0, slots = 0, instanceRecords = 0, calls = 0, effectFrames = 0, drawFrames = 0, packetFrames = 0, writtenFrames = 0, cloudFrames = 0, cloudQuads = 0; long liveParticles = 0, drawnPackets = 0; var modes = new System.Collections.Generic.SortedSet<int>();
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); string script = expected.GetProperty("script").GetString()!;
             var map = WorldMapCutscene.Start(program, mode, Package(mode), expected.GetProperty("arrival").GetInt32());
             // The kernel generator 8003fa38: the campaign's one generator started at the oracle's seed word 8005a1fc.
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() }; map.Random = world.NextRandom;
+            // 800863e0 (the set-up's clouds, drawn from the same generator): as WorldMapTasks.StartCutscene starts them.
+            map.StartClouds(world.NextRandom);
             if (map.Routines.Update != expected.GetProperty("setup").GetUInt32() || map.Routines.Free != expected.GetProperty("free").GetUInt32()) throw new Exception($"Mode {mode}: routines {map.Routines.Update:x8}/{map.Routines.Free:x8} differ from the oracle's.");
             var registered = map.Tasks.Where(slot => slot.Update != 0).Select(slot => (slot.Init, slot.Update)).ToArray();
             var tasks = expected.GetProperty("tasks").EnumerateArray().Select(pair => (pair[0].GetUInt32(), pair[1].GetUInt32())).ToArray();
@@ -95,6 +97,19 @@ internal static class WorldMapCutsceneContracts
                     if (digest != packetLists.GetString()) throw new Exception($"{where}: instance packets {digest}, retail {packetLists.GetString()}; written: {string.Join(" ", map.Instances.Select((instance, index) => (instance, index)).Where(pair => pair.instance.Packets.Bytes().Any(b => b != 0)).Select(pair => $"{pair.index}:{Convert.ToHexString(pair.instance.Packets.Bytes())}"))}.");
                     packetFrames++; if (map.Instances.Any(instance => instance.Packets.Stride != 0)) writtenFrames++;
                 }
+                // 80086798: the cloud quads the draw task linked this frame (the GPU's order on both sides).
+                if (words.TryGetProperty("clouds", out var cloudRows))
+                {
+                    var retailQuads = cloudRows.EnumerateArray().Select(q => q.EnumerateArray().Select(e => e.GetInt32()).ToArray()).Select(v => new WorldMapQuad(v[0], (short)v[1], (short)v[2], (short)v[3], (short)v[4], (short)v[5], (short)v[6], (short)v[7], (short)v[8],
+                        (byte)v[9], (byte)v[10], (byte)v[11], (ushort)v[13], (ushort)v[14], (ushort)v[15], (ushort)v[16], (ushort)v[17], (ushort)v[18], (v[12] & 2) != 0)).ToList();
+                    WorldMapQuadOrder.DrawOrder(retailQuads);
+                    if (!map.CloudQuads.SequenceEqual(retailQuads))
+                    {
+                        int first = Enumerable.Range(0, Math.Min(retailQuads.Count, map.CloudQuads.Count)).FirstOrDefault(i => map.CloudQuads[i] != retailQuads[i], Math.Min(retailQuads.Count, map.CloudQuads.Count));
+                        throw new Exception($"{where}: {map.CloudQuads.Count} cloud quads, retail {retailQuads.Count}; first difference at {first}: {(first < map.CloudQuads.Count ? map.CloudQuads[first].ToString() : "none")} vs {(first < retailQuads.Count ? retailQuads[first].ToString() : "none")}.");
+                    }
+                    cloudFrames++; cloudQuads += retailQuads.Count;
+                }
                 One("clock", map.Clock); One("enabled", map.Enabled); One("exit_code", map.ExitCode);
                 if (world.RandomSeed != words.GetProperty("seed").GetUInt32()) throw new Exception($"{where}: random seed {world.RandomSeed:x8}, retail {words.GetProperty("seed").GetUInt32():x8}.");
                 frame++; frames++;
@@ -118,7 +133,7 @@ internal static class WorldMapCutsceneContracts
             catch (Exception error) when (error is NotSupportedException or InvalidDataException) { result = "refused: " + error.Message; }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_MODE mode={mode} setup={program.Modes[mode].Update:x8} free={program.Modes[mode].Free:x8} record={program.MapRecord(mode, 0)} base={program.MapRecords[program.MapRecord(mode, 0)].Base} {result}");
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} draw_frames={drawFrames} drawn_packets={drawnPackets} packet_frames={packetFrames} written_frames={writtenFrames} modes={string.Join(',', modes)}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_CONTRACT_PASS converted_modes={converted}  cases={cases} frames={frames} task_records={slots} instance_records={instanceRecords} calls={calls} effect_frames={effectFrames} live_particles={liveParticles} draw_frames={drawFrames} drawn_packets={drawnPackets} packet_frames={packetFrames} written_frames={writtenFrames} cloud_frames={cloudFrames} cloud_quads={cloudQuads} modes={string.Join(',', modes)}");
     }
     /// <summary>Every cutscene mode's set-up (8..18) as the shared set-up decodes it (WorldMapCutsceneRoutines.Stores)
     /// against the retail routine run by the oracle (--export-setups): the tasks it registers, in order, and every word it
@@ -129,7 +144,7 @@ internal static class WorldMapCutsceneContracts
         using var document = JsonDocument.Parse(File.ReadAllText(path));
         using var set = Xeno.Disc.XenoDiscSet.Open(discs);
         var program = WorldMapProgram.Load(set.Disc(1));
-        int matched = 0, refused = 0, words = 0, tasks = 0;
+        int matched = 0, refused = 0, words = 0, tasks = 0, minimaps = 0;
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             int mode = expected.GetProperty("mode").GetInt32(); uint setup = expected.GetProperty("setup").GetUInt32();
@@ -148,10 +163,17 @@ internal static class WorldMapCutsceneContracts
                 if ((uint)known != word.GetUInt32()) throw new Exception($"Mode {mode}: the set-up stores {known:x} at {address:x8}, retail {word.GetUInt32():x}.");
                 words++;
             }
+            // 80073e30: a set-up that builds the minimap's packets is the only one whose draw task shows it.
+            if (expected.TryGetProperty("minimap_built", out var built))
+            {
+                var started = WorldMapCutscene.Start(program, mode, WorldMapPackage.Load(set, 1, mode + 1, program));
+                if (started.MinimapBuilt != (built.GetInt32() != 0)) throw new Exception($"Mode {mode}: minimap built {started.MinimapBuilt}, retail {built.GetInt32()}.");
+                minimaps++;
+            }
             Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUP_MATCH mode={mode} tasks={registrations.Count}{(unconverted.Length > 0 ? " computed:" + unconverted : "")}");
             matched++;
         }
-        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words}");
+        Console.WriteLine($"XENO_WORLDMAP_CUTSCENE_SETUPS_PASS modes={matched} refused={refused} tasks={tasks} words={words} minimap_checks={minimaps}");
     }
 
     /// <summary>The playable map's effects (<see cref="WorldMapEncounters.StartEffects"/>, <see cref="WorldMapEncounters.FootTrail"/>,
