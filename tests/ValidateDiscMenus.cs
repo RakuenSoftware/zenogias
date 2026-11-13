@@ -208,9 +208,9 @@ public partial class ValidateDiscMenus : Node
                 string? action = player.Step(shop, loop.GearShop.Opening);
                 if (player.Decision != "") throw new Exception(player.Decision);
                 if(!capturedUpgrade && _enginePilot>=0 && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-engine-confirm");capturedUpgrade=true;}
-                if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+                if (action != null) RouteBattlePlayer.PressInput(action,true);
                 await Frame();
-                if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+                if (action != null) RouteBattlePlayer.PressInput(action,false);
                 Fail(loop);
             }
             await Capture("gear-service-closed");
@@ -256,9 +256,9 @@ public partial class ValidateDiscMenus : Node
             if(!question && state.Page==ShopPage.BuyConfirm){question=true;await Capture("medicine-total");}
             string? action=player.Step(loop);
             if(player.Decision!="")throw new Exception(player.Decision);
-            if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=true});
+            if(action!=null)RouteBattlePlayer.PressInput(action,true);
             await Frame();
-            if(action!=null)Input.ParseInputEvent(new InputEventAction {Action=action,Pressed=false});
+            if(action!=null)RouteBattlePlayer.PressInput(action,false);
             Fail(loop);
         }
         player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
@@ -275,9 +275,9 @@ public partial class ValidateDiscMenus : Node
     private async Task Seconds(double seconds) { ulong end = Time.GetTicksMsec() + (ulong)(seconds * 1000); while (Time.GetTicksMsec() < end) await Frame(); }
     private async Task Tap(string action)
     {
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+        RouteBattlePlayer.PressInput(action,true);
         await Seconds(0.1);
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+        RouteBattlePlayer.PressInput(action,false);
         await Seconds(0.1);
     }
     private Task Capture(string name) => Capture(() => name);

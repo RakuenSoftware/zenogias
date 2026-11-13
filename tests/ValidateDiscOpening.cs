@@ -172,7 +172,7 @@ public partial class ValidateDiscOpening : Node
             }
             bool cycle = false;
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
-            static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+            static void Press(string action, bool pressed) { RouteBattlePlayer.PressInput(action,pressed); }
             static void BattlingPad(ushort pad)
             {
                 foreach (var (button, action) in new (ushort, string)[] { (0x1000, "ui_up"), (0x2000, "ui_right"), (0x4000, "ui_down"), (0x8000, "ui_left"), (0x10, "battle_medium"), (0x20, "ui_accept"), (0x800, "field_start") })
@@ -779,8 +779,8 @@ public partial class ValidateDiscOpening : Node
         // The menu's openings and closings (top level, an entry's build and slide, its close) act on no press: wait them out.
         var menu = loop.MainMenu;
         for (int frame = 0; frame < 900 && menu.IsOpen && (menu.Opening || menu.Entering || menu.Closing); frame++) await Step(loop);
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true }); await Step(loop, 4);
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false }); await Step(loop, 4);
+        RouteBattlePlayer.PressInput(action,true); await Step(loop, 4);
+        RouteBattlePlayer.PressInput(action,false); await Step(loop, 4);
     }
 
     /// <summary>
@@ -1093,7 +1093,7 @@ public partial class ValidateDiscOpening : Node
             double miss = 1 - (way.X * hx + way.Z * hz) / length;
             if (miss < best) { best = miss; button = name; }
         }
-        static void Hold(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+        static void Hold(string action, bool pressed) { RouteBattlePlayer.PressInput(action,pressed); }
         Hold(button, true); bool holding = true;
         for (int frame = 0; frame < (hold >= 0 ? 100 : 90) && IsInstanceValid(view); frame++)
         {
