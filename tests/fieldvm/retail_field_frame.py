@@ -56,7 +56,7 @@ class Field:
     def __init__(self, image, frames, pads, field=None, entry=None, dumps=(), out=None):
         with XenogearsDisc(image) as d:
             exe = d.executable(); self.overlay = unpack(d.file(36)); kernel = d.file(d.dirs[16] + 1)
-            self.dirs = d.dirs; self.image = image
+            self.dirs = d.dirs; self.entries = d.entries; self.image = image
         self.frames_wanted = frames; self.pads = pads
         self.pad_frame = -1; self.pad_held = 0; self.pad_repeat_delay = 0
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
@@ -96,6 +96,11 @@ class Field:
         S[0x80035cdc] = self.pad_sample
         def setdir(m): self.base = self.dirs[self.a(0) + self.a(1)] - 2; m.reg_write(UC_MIPS_REG_V0, self.base)
         def fsize(m): m.reg_write(UC_MIPS_REG_V0, (len(self.file(self.base + self.a(0))) + 3) & ~3)
+        # The stream setup 80029eb0 first reads raw FAT size (80028738), then the file's LBA (800289d0). Those helpers
+        # normally read the boot-loaded FAT through 8004fdf0 and the directory word 8004fe14. The boundary's setdir/read
+        # bypass those globals, so supply the same owned FAT metadata here too. Without it a valid stream returns -3.
+        S[0x80028738] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][1] & 0xffffffff)
+        S[0x800289d0] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][0] & 0xffffffff)
         def read(m):
             # 800295d8(file, destination, offset, mode): mode 0x100 streams the file through the ring buffer a1 (8002a260:
             # n slots of 8-byte headers at +4, n sectors of 0x800 at +0x24 + 8n; 80029740 makes it current, 8004fe30) and
