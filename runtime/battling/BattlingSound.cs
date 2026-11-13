@@ -111,8 +111,8 @@ public sealed class BattlingSound
         return (pair[0],pair[1]);
     }
 
-    /// <summary>8008ebd0(fighter, event, anchor, kind): the event's two sounds of the Gear's table (each 0 none). The
-    /// simulation never passes event 0 (whose random choice 8008ec00 draws from the generator).</summary>
+    /// <summary>8008ebd0(fighter, event, anchor, kind): the event's two sounds of the Gear's table (each 0 none). Event 0's
+    /// random choice (8008ec00) is the caller's.</summary>
     public void GearSound(BattlingFighter fighter, int gearEvent, int kind, BattlingVector? point, Func<BattlingVector>? anchor)
     {
         if (gearEvent==0) throw new InvalidOperationException("Gear sound event 0 draws its event from the generator (8008ec00); the simulation must make that draw.");

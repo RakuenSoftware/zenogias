@@ -78,6 +78,9 @@ public sealed class BattlingProgram
         return XenoDisc.Unpack(KernelFile(GearDirectory,gear+2));
     }
 
+    /// <summary>The sectors 8008509c's asynchronous read of a Gear's file takes (its stored size in 0x800-byte sectors).</summary>
+    public int GearFileSectors(int gear)=>(KernelFile(GearDirectory,gear+2).Length+0x7ff)/0x800;
+
     int At(uint address, int size)
     {
         long offset=(long)address-Base;

@@ -18,9 +18,9 @@ namespace Xeno;
 /// once at its integer corner, as the GPU does at 320 x 224, so a scaled or squashed quad reads the texels retail reads. Raw texture: white; otherwise texel × colour/128. Semi-transparent: the page's blend rate for texels with the
 /// STP bit (rate 0: half over half, 1: add, 2: subtract, 3: add a quarter).</item>
 /// <item>POLY_GT4 as POLY_FT4 with one colour per corner (texel × the corner's colour / 128).</item>
-/// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
+/// <item>POLY_F3 / POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
-/// <item>SPRT (64h..67h) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
+/// <item>SPRT (64h..67h; 74h..77h 8 x 8 and 7Ch..7Fh 16 x 16) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
 /// ((offset &amp; mask)*8) per axis) at its CLUT; semi-transparent texels (STP bit) blend at the page's rate, the others
 /// are drawn opaque. TILE (60h..63h): a rectangle of its colour, semi-transparent through the draw mode's rate.</item>
 /// </list>
@@ -32,6 +32,8 @@ public sealed class MenuFramePresenter : IDisposable
     /// <summary>The VRAM words each decoded picture read (its texel rectangle and CLUT row), for <see cref="Invalidate(int, int, int, int)"/>.</summary>
     private readonly Dictionary<string, (Rect2I Texels, Rect2I Colours)> _reads = new(StringComparer.Ordinal);
     public PsxVram? Vram { get; set; }
+    /// <summary>The top-left of the frame's draw area in VRAM (a VRAM copy's destination is drawn relative to it).</summary>
+    public Vector2I DrawArea { get; set; }
 
     /// <summary>A polygon canvas over a menu's whole frame that samples as the GPU does (one sample per frame pixel).</summary>
     public static ScreenPolygonCanvas Canvas()
@@ -51,7 +53,22 @@ public sealed class MenuFramePresenter : IDisposable
                 int code = (int)(w[at] >> 24);
                 if (code is 0xe1) { mode = (int)(w[at] & 0x7ff); at++; continue; }
                 if (code is 0xe2) { window = w[at] & 0xfffff; at++; continue; }
-                if (code is >= 0xe2 and <= 0xe6 || w[at] == 0) { at++; continue; }
+                if (code is >= 0xe2 and <= 0xe6 || w[at] == 0 || code == 0x01) { at++; continue; }
+                if (code == 0x80)
+                {
+                    // VRAM-to-VRAM copy (DR_MOVE): the source rectangle's 15-bit words drawn opaque at the destination, relative
+                    // to the frame's draw area.
+                    int sx = (int)(w[at + 1] & 0xffff), sy = (int)(w[at + 1] >> 16), dx = (int)(w[at + 2] & 0xffff) - DrawArea.X, dy = (int)(w[at + 2] >> 16) - DrawArea.Y;
+                    int cw = (int)(w[at + 3] & 0xffff), ch = (int)(w[at + 3] >> 16);
+                    if (Vram != null && cw > 0 && ch > 0)
+                    {
+                        var picture = Vram.DecodeDirect(sx, sy, cw, ch);
+                        var texture = ImageTexture.CreateFromImage(Image.CreateFromData(cw, ch, false, Image.Format.Rgba8, picture.Pixels));
+                        var o = new Vector2(dx, dy);
+                        polygons.Add(new(texture, [o, o + new Vector2(cw, 0), o + new Vector2(0, ch), o + new Vector2(cw, ch)], [Vector2.Zero, Vector2.Right, Vector2.Down, Vector2.One], [Colors.White, Colors.White, Colors.White, Colors.White]));
+                    }
+                    at += 4; continue;
+                }
                 Vector2 P(int i) => new((short)(w[i] & 0xffff), (short)(w[i] >> 16));
                 if (code is >= 0x2c and <= 0x2f or >= 0x3c and <= 0x3f)
                 {
@@ -91,6 +108,13 @@ public sealed class MenuFramePresenter : IDisposable
                     polygons.Add(new(texture, corners, uv, tints, semi ? Blend(blend) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += shaded ? 12 : 9;
                 }
+                else if (code is >= 0x20 and <= 0x23)
+                {
+                    // POLY_F3: the colour over one triangle (its last corner repeated as the quad's fourth).
+                    var colour = Flat(w[at], (code & 2) != 0, mode);
+                    polygons.Add(new(null, [P(at + 1), P(at + 2), P(at + 3), P(at + 3)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [colour, colour, colour, colour], (code & 2) != 0 ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
+                    at += 4;
+                }
                 else if (code is >= 0x28 and <= 0x2b)
                 {
                     var colour = Flat(w[at], (code & 2) != 0, mode);
@@ -119,7 +143,7 @@ public sealed class MenuFramePresenter : IDisposable
                         [Flat(w[at], semi, mode), Flat(w[at + 2], semi, mode), Flat(w[at + 4], semi, mode), Flat(w[at + 6], semi, mode)], semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += 8;
                 }
-                else if (code is >= 0x40 and <= 0x43 or >= 0x48 and <= 0x4b)
+                else if (code is >= 0x40 and <= 0x47 or >= 0x48 and <= 0x4f)
                 {
                     // LINE_F2 / a flat poly-line: each segment covers the pixels from its first to its last vertex, both
                     // included; drawn as a one-pixel-wide quad along it.
@@ -128,10 +152,11 @@ public sealed class MenuFramePresenter : IDisposable
                     for (int i = at + 1; i + 1 < end; i++) polygons.Add(Segment(P(i), P(i + 1), colour, semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at = poly ? end + 1 : at + 3;
                 }
-                else if (code is >= 0x64 and <= 0x67)
+                else if (code is >= 0x64 and <= 0x67 or >= 0x74 and <= 0x77 or >= 0x7c and <= 0x7f)
                 {
-                    bool semi = (code & 2) != 0, raw = (code & 1) != 0;
-                    var origin = P(at + 1); int width = (int)(w[at + 3] & 0xffff), height = (int)(w[at + 3] >> 16);
+                    // SPRT of a given size, or of the fixed sizes 8 x 8 (74h..77h) and 16 x 16 (7Ch..7Fh) without the size word.
+                    bool semi = (code & 2) != 0, raw = (code & 1) != 0, fixedSize = code >= 0x74;
+                    var origin = P(at + 1); int width = fixedSize ? (code >= 0x7c ? 16 : 8) : (int)(w[at + 3] & 0xffff), height = fixedSize ? width : (int)(w[at + 3] >> 16);
                     int u = (int)(w[at + 2] & 0xff), v = (int)(w[at + 2] >> 8 & 0xff), clut = (int)(w[at + 2] >> 16);
                     if (width > 0 && height > 0)
                     {
@@ -146,7 +171,7 @@ public sealed class MenuFramePresenter : IDisposable
                             polygons.Add(new(Sprite(mode, window, clut, u, v, width, height, true), corners, uv, [applied, applied, applied, applied], Blend(blend)));
                         }
                     }
-                    at += 4;
+                    at += fixedSize ? 3 : 4;
                 }
                 else if (code is >= 0x60 and <= 0x63)
                 {
