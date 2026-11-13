@@ -26,6 +26,10 @@ public partial class FieldCompass : Control
     public Vector2 Center => _center;
     /// <summary>World heading the pointer currently shows, after the original 0x40-per-tick turn limit.</summary>
     public float PointerHeading { get; private set; }
+    /// <summary>The actor whose facing the pointer shows: 80074108 reads the actor 800b233e names (its +0x106 plus the
+    /// view heading 800af98e), whether or not the player has control, so the pointer is drawn in events too. Empty: the
+    /// field's player.</summary>
+    public string PointerActor = "";
 
     public static FieldCompass? Install(FieldScene field,GDictionary document,GDictionary textures)
     {
@@ -61,7 +65,8 @@ public partial class FieldCompass : Control
         var viewport=GetViewport().GetVisibleRect().Size;float shape=4f/3*_field.DialoguePixelAspect;
         var fitted=new Vector2(Math.Min(viewport.X,viewport.Y*shape),Math.Min(viewport.Y,viewport.X/shape));
         Scale=fitted/new Vector2(320,224);Position=(viewport-fitted)/2;
-        if(_field.PlayerId!="" && _field.ActorHeadings.TryGetValue(_field.PlayerId,out float heading))
+        string pointer=PointerActor!=""?PointerActor:_field.PlayerId;
+        if(pointer!="" && _field.ActorHeadings.TryGetValue(pointer,out float heading))
         {
             // 80073988 turns the drawn angle toward the player's camera-relative facing by at most 0x40 a field tick.
             float relative=heading-CameraYaw();

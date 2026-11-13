@@ -234,6 +234,29 @@ public partial class DiscFieldView : Node3D
     public int DrawBuffer { get; private set; }
 
     private bool _leftMode;
+    private int _archiveField = -1, _archiveBlanks;
+    /// <summary>
+    /// 800784f4: before a field change the main loop reads the destination's archive (8001b484 -> 8001b53c: directory 4
+    /// file 0xb8 + 2 x field, 800295d8 mode 0x80) while this field keeps running, and leaves only on a frame whose check
+    /// finds the drive idle (80078504: 800286cc). 8001b484 notes the field (8004f330 / 8004f334), so field init's own read
+    /// (800777dc) finds it loaded and does not read it again. The drive reads 150 sectors a second
+    /// (<see cref="FieldChangeOverlay.DiscBlanks"/>); each frame spends its own blanks (2 + 800b217c). Not for the world
+    /// map (its exit is 80078558's).
+    /// </summary>
+    private bool ArchiveReading(FieldDestination destination)
+    {
+        if (destination.WorldMap != null || (destination.Field & 0x3fff) == TitleLoop.WorldMapField) return false;
+        int field = destination.Field & 0x3fff;
+        if (_archiveField != field)
+        {
+            var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+            int entry = disc.Directories[XenoDisc.FileTableDirectory] + field * 2 + 182;
+            _archiveField = field; _archiveBlanks = FieldChangeOverlay.DiscBlanks(Math.Max(0, disc.Entries[entry].Size));
+            return true;   // the first check starts the read (8001b484 returns -1)
+        }
+        if (_archiveBlanks <= 0) return false;
+        _archiveBlanks -= FrameVblanks; return _archiveBlanks > 0;
+    }
 
     /// <summary>800a915c: the particle pass stops (800adb34 = 1); 800a91f0 resumes it after <paramref name="frames"/> field
     /// frames (none: at once; -1: not here).</summary>
@@ -256,7 +279,7 @@ public partial class DiscFieldView : Node3D
         Host.CameraFrame(); // 80073ae4 -> 80073230 after the view headings; then 80071cb4 / 80074108 in the draw
         Interpreter.FacingPass(); // 800739c0 -> 80073c84: facing +0x108 eases; the drawn objects face it
         Host.DialogueFrame(); // 800756ac / 800756c4: the windows after the scripts
-        if (Compass != null) Compass.Visible = !State.CompassHidden; // 800b21d1 as the frame's draw finds it
+        if (Compass != null) { Compass.Visible = !State.CompassHidden; Compass.PointerActor = Host.Camera.Actor.ToString(System.Globalization.CultureInfo.InvariantCulture); } // 800b21d1 as the frame's draw finds it; the pointer's actor 800b233e
         Host.ScreenBounds(); // the actor draw pass (80075b44): +4 bit 0x200 off screen
         Host.SpriteFrame(); // 800752c8 -> 80075360: each sprite object's program runs (80023210), the drawings show its frame
         Interpreter.DrawPass(); // 80075c54: field entity +0x40..+0x48 = the drawn position
@@ -281,12 +304,12 @@ public partial class DiscFieldView : Node3D
         // while the field waits for its music and fader and then leaves.
         if (State.Transition.Phase != FieldTransitionPhase.Idle && State.Transition.Destination is { WorldMap: null } next && (next.Field & 0x3fff) != TitleLoop.WorldMapField)
             FieldPreload.Begin(Discs(TitleLoop.DiscRoot).Disc(1), next.Field & 0x3fff);
-        if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0)
+        if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0 && !ArchiveReading(State.Transition.Destination))
         {
             var destination = State.Transition.Destination;
             if (!_leftMode) { _leftMode = true; Interpreter.StoreRecord(); LeaveMainLoop(); } // 80078530: the field change stores the record (800a30fc), not the whole step
             // 800a5c40: the field leaves in the style 12 chose (800b0048 / 800afd14; 2 over 0x20 frames by default).
-            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination);
+            GetNode<TitleLoop>("/root/TitleLoop").BeginDiscFieldChange(Field, ScreenPicture.Current, destination, archiveRead: _archiveField >= 0);
         }
         var loop = GetNode<TitleLoop>("/root/TitleLoop");
         // 80078558..800786ec (FieldControl.MainLoopExit): on a frame whose draw buffer is 1 with nothing busy (80078bc8: no
