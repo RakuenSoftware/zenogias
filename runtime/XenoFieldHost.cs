@@ -799,8 +799,9 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// SetFogNearFar(800b2198, 800b219a, 800af9f8). A cued record (8002ef0c / 8002f0e4 / 8002fcfc / 8002ff0c) then writes
     /// DPCS(RGBC) with IR0 = clamp((DQB + DQA * H / SZ) &gt;&gt; 12, 0, 1000h) of its last vertex as the packet colour and clears
     /// the raw-texture bit, so the GPU draws texel * lerp(cue, fog, IR0 / 1000h) / 80h: the engine's multiplicative model
-    /// depth cue with near = cue / 80h, far = fog / 80h and p = DQB / 2^24 + DQA * H * 2^16 / 2^24 / SZ (SZ = 64 x the scene
-    /// depth).
+    /// depth cue with near = cue / 80h, far = fog / 80h and p = DQB / 2^24 + DQA * H * 2^16 / 2^24 / SZ. SZ is the depth
+    /// through the view matrix, which carries the world scale (800afac4, ScaleMatrix in FieldCamera.ViewMatrix): SZ = 64 x
+    /// the world scale / 1000h x the scene depth.
     /// </summary>
     private void DepthCueFrame()
     {
@@ -809,7 +810,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         _gteDepthCue = _gteDepthCue.FogNearFar(lighting.FogNear, lighting.FogFar, Camera.Distance);
         int h = Math.Max(1, Camera.Projection);
         var cue = new ModelDepthCue(new Color(lighting.CueRed / 128f, lighting.CueGreen / 128f, lighting.CueBlue / 128f), new Color(lighting.FogRed / 128f, lighting.FogGreen / 128f, lighting.FogBlue / 128f),
-            _gteDepthCue.Dqb / 16777216f, (float)(_gteDepthCue.Dqa * (double)h * 65536 / 16777216 / 64));
+            _gteDepthCue.Dqb / 16777216f, (float)(_gteDepthCue.Dqa * (double)h * 65536 / 16777216 / (64.0 * Camera.WorldScale / 4096)));
         if (_shownDepthCue == cue) return;
         var error = Scene.SetModelDepthCue(cue);
         if (error != Error.Ok) throw new InvalidOperationException($"Field depth cue: the engine refused {cue} ({error}).");
