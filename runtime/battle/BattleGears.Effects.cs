@@ -74,13 +74,18 @@ public sealed partial class BattleGears
     {
         var s = c.Skeleton; var root = s.Matrix(0, 0x0c);
         if (record == 0) return root;
-        var local = record < s.Count ? s.Matrix(record, 0x2c) : PastSkeleton(c, record);
+        if ((record < s.Count ? s.Matrix(record, 0x2c) : PastSkeleton(c, record)) is not { } local)
+            // The owner's ruling of 2026-11-13 (PastSkeleton): the effect at the target Gear's root position whatever its
+            // offset (a zero rotation, the root's translation).
+            return new BattlingMatrix { Tx = root.Tx, Ty = root.Ty, Tz = root.Tz };
         BattlingMath.Compose(root, local, out var composed);
         return composed;
     }
 
-    /// <summary>The MATRIX retail reads at skeleton + record*7ch + 2ch past the skeleton's block.</summary>
-    private BattlingMatrix PastSkeleton(GearController c, int record)
+    /// <summary>The MATRIX retail reads at skeleton + record*7ch + 2ch past the skeleton's block; null under the owner's ruling of 2026-11-13: a byte retail reads there that no battle routine ever wrote
+    /// (memory the previous mode left) places the effect at the target's root instead of stopping. Every other unknown
+    /// byte (an OT link, a block that is not modelled) keeps its error.</summary>
+    private BattlingMatrix? PastSkeleton(GearController c, int record)
     {
         var s = c.Skeleton;
         var blocks = Array.IndexOf(Controllers, c) is int slot && slot >= 0 ? SetUpBlocks[slot] : null;
@@ -93,6 +98,14 @@ public sealed partial class BattleGears
             // its MVMVA takes them as an SVECTOR); the pad +12 and the translation's high halves are not read.
             if (k is 0x12 or 0x13 or 0x16 or 0x17 or 0x1a or 0x1b or 0x1e or 0x1f) continue;
             var b = Heap.ByteAt(at + (uint)k, out string writer);
+            if (b == null && blocks.Owns(writer) && blocks.Blocks.Find(x => x.Owner.Name == writer) is { Owner: GearPacketMemory left } leftBlock
+                && left.State[(int)(at + (uint)k - leftBlock.Address)] == GearPacketMemory.NeverWritten)
+            {
+                // The owner's ruling of 2026-11-13. Retail reads this matrix out of memory the previous mode left (bytes no
+                // battle routine writes: the packet buffer's unwritten words), so the effect lands wherever that leftover
+                // memory puts it. The port places it at the target Gear's root position (record 0 +0c's translation).
+                return null;
+            }
             if (b == null || !blocks.Owns(writer))
             {
                 string why = b != null ? "past the Gear's own set-up blocks, where the battle's other allocations are not modelled in retail order."
