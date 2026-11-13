@@ -22,6 +22,7 @@
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/DiscMenuCatalogs.cs" />
     <Compile Include="DiscMenuContracts.cs" />
+    <Compile Include="DiscBoundaryContracts.cs" />
     <Compile Include="ShopRetailContracts.cs" />
     <Compile Include="MemoryCardContracts.cs" />
     <Compile Include="RecordSaveContracts.cs" />

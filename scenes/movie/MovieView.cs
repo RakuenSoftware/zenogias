@@ -36,11 +36,11 @@ public partial class MovieView : Control
         _loop = GetNode<TitleLoop>("/root/TitleLoop"); _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); Player = GetNode<VideoStreamPlayer>("Frame/Aspect/Player"); Player.Hide();
         if (_loop.Boot is not { } boot) return;
         _boot = boot; Skippable = false; // the boot loop reads the pad itself (800769a4)
-        var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+        var disc = _loop.Disc;
         var sound = _assets.Sound(disc);
         sound.RampCdVolume(0, 0);                                                             // 8007384c: game mode 6 starts with the CD-input volume at 0
         boot.CdVolume = sound.RampCdVolume;                                                   // the skip's fade (80076a74 / 80076acc)
-        PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = boot.FinalFrame }, XenogearsAssets.MovieKey(1, boot.MovieFile), sound);
+        PlayDisc(new StrStream(disc.Movie(boot.MovieFile), XenoBootProgram.Sector, XenoBootProgram.FirstFrame, XenoBootProgram.AudioChannel) { LastFrame = boot.FinalFrame }, XenogearsAssets.MovieKey(disc.DiscNumber, boot.MovieFile), sound);
         GD.Print($"XENO_BOOT movie_start file={boot.MovieFile} first={XenoBootProgram.FirstFrame} last={boot.FinalFrame} skip_locked={boot.SkipLocked}");
     }
 
