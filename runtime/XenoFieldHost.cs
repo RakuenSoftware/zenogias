@@ -632,6 +632,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         ObjectPassLinks();
         ObjectPassTurns();
         ObjectPassOrders();
+        ObjectPassBounds();
         int lift = -2 * ((short)Camera.Pitch / 3);
         for (int actor = 0; actor < Interpreter.Entities.Length; actor++)
         {
