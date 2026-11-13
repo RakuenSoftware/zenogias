@@ -34,7 +34,9 @@ public static class BattlingDrawContracts
             // The sound manager over a recording driver: 8008e620 at the program start, each frame's requests, 8008eadc.
             var output=new RecordingSound();
             BattlingSession.OptionWord=0;
-            var session=new BattlingSession(program,content,program.Terrain(),pictures.Vram,static (rule,gear) => 0,text,output) { Progress=0 };
+            // 80085708..80085770: the STIER bout's arena colours (BattlingInstallation.ArenaPalette).
+            var arena=program.ArenaColourByOpponent();
+            var session=new BattlingSession(program,content,program.Terrain(),pictures.Vram,(rule,gear) => rule==arena.Rule && gear==arena.Gear?arena.Index:0,text,output) { Progress=0 };
             var script=scenario.GetProperty("script").EnumerateArray().Select(static x => (ushort)x.GetInt32()).ToArray();
             // The oracle's machine replaces the kernel pad read 80036420: held, pressed and repeat are the frame's word and its
             // new bits; no pad types are written.
@@ -46,13 +48,6 @@ public static class BattlingDrawContracts
             session.Start(request,scenario.GetProperty("seed").GetUInt32());
             // The program start's loads (text colours, the fire's colours) belong to the first frame.
             var startLoads=session.Overlay.Uploads.ToList();
-            if (request.Launch==BattlingLaunch.Menu)
-            {
-                // The generator as retail's first frame found it: 112 draws (the first fire step) before the seed its draw left.
-                uint seed=scenario.GetProperty("frames")[0].GetProperty("seed").GetUInt32();
-                for (int draw=0;draw<112;draw++) seed=unchecked((seed-0x3039)*0xeeb9eb65);
-                session.Match.State.Random.Seed=seed;
-            }
             output.Calls.Clear();
             int frame=0;
             foreach (var retail in scenario.GetProperty("frames").EnumerateArray())

@@ -56,6 +56,9 @@ public sealed class BattlingSession
     /// <summary>The program left.</summary>
     public Action? Left;
 
+    /// <summary>The program start's effect pools (their set-up's generator draws).</summary>
+    public readonly BattlingEffectPools Effects=new();
+
     /// <summary>The launch byte 8005061c as the program keeps it: cleared by the set-up for launches 0 and 2 (800856ac).</summary>
     byte _launch;
     uint _seed;
@@ -102,15 +105,17 @@ public sealed class BattlingSession
         if (request.Launch==BattlingLaunch.Menu)
         {
             Menu.Open(); MenuLoop=true;
-            // Behind the menu the arena of the menu's Gears is drawn as a round start leaves it.
+            // The menu loop draws no arena (80084a64); the match of the menu's Gears holds the generator until a mode starts.
             Begin(Menu.PlayerGears[0],Menu.PlayerGears[1],1,1);
-            Match.StartRound(); Match.Traverse(); GearsChanged?.Invoke(0);
+            Effects.Start(ref Match.State.Random);
+            Match.Traverse(); GearsChanged?.Invoke(0);
             Match.Program=0; Match.State.ProgramState=0;
             Present(true);
             return;
         }
         _launch=0;
         Begin(request.PlayerGear,request.OpponentGear,request.Rounds,request.Level);
+        Effects.Start(ref Match.State.Random);
         Match.State.HpFloor=0;
         if (request.Launch==BattlingLaunch.ScriptedBout) { Match.State.HpFloor=1; Match.State.Tether=0; }
         Match.FirstComputer=0;
@@ -122,7 +127,9 @@ public sealed class BattlingSession
             default: Match.SecondComputer=0; Script.StartTutorial(Match); program=7; break;
         }
         int palette=_arenaPalette((int)request.Rule,request.OpponentGear);
-        if (request.Rule!=BattlingRule.Bout) { FirstRound(program,palette); return; }
+        // 80085800..80085818 -> 800859d4: practice and the tutorial wait for the load without the versus screen, and the
+        // fire's fade 80092780 is dropped.
+        if (request.Rule!=BattlingRule.Bout) { _fade=0; FirstRound(program,palette); return; }
         // 80085750 -> 80080644(A, B): both portraits uploaded, the list cursors on the two Gears (the field's list is all 49
         // in order, 8007eee8(0)), both chosen; the versus screen shows while player 2's Gear loads (80085264 is 0).
         Menu.FirstCursor=Menu.StartFirst=request.PlayerGear; Menu.SecondCursor=Menu.StartSecond=request.OpponentGear; Menu.Chosen=3;
@@ -144,7 +151,10 @@ public sealed class BattlingSession
     void BeginLoading(int program, int palette, bool versus)
     {
         _pendingProgram=program; _pendingPalette=palette; _versus=versus;
-        _loadingFrames=LoadFrames(Match.Second.Gear.Id); _afterLoad=versus?4:0;
+        _loadingFrames=LoadFrames(Match.Second.Gear.Id);
+        // 800859d4: without the versus screen the fade word is cleared; 80084ae0's frames run while it is set.
+        if (!versus) _fade=0;
+        _afterLoad=_fade!=0?4:0;
         GearsChanged?.Invoke(palette);
     }
 
@@ -172,14 +182,31 @@ public sealed class BattlingSession
         }
         Presented?.Invoke(false);
         Sounds?.Refresh();
-        if (!Loading) FirstRound(_pendingProgram,_pendingPalette);
+        // 80085ae8: the first round starts at the top of the next frame's run, before its state's frame.
+        if (!Loading) _roundPending=true;
+    }
+    bool _roundPending;
+    /// <summary>s16 [80092780]: the fire's fade over the first round after the versus screen (0xff from the program start,
+    /// 80085610).</summary>
+    int _fade=0xff;
+
+    /// <summary>80084b48 (the fight loop's top, every state): while the fade word is set it falls by 4 and the fire is drawn
+    /// at that level with its darkening TILE (8008e3cc(level, 1)) into 80092938; at 0 the motion speed goes back to 0x100,
+    /// the fire's buffers are freed (8008e064) and the music tempo is restored (8003a838, no music in this build).</summary>
+    void FadeStep()
+    {
+        if (_fade==0) return;
+        _fade-=4;
+        if (_fade>0) { Overlay.Fire(_fade,1); return; }
+        _fade=0; Match.State.MotionSpeed=0x100; Overlay.FireEnd();
     }
 
     /// <summary>The match and its script machine for two Gears (8008509c both players), bound to the fight update's
     /// event sequence and pause test.</summary>
     void Begin(int first, int second, byte rounds, byte level)
     {
-        Match=new BattlingMatch(Content,Terrain,first,second,_seed) { Rounds=rounds,Level=level };
+        // The kernel generator is never reseeded: a later match continues from the last one's seed.
+        Match=new BattlingMatch(Content,Terrain,first,second,Match?.State.Random.Seed??_seed) { Rounds=rounds,Level=level };
         // 8008509c: each Gear's file brings its HUD icon and name plate into the VRAM.
         Overlay.GearHud(new BattlingGearFile(first,Program.GearFile(first)),new BattlingGearFile(second,Program.GearFile(second)));
         Script=new BattlingScript(Program,Match); Script.ProgramStart();
@@ -188,14 +215,14 @@ public sealed class BattlingSession
     }
 
     /// <summary>The first round (80085ae8) in the program state the set-up chose.</summary>
-    void FirstRound(int program, int palette)
+    void FirstRound(int program, int palette, bool present=true)
     {
         _palette=palette;
         Match.StartRound(); Sounds?.Reset();
         Match.Program=program; Match.State.ProgramState=program;
         Match.Traverse();
         GearsChanged?.Invoke(palette);
-        Present(true);
+        if (present) Present(true);
     }
 
     /// <summary>79f50..8007a044 for one sample: a pause request opens the bout's or practice's pause menu (80080c48).</summary>
@@ -359,6 +386,12 @@ public sealed class BattlingSession
     void StepProgram(ushort first, ushort second, Span<BattlingPadSample> samples)
     {
         if (Loading) { LoadingFrame(); return; }
+        if (_roundPending)
+        {
+            _roundPending=false; FirstRound(_pendingProgram,_pendingPalette,false);
+            // 80085aa0..80085ad8: with the fade pending the round starts at motion speed 0x200 (and the music tempo 0x158).
+            if (_fade!=0) Match.State.MotionSpeed=0x200;
+        }
         if (MenuLoop)
         {
             // 80085908: the outer loop's menu; a started mode leaves it (80092924). Every other frame (the first one on) the fire steps
@@ -373,6 +406,7 @@ public sealed class BattlingSession
         }
         // 80085b54..80085b74: the state word 80092790 follows the program state 80092794 at the loop's top.
         Match.State.ProgramState=Match.Program;
+        FadeStep();
         // 80085b98: the message window's renderer runs every frame of the fight loop, linked into 80092938.
         if (Text!=null) Overlay.Text(Script.Window,Text);
         switch (Match.Program)

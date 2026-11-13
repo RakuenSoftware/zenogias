@@ -202,7 +202,12 @@ class Battling(Machine):
         # Each packet: its address, then its words (GPU order).
         seed, counter = struct.unpack('<I', m.mem_read(P(0x8005a1fc), 4))[0], struct.unpack('<I', m.mem_read(P(0x800928e8), 4))[0]
         packets = self.walk(self.a(0))
-        self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads))
+        # The fight's state the presentation reads, for a failure's diagnosis: the camera's eye (8009871c) and reference
+        # (8009867c), each fighter's position (+0) and body top (+0x93c), retail units.
+        words = lambda address, n: list(struct.unpack(f'<{n}i', m.mem_read(P(address), 4 * n)))
+        probe = dict(eye=words(0x8009871c, 3), reference=words(0x8009867c, 3), first=words(0x8009872c, 3), second=words(0x80097010, 3),
+                     first_top=words(0x8009872c + 0x93c, 3), second_top=words(0x80097010 + 0x93c, 3))
+        self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads, probe=probe))
         self.uploads = []
         self.frames.append(None)
         if len(self.frames) >= len(self.script):
