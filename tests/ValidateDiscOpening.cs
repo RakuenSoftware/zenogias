@@ -40,7 +40,9 @@ public partial class ValidateDiscOpening : Node
             // next memory-card slot there once the player has control in that field. --continue=N starts from slot N instead of
             // New Game, chosen on the title's load screen (Continue, the slot list) as a player loads it, and the route resumes
             // after its N-th save step.
-            string saveDir = ""; int continueSlot = 0, saves = 0;
+            // --resume-save=N separates the chronological save mark from the physical Continue slot after an overwrite.
+            // --save-slot=N chooses that existing slot on the real File / Save screen; without it, use the first free slot.
+            string saveDir = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
             // --frames=N [--frames-from=T] [--frames-to=T]: a capture every N ticks of the run (PATH-NN-tTICK.png), in fields,
@@ -86,6 +88,8 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--save-dir=", StringComparison.Ordinal)) saveDir = arg[11..];
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
+                else if (arg.StartsWith("--resume-save=", StringComparison.Ordinal)) resumeSave = int.Parse(arg[14..]);
+                else if (arg.StartsWith("--save-slot=", StringComparison.Ordinal)) saveSlot = int.Parse(arg[12..]);
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
                 else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
@@ -141,12 +145,15 @@ public partial class ValidateDiscOpening : Node
             }
             if ((continueSlot > 0 || route.Exists(step => step.X == SaveStep)) && saveDir == "") throw new ArgumentException("Saves and --continue need --save-dir (the player's own saves are never used).");
             if (continueSlot is < 0 or > TitleLoop.SaveSlots) throw new ArgumentException("--continue names a slot 1.." + TitleLoop.SaveSlots);
+            if (saveSlot is < 0 or > TitleLoop.SaveSlots) throw new ArgumentException("--save-slot names a slot 1.." + TitleLoop.SaveSlots);
+            if (resumeSave < 0 || resumeSave > 0 && continueSlot == 0) throw new ArgumentException("--resume-save needs --continue and a positive save ordinal.");
             if (continueSlot > 0)
             {
+                int ordinal = resumeSave > 0 ? resumeSave : continueSlot;
                 int marks = 0;
-                while (routeIndexStart < route.Count && marks < continueSlot) if (route[routeIndexStart++].X == SaveStep) marks++;
-                if (marks < continueSlot) throw new ArgumentException($"--continue={continueSlot}: the route has only {marks} save steps.");
-                saves = continueSlot;
+                while (routeIndexStart < route.Count && marks < ordinal) if (route[routeIndexStart++].X == SaveStep) marks++;
+                if (marks < ordinal) throw new ArgumentException($"Resume save {ordinal}: the route has only {marks} save steps.");
+                saves = ordinal;
             }
             bool cycle = false;
             if (walk.Count == 0 && Array.Exists(OS.GetCmdlineUserArgs(), a => a == "--play")) { cycle = true; foreach (var d in new[] { "ui_up", "ui_right", "ui_down", "ui_left" }) walk.Add((d, 90)); }
@@ -211,9 +218,31 @@ public partial class ValidateDiscOpening : Node
             GD.Print(continueSlot > 0 ? $"DISC_OPENING continued slot={continueSlot} field={loop.FieldId} entry={loop.FieldEntry} route_step={routeIndexStart}" : "DISC_OPENING new_game selected");
             routeIndex = routeIndexStart;
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
-            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null;
+            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
             for (int tick = 0; tick < ticks; tick++)
             {
+                int entered = IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId
+                    : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null ? TitleLoop.WorldMapField : -1;
+                if (entered >= 0 && entered != routeField)
+                {
+                    int departed = routeField; routeField = entered;
+                    // A doorway can fire before its approach/talk step finishes. Only discard those departing-field
+                    // steps on a real departure; never search past an unvisited room to a later revisit.
+                    int next = routeIndex;
+                    while (next < route.Count && route[next].Field == departed) next++;
+                    if (next > routeIndex && next < route.Count && route[next].Field == entered)
+                    {
+                        for (int point = routeIndex; point < next; point++)
+                            if (route[point].X == SaveStep || route[point].X == PassStep || route[point].X == CameraStep || hops.ContainsKey(point))
+                                throw new InvalidOperationException($"Left field {departed} before required route point {point}.");
+                        GD.Print($"DISC_OPENING route departed field={departed} entered={entered} navigation_points={next - routeIndex} tick={tick}");
+                        routeIndex = next; learnField = -1; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0;
+                    }
+                }
+                while (routeIndex < route.Count && route[routeIndex].Field == entered && route[routeIndex].X == PassStep)
+                {
+                    GD.Print($"DISC_OPENING route visited field={entered} point={routeIndex} tick={tick}"); routeIndex++;
+                }
                 if (frameEvery > 0 && tick >= framesFrom && tick <= framesTo && (tick - framesFrom) % frameEvery == 0) await Capture($"t{tick}");
                 if (loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField))
                 {
@@ -250,20 +279,27 @@ public partial class ValidateDiscOpening : Node
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} deathblows={battlePlayer.Deathblows} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
                     battlePlayer = null; battleOf = null;
-                    if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); break; }
+                    if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); throw new InvalidOperationException("The route ended in game over."); }
                 }
                 // The main menu up on the field or the map: at a save step (or the talk to the save point before it) the
                 // player saves (File / Save); a menu nothing on the route asked for is cancelled out of.
                 if (loop.MainMenu.IsOpen && loop.Failure == "")
                 {
                     if (held != null) { Press(held, false); held = null; }
-                    bool saving = routeIndex < route.Count && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
+                    bool saving = routeIndex < route.Count && route[routeIndex].Field == loop.FieldId && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].Field == loop.FieldId && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
                     if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
                     if (route[routeIndex].X != SaveStep) routeIndex++;
-                    var before = new HashSet<int>(); for (int slot = 0; slot < TitleLoop.SaveSlots; slot++) if (loop.Occupied(slot)) before.Add(slot);
-                    string result = await MenuSave(loop);
-                    int written = -1; for (int slot = 0; slot < TitleLoop.SaveSlots && written < 0; slot++) if (loop.Occupied(slot) && !before.Contains(slot)) written = slot;
-                    if (written < 0) throw new InvalidOperationException($"Route save {saves + 1} failed in field {loop.FieldId}: {result} (menu status \"{loop.MainMenu.Status}\")");
+                    var before = new byte[]?[TitleLoop.SaveSlots];
+                    for (int slot = 0; slot < before.Length; slot++) before[slot] = loop.CardFile(slot);
+                    var (written, result) = await MenuSave(loop, saveSlot - 1);
+                    if (written < 0 || loop.CardFile(written) is not { } saved || before[written] is { } previous && previous.AsSpan().SequenceEqual(saved))
+                        throw new InvalidOperationException($"Route save {saves + 1} failed in field {loop.FieldId}: {result} (menu status \"{loop.MainMenu.Status}\")");
+                    for (int slot = 0; slot < before.Length; slot++)
+                        if (slot != written && !(before[slot] ?? []).AsSpan().SequenceEqual(loop.CardFile(slot) ?? []))
+                            throw new InvalidOperationException($"Saving slot {written + 1} also changed slot {slot + 1}.");
+                    var savedWorld = TitleLoop.ReadCard(saved, DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+                    if (loop.Campaign is not { } live || savedWorld.Resume.Field != live.Resume.Field || savedWorld.Resume.Entry != live.Resume.Entry || savedWorld.Variables.Read(0, false) != live.Variables.Read(0, false))
+                        throw new InvalidOperationException($"Slot {written + 1} does not contain the current route checkpoint.");
                     saves++; saveTries = 0;
                     GD.Print($"DISC_OPENING save slot={written + 1} save={saves} field={loop.FieldId} entry={loop.FieldEntry} progress={loop.Campaign?.Variables.Read(0, false)} tick={tick} ({result})");
                     routeIndex++; learnField = -1; arrivedTicks = 0; facing = 0;
@@ -286,11 +322,6 @@ public partial class ValidateDiscOpening : Node
                     if (view != lastView)
                     {
                         lastView = view; shown = ""; quiet = 0;
-                        // A field entered: the route moves on to the next step named for it (a scene can pass through fields
-                        // without giving control, and a FIELD:pass step marks such a field so later steps are not walked again).
-                        if (routeIndex < route.Count && route[routeIndex].Field != view.FieldId)
-                            for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == view.FieldId) { routeIndex = next; learnField = -1; break; }
-                        while (routeIndex < route.Count && route[routeIndex].Field == view.FieldId && route[routeIndex].X == PassStep) routeIndex++;
                         GD.Print($"DISC_OPENING field={view.FieldId} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
                     }
                     if (tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || view.FieldId == traceField))
@@ -407,8 +438,6 @@ public partial class ValidateDiscOpening : Node
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
                     Fixed3 me = default; bool located = view != null ? view.Host.TryActorPosition(view.Host.ControlledActor, out me)
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
-                    if (route[routeIndex].Field != field)
-                        for (int next = routeIndex + 1; next < route.Count; next++) if (route[next].Field == field) { routeIndex = next; learnField = -1; break; }
                     if (route[routeIndex].Field == field && route[routeIndex].X == CameraStep)
                     {
                         if (held != null) { Press(held, false); held = null; }
@@ -514,6 +543,7 @@ public partial class ValidateDiscOpening : Node
                                 else
                                 {
                                     GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                                    if (stuck > 1200) throw new InvalidOperationException($"Route point {routeIndex} in field {field} could not be reached.");
                                     if (view != null && hops.TryGetValue(routeIndex, out int hopHeading))
                                     {
                                         if (held != null) { Press(held, false); held = null; }
@@ -562,6 +592,9 @@ public partial class ValidateDiscOpening : Node
             if (IsInstanceValid(loop.DiscField)) GD.Print($"DISC_OPENING end field={loop.DiscField!.FieldId} {Waits(loop.DiscField)}");
             if (skipped.Count > 0) GD.Print("DISC_OPENING skipped (analysis only) " + string.Join(" ", System.Linq.Enumerable.Select(skipped, pair => $"{pair.Key}x{pair.Value}")));
             await Capture("end");
+            if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+            if (endAfterRoute && (routeDoneTick < 0 || routeIndex < route.Count || skipped.Count > 0))
+                throw new InvalidOperationException($"Route incomplete: reached {routeIndex}/{route.Count} steps; skipped {skipped.Count} opcode kinds.");
             code = 0;
         }
         catch (Exception error) { GD.PrintErr("DISC_OPENING error " + error); }
@@ -621,12 +654,24 @@ public partial class ValidateDiscOpening : Node
 
     /// <summary>
     /// File / Save on the open main menu as a player saves: the cursor to File, confirm (Save is listed and preselected
-    /// while the fe 99 word or the world map offers it), confirm; on the blocks down to the first free one, confirm, Left
-    /// (Yes) on the question, confirm; "Finished" closes by itself; then cancel out of the menu. Returns what happened.
+    /// while the fe 99 word or the world map offers it), confirm; on the blocks down to the requested existing file or the
+    /// first free one, confirm, Left (Yes) on the question, confirm; "Finished" closes by itself; then cancel out of the menu.
     /// </summary>
-    private async System.Threading.Tasks.Task<string> MenuSave(TitleLoop loop)
+    private async System.Threading.Tasks.Task<(int Slot, string Result)> MenuSave(TitleLoop loop, int requestedSlot)
     {
-        var menu = loop.MainMenu; string outcome = "";
+        var menu = loop.MainMenu; string outcome = ""; int written = -1;
+        var occupied = new List<int>();
+        int free = -1;
+        for (int slot = 0; slot < TitleLoop.SaveSlots; slot++)
+            if (loop.CardFile(slot) != null) occupied.Add(slot); else if (!loop.Occupied(slot) && free < 0) free = slot;
+        int chosen = requestedSlot >= 0 ? requestedSlot : free;
+        int position = occupied.IndexOf(chosen);
+        if (chosen < 0) return (-1, "the card is full; choose --save-slot to overwrite a checkpoint");
+        if (position < 0)
+        {
+            if (chosen != free) return (-1, "a free block uses the first unused slot; --save-slot must name an existing slot or the first free one");
+            position = occupied.Count;
+        }
         for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
         for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.File; tap++) await Tap(loop, "ui_up");
         await Tap(loop, "ui_accept");
@@ -640,18 +685,21 @@ public partial class ValidateDiscOpening : Node
             if (menu.SaveChoice is not { } save) outcome = "the blocks did not open";
             else
             {
-                for (int tap = 0; tap < FileSaveChoice.Positions && save.Stage == FileSaveStage.Blocks && save.ChosenFile != FileSaveChoice.Free; tap++) await Tap(loop, "ui_down");
+                for (int tap = 0; tap < FileSaveChoice.Positions && save.Stage == FileSaveStage.Blocks && save.Position != position; tap++) await Tap(loop, save.Position < position ? "ui_down" : "ui_up");
+                if (save.Stage != FileSaveStage.Blocks || save.Position != position) throw new InvalidOperationException($"Save block {position} could not be selected.");
                 await Tap(loop, "ui_accept");
                 for (int frame = 0; frame < 60 && !save.MessageOpen; frame++) await Step(loop);
+                GD.Print($"DISC_OPENING save_question slot={chosen + 1} block={position} message={save.Message:x} overwrite={save.ChosenFile != FileSaveChoice.Free}");
                 await Tap(loop, "ui_left");
                 await Tap(loop, "ui_accept");
                 for (int frame = 0; frame < 600 && menu.SaveChoice != null; frame++) await Step(loop);
                 outcome = menu.SaveChoice == null ? "saved: " + menu.Status : "the save did not finish (stage " + save.Stage + ")";
+                if (menu.SaveChoice == null && menu.Status == "Saved.") written = chosen;
             }
         }
         for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
         for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
-        return outcome;
+        return (written, outcome);
     }
 
     /// <summary>The walk of each direction button and pair as the screen shows it: a7's direction (the pad table entry less the
