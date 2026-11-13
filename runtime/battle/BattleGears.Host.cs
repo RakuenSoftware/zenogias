@@ -22,7 +22,11 @@ public sealed partial class BattleGears
             if (Controllers[slot] == null) { Controllers[slot] = clone; Rigs[slot] = Rigs[clone.U8(0x21)]; return slot; }
         throw new GearProgramException($"Gear {clone.Name}: no free clone slot 13h..1eh (800ab8d8 runs on with slot 1fh).");
     }
-    public void RemoveGear(int slot) { Controllers[slot] = null; if (slot >= 0x13) Rigs[slot] = null; }
+    public void RemoveGear(int slot)
+    {
+        Controllers[slot] = null; if (slot >= 0x13) Rigs[slot] = null;
+        SetUpBlocks[slot]?.Release(Heap); SetUpBlocks[slot] = null;
+    }
     /// <summary>800c3e30: the target mask of the action being started.</summary>
     public int Targets => Target;
     /// <summary>800c3d40: the slot whose Gear the last start named.</summary>

@@ -238,10 +238,13 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     /// <summary>OP45 each execution: 80085388 and 800c4000[target] = the damage type the attack drawing's f8 reads.</summary>
     public void PrepareScriptedDamage(int target, int damageType) => _playback.PrepareEventDamage(target, damageType);
     /// <summary>801e9894(attacker, target): the attacker faces its target and acts on it (+74); then 801e9430 plays the
-    /// attack animation, whose end reports through SpriteFinished.</summary>
+    /// attack animation, whose end reports through SpriteFinished. A combatant with a Gear body is not aimed through the
+    /// engine: its Gear's root drawing matrix (record 0 +0c, 8009fb70) already places and heads the body, so an actor turn
+    /// would turn it twice (as DiscBattleView's start aim, facing1).</summary>
     public void SpriteAttack(int attacker, int target, int animation)
     {
-        if (_scene.AimActor(Actor(attacker), new(ActorAimKind.Actor, Target: Actor(target))) != Error.Ok) throw new InvalidOperationException($"Battle event attacker {attacker} cannot face {target} (801e9894).");
+        bool gearBody = _playback.Gears?.Controllers[attacker] != null;
+        if (!gearBody && _scene.AimActor(Actor(attacker), new(ActorAimKind.Actor, Target: Actor(target))) != Error.Ok) throw new InvalidOperationException($"Battle event attacker {attacker} cannot face {target} (801e9894).");
         Play(attacker, animation, target, "SpriteAttack");
     }
     public void AbilityCast(int caster, int target, int ability) => throw Missing($"801e9700/801e9760 (ability {ability} cast by participant {caster})");
