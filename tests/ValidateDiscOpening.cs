@@ -746,11 +746,14 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
-                                // Cross is the original run button (80082bb8). Release it well before precise points:
-                                // native movement can retain the running stride for one field frame after release.
-                                if (run && view != null && want != null && distance > 128 && !actorTarget &&
+                                // Cross is the original run button (80082bb8). Keep the opted-in stride on a push
+                                // surface: walking may lose ground to its current even beside a navigation portal.
+                                // On flat ground release before precision points; a stride can persist one field frame.
+                                if (run && view != null && want != null && !actorTarget &&
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) &&
-                                    (!navigate || !NavJump) && aimDx * aimDx + aimDz * aimDz > 128 * 128 &&
+                                    (!navigate || !NavJump) &&
+                                    ((view.Host.Actor(view.Host.ControlledActor).Material & 0xc000) != 0 ||
+                                        distance > 128 && aimDx * aimDx + aimDz * aimDz > 128 * 128) &&
                                     (view.Interpreter.Entities[view.Host.ControlledActor].ObjectFlags & 0xf80) == 0x200)
                                     want += "+ui_cancel";
                                 jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
