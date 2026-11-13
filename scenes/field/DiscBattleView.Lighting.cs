@@ -36,5 +36,6 @@ public partial class DiscBattleView
 
     /// <summary>A Gear's back colour this frame (800a9e84..800a9ec8): while its bit of 800c3d14 is set, the pulsing one 800a9a50
     /// computes (sp + 20h..22h), else the arena's (+474h..+476h: the light's own, null). 80h = 1.</summary>
-    private Vector3? GearTargetBack(int slot) => null;
+    private Vector3? GearTargetBack(int slot) =>
+        Playback.Gears is { } gears && gears.TargetBack(slot, out byte r, out byte g, out byte b) ? new Vector3(r / 128f, g / 128f, b / 128f) : null;
 }
