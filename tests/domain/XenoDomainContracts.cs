@@ -11,6 +11,7 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        if (args.Contains("--input-journal-contracts")) InputJournalContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--status-cases=", StringComparison.Ordinal))) StatusContracts.Run(argument[15..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-result-cases=", StringComparison.Ordinal))) BattlingContracts.Run(argument[24..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--battling-math-cases=", StringComparison.Ordinal))) BattlingMathContracts.Run(argument[22..]);
