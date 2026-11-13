@@ -58,6 +58,7 @@ internal static class XenoDomainContracts
         MenuCatalogSource.Image = args.Where(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal)).Select(static item => item[13..]).LastOrDefault();
         if (args.Contains("--gear-player-policy")) GearPlayerPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-player-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--gear-service-player")) GearShopPlayerContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-service-player needs --disc-image=<disc1.bin>."));
+        if (args.Contains("--shop-sale-player")) ShopPlayerContracts.RunSales(MenuCatalogSource.Image ?? throw new ArgumentException("--shop-sale-player needs --disc-image=<disc1.bin>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--dump-menu-catalog=", StringComparison.Ordinal))) { MenuCatalogSource.Dump(argument[20..]); return; }
         string? discs = args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault();
         string? worldMapImage = args.Where(static item => item.StartsWith("--worldmap-image=", StringComparison.Ordinal)).Select(static item => item[17..]).LastOrDefault();

@@ -7,6 +7,46 @@ namespace Xeno.Tests.Domain;
 
 internal static class ShopPlayerContracts
 {
+    public static void RunSales(string image)
+    {
+        using var disc=XenoDisc.OpenImage(image);var merchant=DiscMenuCatalogs.For(disc).Merchants.Single(m=>m.Merchant==1);
+        if(merchant.Sale(90) is not { Exists:true,Allowed:true,Price:2000 })throw new Exception("Original Gold Nugget sale terms changed.");
+        int cases=0;
+        foreach(var fixture in new[]{(Owned:1,Keep:0,Gold:225u),(Owned:3,Keep:1,Gold:225u),(Owned:0,Keep:0,Gold:225u),(Owned:1,Keep:0,Gold:9999500u)})
+        {
+            var world=XenoNewGame.Create(disc);world.Gold=fixture.Gold;
+            if(fixture.Owned>0 && !world.Inventory.Add(0,90,fixture.Owned))throw new Exception("Sale fixture could not initialize its item.");
+            int other=world.Inventory.Quantity(1);var state=new ShopState(merchant);state.Request(world,new PresentationReceipt(720,0,1),1);
+            var player=new RouteBattlePlayer.ShopSalePlayer(90,fixture.Keep);
+            if(player.Step(state,true)!=null)throw new Exception("Sale player pressed during opening.");
+            for(int frame=0;frame<1000 && !player.Complete && player.Decision=="";frame++)
+            {
+                string? action=player.Step(state,false);if(action==null)continue;
+                int code=action switch{"ui_right"=>0,"ui_down"=>1,"ui_left"=>2,"ui_up"=>3,"ui_accept"=>4,"ui_cancel"=>5,_=>throw new Exception(action)};
+                state.Press(code,world.PartyFrameMask);
+            }
+            int sold=Math.Max(0,fixture.Owned-fixture.Keep);uint expected=(uint)Math.Min(9999999L,fixture.Gold+2000L*sold);
+            if(player.Decision!="" || !player.Complete || state.Page!=ShopPage.Main || world.Inventory.Quantity(90)!=fixture.Owned-sold || world.Gold!=expected || world.Inventory.Quantity(1)!=other)
+                throw new Exception($"Explicit surplus sale diverged: {fixture}, gold={world.Gold}, owned={world.Inventory.Quantity(90)}, page={state.Page}, decision={player.Decision}.");
+            cases++;
+        }
+        {
+            var world=XenoNewGame.Create(disc);world.Gold=225;world.Inventory.Add(0,90,1);world.Inventory.Add(0,1,2);
+            var state=new ShopState(merchant);state.Request(world,new PresentationReceipt(721,0,1),1);state.SelectSaleCategory(0);
+            int other=Array.FindIndex(state.SaleItems,0,state.SaleCount,item=>item!=90);
+            if(other<0)throw new Exception("Sale refusal fixture needs an unrelated native bag item.");
+            state.SaleQuantities[other]=1;var player=new RouteBattlePlayer.ShopSalePlayer(90,0);player.Step(state,false);
+            if(player.Decision=="" || world.Gold!=225 || world.Inventory.Quantity(90)!=1 || state.SaleQuantities[other]!=1)throw new Exception("Sale player accepted or rewrote an unrelated basket.");
+            cases++;
+        }
+        foreach(var plan in new[]{(Item:0,Keep:0),(Item:256,Keep:0),(Item:90,Keep:-1)})
+        {
+            bool refused=false;try{_=new RouteBattlePlayer.ShopSalePlayer(plan.Item,plan.Keep);}catch(ArgumentOutOfRangeException){refused=true;}
+            if(!refused)throw new Exception("Invalid surplus-sale plan was accepted.");cases++;
+        }
+        Console.WriteLine($"XENO_SHOP_SURPLUS_PLAYER cases={cases} item=90 price=2000 exact_stock=1 unrelated_preserved=1 failed=0");
+    }
+
     public static void Run(string image)
     {
         using var disc=XenoDisc.OpenImage(image);var catalogs=DiscMenuCatalogs.For(disc);

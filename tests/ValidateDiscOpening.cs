@@ -45,6 +45,7 @@ public partial class ValidateDiscOpening : Node
             string saveDir = "", inputFile = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
+            int untilDiscChange = 0; bool discBoundaryReached = false;
             // --frames=N [--frames-from=T] [--frames-to=T]: a capture every N ticks of the run (PATH-NN-tTICK.png), in fields,
             // battles and on the map alike, to set beside footage at matching moments.
             int frameEvery = 0, framesFrom = 0, framesTo = int.MaxValue;
@@ -55,7 +56,7 @@ public partial class ValidateDiscOpening : Node
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
-            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0;
+            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0);
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -64,6 +65,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
+                else if (arg.StartsWith("--until-disc-change=", StringComparison.Ordinal)) untilDiscChange = int.Parse(arg[20..]);
                 else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
                 else if (arg.StartsWith("--choices=", StringComparison.Ordinal))
                     foreach (string answer in arg[10..].Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -84,6 +86,12 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
                 else if (arg == "--no-navigate") navigate = false;
                 else if (arg == "--run") run = true;
+                else if (arg.StartsWith("--sell-surplus=", StringComparison.Ordinal))
+                {
+                    var plan = arg[15..].Split(':');
+                    if (plan.Length != 2 || !int.TryParse(plan[0], out sellItem) || !int.TryParse(plan[1], out sellKeep) || sellItem is < 1 or > 255 || sellKeep is < 0 or > 99)
+                        throw new ArgumentException("--sell-surplus=ITEM:KEEP_STOCK requires bag item1..255 and stock0..99.");
+                }
                 else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal))
                 {
                     var plan=arg[14..].Split(':');
@@ -160,7 +168,9 @@ public partial class ValidateDiscOpening : Node
                         walk.Add((parts[0] == "none" ? null : Directions[parts[0]], count));
                     }
             }
-            if ((continueSlot > 0 || route.Exists(step => step.X == SaveStep)) && saveDir == "") throw new ArgumentException("Saves and --continue need --save-dir (the player's own saves are never used).");
+            if (untilDiscChange is < 0 or > 2) throw new ArgumentException("--until-disc-change names disc1 or2;0 disables the endpoint.");
+            if (untilDiscChange > 0) endAfterRoute = true;
+            if ((continueSlot > 0 || untilDiscChange > 0 || route.Exists(step => step.X == SaveStep)) && saveDir == "") throw new ArgumentException("Saves, --continue and disc-change endpoints need --save-dir (the player's own saves are never used).");
             if (continueSlot is < 0 or > TitleLoop.SaveSlots) throw new ArgumentException("--continue names a slot 1.." + TitleLoop.SaveSlots);
             if (saveSlot is < 0 or > TitleLoop.SaveSlots) throw new ArgumentException("--save-slot names a slot 1.." + TitleLoop.SaveSlots);
             if (resumeSave < 0 || resumeSave > 0 && continueSlot == 0) throw new ArgumentException("--resume-save needs --continue and a positive save ordinal.");
@@ -247,6 +257,8 @@ public partial class ValidateDiscOpening : Node
             int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
             var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
                 message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
+            var discSavePlayer = untilDiscChange > 0 ? new DiscSavePlayer(saveSlot > 0 ? saveSlot - 1 : (int?)null, untilDiscChange) : null;
+            string discSaveDescription = "";
             for (int tick = 0; tick < ticks; tick++)
             {
                 inputTick = tick;
@@ -457,12 +469,49 @@ public partial class ValidateDiscOpening : Node
                     if (signature != lastSignature) { lastSignature = signature; quiet = 0; }
                     else if (++quiet == 300) { GD.Print($"DISC_OPENING waiting tick={tick} field={view.FieldId} window={window} {Waits(view)}"); await Capture("waiting"); }
                 }
+                if (discSavePlayer != null)
+                {
+                    bool ownsSaveInput = DiscSavePlayer.OwnsInput(loop);
+                    // The call after the slots close validates the card actually written by the normal UI.
+                    string? action = discSavePlayer.Step(loop);
+                    if (discSavePlayer.Decision != "") throw new InvalidOperationException(discSavePlayer.Decision);
+                    if (discSavePlayer.Description != discSaveDescription)
+                    {
+                        discSaveDescription = discSavePlayer.Description;
+                        GD.Print($"DISC_OPENING disc_save tick={tick} field={loop.FieldId} {discSaveDescription}");
+                    }
+                    if (discSavePlayer.StopAtBoundary)
+                    {
+                        if (routeIndex < route.Count || skipped.Count > 0) throw new InvalidOperationException("The disc boundary arrived before the required route was complete.");
+                        if (held != null) { Press(held, false); held = null; }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        discBoundaryReached = true; routeDoneTick = tick;
+                        GD.Print($"DISC_OPENING route done tick={tick} field={loop.FieldId} progress={loop.Campaign?.Variables.Read(0, false)} disc_boundary={untilDiscChange} slot={discSavePlayer.SavedSlot + 1}");
+                        await Capture("disc-change"); break; // Keep INSERT DISC visible; never confirm insertion here.
+                    }
+                    if (ownsSaveInput)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        jumpWant = false;
+                        if (action != null) Press(action, true);
+                        await Step(loop);
+                        if (action != null) Press(action, false);
+                        continue;
+                    }
+                }
                 if (loop.DiscMenuOpen && !loop.MainMenu.IsOpen)
                 {
+                    var menuField = loop.DiscField;
+                    // A talk point's successful menu is the interaction's receipt. Waiting for sixty more
+                    // field confirm ticks would talk to the same merchant again as soon as its menu closes.
+                    int menuTalkPoint = IsInstanceValid(menuField) && routeIndex < route.Count && arrivedTicks > 0 &&
+                        route[routeIndex].Field == loop.FieldId && route[routeIndex].Talk
+                        ? routeIndex : -1;
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget, sellItem, sellKeep);
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");
@@ -477,6 +526,11 @@ public partial class ValidateDiscOpening : Node
                     menuPlayer.Finish(loop);
                     if (menuPlayer.Decision != "") throw new InvalidOperationException(menuPlayer.Decision);
                     GD.Print($"DISC_OPENING menu end field={loop.FieldId} {menuPlayer.Description}");
+                    if (menuTalkPoint == routeIndex && ReferenceEquals(menuField, loop.DiscField))
+                    {
+                        GD.Print($"DISC_OPENING route reached field={loop.FieldId} point={routeIndex} menu_interaction=complete tick={tick}");
+                        routeIndex++;
+                    }
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     continue;
                 }
@@ -713,7 +767,7 @@ public partial class ValidateDiscOpening : Node
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
                 else if (want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
-                if (endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
+                if (untilDiscChange == 0 && endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
                     if (routeDoneTick < 0) { routeDoneTick = tick; GD.Print($"DISC_OPENING route done tick={tick} field={loop.FieldId} progress={loop.Campaign?.Variables.Read(0, false)}"); }
                     else if (tick - routeDoneTick >= 300) break;
@@ -727,6 +781,7 @@ public partial class ValidateDiscOpening : Node
             if (skipped.Count > 0) GD.Print("DISC_OPENING skipped (analysis only) " + string.Join(" ", System.Linq.Enumerable.Select(skipped, pair => $"{pair.Key}x{pair.Value}")));
             await Capture("end");
             if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+            if (untilDiscChange > 0 && !discBoundaryReached) throw new InvalidOperationException($"The required disc-change boundary {untilDiscChange} was not reached.");
             if (endAfterRoute && (routeDoneTick < 0 || routeIndex < route.Count || skipped.Count > 0))
                 throw new InvalidOperationException($"Route incomplete: reached {routeIndex}/{route.Count} steps; skipped {skipped.Count} opcode kinds.");
             code = 0;

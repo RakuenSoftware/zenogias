@@ -59,4 +59,64 @@ public sealed partial class RouteBattlePlayer
             return null;
         }
     }
+
+    /// <summary>Sell only the surplus of one explicitly selected bag item, leaving the requested stock.
+    /// The merchant's native price and transaction remain authoritative; equipped items are never selected.</summary>
+    public sealed class ShopSalePlayer
+    {
+        public int Item { get; }
+        public int KeepStock { get; }
+        public bool Complete { get; private set; }
+        public string Decision { get; private set; } = "";
+        private int _frames;
+
+        public ShopSalePlayer(int item, int keepStock)
+        {
+            if (item is < 1 or > 255) throw new ArgumentOutOfRangeException(nameof(item), "Choose one ordinary bag item, 1..255.");
+            if (keepStock is < 0 or > 99) throw new ArgumentOutOfRangeException(nameof(keepStock));
+            Item = item; KeepStock = keepStock;
+        }
+
+        public string? Step(ShopState state, bool opening)
+        {
+            if (!state.IsOpen || opening || Complete || Decision != "" || _frames++ % 4 != 0) return null;
+            for (int row = 0; row < state.Basket.Length; row++)
+                if (state.Basket[row] != 0) { Decision = "The sale plan encountered a pending purchase."; return null; }
+            for (int row = 0; row < state.SaleQuantities.Length; row++)
+                if (state.SaleQuantities[row] != 0 && (state.SellingEquipped || row >= state.SaleCount || state.SaleItems[row] != Item))
+                { Decision = "The sale basket contains an item outside the explicit plan."; return null; }
+            if (state.Result is not (ShopResult.None or ShopResult.Ok))
+            { Decision = $"Item sale refused: {state.Result}."; return null; }
+            int surplus = Math.Max(0, state.Campaign!.Inventory.Quantity(Item) - KeepStock);
+            if (surplus == 0)
+            {
+                if (state.SaleTotal != 0) { Decision = "The completed sale plan still has a pending basket."; return null; }
+                if (state.Page == ShopPage.Main) { Complete = true; return null; }
+                return "ui_cancel";
+            }
+            var sale = state.Catalog.Sale(Item);
+            if (!sale.Exists || !sale.Allowed || sale.Price == 0)
+            { Decision = $"Merchant {state.Catalog.Merchant} cannot buy planned item {Item}."; return null; }
+            if (state.Page == ShopPage.Main) return state.Selection == 1 ? "ui_accept" : "ui_down";
+            if (state.Page == ShopPage.Categories) return state.Category == 3 ? "ui_accept" : "ui_down";
+            if (state.Page is ShopPage.Sell or ShopPage.SellConfirm)
+            {
+                if (state.SellingEquipped || state.SaleCategory != 0) { Decision = "The item sale opened an unrelated equipment category."; return null; }
+                int row = Array.IndexOf(state.SaleItems, Item, 0, state.SaleCount);
+                if (row < 0) { Decision = "The planned item is absent from the sale list."; return null; }
+                if (state.Page == ShopPage.Sell)
+                {
+                    int cursor = state.Scroll + state.Cursor;
+                    if (cursor != row) return cursor < row ? "ui_down" : "ui_up";
+                    if (state.SaleQuantities[row] < surplus) return "ui_right";
+                    if (state.SaleQuantities[row] > surplus) return "ui_left";
+                    return "ui_accept";
+                }
+                if (state.SaleQuantities[row] == surplus && state.SaleTotal == checked((uint)surplus * sale.Price))
+                    return state.Confirmation ? "ui_accept" : "ui_left";
+            }
+            Decision = $"Item sale reached an unexpected merchant page: {state.Page}.";
+            return null;
+        }
+    }
 }
