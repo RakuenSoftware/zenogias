@@ -128,6 +128,8 @@ public sealed class BattlingSession
     void Begin(int first, int second, byte rounds, byte level)
     {
         Match=new BattlingMatch(Content,Terrain,first,second,_seed) { Rounds=rounds,Level=level };
+        // 8008509c: each Gear's file brings its HUD icon and name plate into the VRAM.
+        Overlay.GearHud(new BattlingGearFile(first,Program.GearFile(first)),new BattlingGearFile(second,Program.GearFile(second)));
         Script=new BattlingScript(Program,Match); Script.ProgramStart();
         Match.Sequence=()=>Script.EventFrame(Match,_pressed);
         Match.PauseTest=PauseTest;
@@ -136,6 +138,7 @@ public sealed class BattlingSession
     /// <summary>The first round (80085ae8) in the program state the set-up chose.</summary>
     void FirstRound(int program, int palette)
     {
+        _palette=palette;
         Match.StartRound(); Sounds?.Reset();
         Match.Program=program; Match.State.ProgramState=program;
         Match.Traverse();
@@ -162,7 +165,7 @@ public sealed class BattlingSession
                 case BattlingMenuEventKind.Sound: Sounds?.Effect(e.A,VerticalBlanks(Frames)); break;
                 case BattlingMenuEventKind.Help: if (Text!=null) Overlay.Help(e.A,e.B,Text); break;
                 case BattlingMenuEventKind.StopSounds: SoundOutput?.StopAllSounds(); break;
-                case BattlingMenuEventKind.ProgramState: if (!MenuLoop) { Match.Program=e.A; Match.State.ProgramState=e.A; } break;
+                case BattlingMenuEventKind.ProgramState: if (!MenuLoop) Match.Program=e.A; break;
                 case BattlingMenuEventKind.Marks: Match.First.Marks|=(BattlingFighterMarks)e.A; Match.Second.Marks|=(BattlingFighterMarks)e.A; break;
                 case BattlingMenuEventKind.Exit: OptionWord=Menu.OptionWord; Match.Result=0; Finish(); return;
             }
@@ -194,12 +197,54 @@ public sealed class BattlingSession
 
     /// <summary>The frame's draw: the pause menu (program state 0, 800849e0) draws the menu (80080d20) into 80092938; the
     /// presenter shows the layer; then the frame's sound requests.</summary>
-    void Present(bool cut)
+    void Present(bool cut, bool fight=false)
     {
-        if (!MenuLoop && Match.Program==0) Overlay.MenuDraw(Menu);
+        if (!MenuLoop && Match.State.ProgramState==0) PauseDraw();
+        else if (fight) FightDraw();
         Presented?.Invoke(cut);
         PlaySounds();
         Match.State.ClearEvents();
+    }
+
+    int _palette;
+    BattlingArenaColours[]? _colours;
+    int _horizon;
+
+    /// <summary>
+    /// The fight draw 800840cc (program states 1, 4, 7 and 8) as far as 80092938 goes: the HUD 80087068 unless the replay or
+    /// the victory text runs (80084110..80084138) or in practice (whose readout 8007661c is not ported), the printer's
+    /// glyphs and the menu's help lines (80080d20, the glyph count then cleared), the scene's splice (8008ae1c), the draw
+    /// mode, the sky and the clear TILE in the arena's colours.
+    /// </summary>
+    void FightDraw()
+    {
+        var state=Match.State;
+        if (state.ProgramState!=4 && state.ProgramState!=8 && state.GameKind!=4) Overlay.Hud(Match.First,Match.Second,Match.FirstWins,Match.SecondWins,VerticalBlanks(Frames));
+        Overlay.MenuDraw(Menu); Menu.ClearGlyphs();
+        Overlay.Splice();
+        _colours??=Program.ArenaColours(); if (_horizon==0) _horizon=Program.Horizon();
+        Overlay.FrameStart(_colours[_palette],_horizon);
+    }
+
+    /// <summary>800849e0, the pause menu's draw (program state 0): the menu (80080d20) into the scene's entry 1, the splice
+    /// (8008ae1c), the draw mode e1000020 (80086e24); the main loop's clear TILE in the arena's horizon colour.</summary>
+    void PauseDraw()
+    {
+        Overlay.Entry=1; Overlay.MenuDraw(Menu); Overlay.Entry=-1;
+        Overlay.Splice();
+        _colours??=Program.ArenaColours(); if (_horizon==0) _horizon=Program.Horizon();
+        Overlay.PauseStart(_colours[_palette],_horizon);
+    }
+
+    /// <summary>800751c8's announcer at the cursor (0xa0, 0x64), centred (8007ec54); with the tether 80092884 a blank line and
+    /// RUBBER BAND BATTLE (MODE in practice) follow the round and ready lines.</summary>
+    void Announcer()
+    {
+        if (Match.Announcement is not { } line) return;
+        string text=BattlingAnnouncements.Text(line,Match.RoundNumber);
+        bool tethered=Match.State.Tether!=0 && line is BattlingAnnouncement.Round or BattlingAnnouncement.Ready or BattlingAnnouncement.Practice or BattlingAnnouncement.Start;
+        if (tethered) Menu.PrintCentred(0xa0,0x64,text,"",Match.State.GameKind==4?"RUBBER BAND MODE":"RUBBER BAND BATTLE");
+        else Menu.PrintCentred(0xa0,0x64,text);
     }
 
     /// <summary>The frame's sound requests in call order (8008eb4c, 8008eb88, 8008ebd0, 8008ed6c, 80071f8c(0)), the positional
@@ -265,6 +310,8 @@ public sealed class BattlingSession
             Present(false);
             return;
         }
+        // 80085b54..80085b74: the state word 80092790 follows the program state 80092794 at the loop's top.
+        Match.State.ProgramState=Match.Program;
         // 80085b98: the message window's renderer runs every frame of the fight loop, linked into 80092938.
         if (Text!=null) Overlay.Text(Script.Window,Text);
         switch (Match.Program)
@@ -276,8 +323,9 @@ public sealed class BattlingSession
                 break;
             case 1:
                 Match.Frame(samples);
+                Announcer();
                 if (Script.ProgramRequest==BattlingScriptRequests.Leave) { Match.Program=3; break; }
-                Present(false);
+                Present(false,true);
                 break;
             case 7:
                 // 80085c18: the tutorial frame 80071ad0, then the draw; a script's leave request (op 1e) ends it.
@@ -285,16 +333,28 @@ public sealed class BattlingSession
                 Match.State.FrameCounter++;
                 Script.TutorialFrame(Match,samples,_pressed,_repeat,Text,Overlay,Overlay.Buffer);
                 Match.Traverse();
+                Announcer();
                 if (Script.ProgramRequest==3) { Match.Program=3; Script.ProgramRequest=-1; }
-                Present(false);
+                Present(false,true);
                 break;
-            case 2: case 4:
+            case 4:
+                // 80085c5c: the replay step, the orbit camera and the fight draw (no HUD); "REPLAY" blinks at (0x10, 0x10).
+                Match.ReplayFrame(samples);
+                if ((Match.State.FrameCounter&8)!=0) Menu.PrintLeft(0x10,0x10,"REPLAY");
+                Present(false,true);
+                break;
+            case 8:
+                // 80085cac: the victory text; its first frame ends the effects and resets the sound manager (8007a884).
+                if (Match.ReplayTimer==0x95) Sounds?.Reset();
+                Match.VictoryFrame(samples);
+                Menu.PrintCentred(0xa0,0xa0,Match.VictoryLines());
+                Present(false,true);
+                break;
+            case 2:
                 Between();
                 break;
             case 6:
-                // 80072920..8007296c: the winner's circle press leaves; the human winner is player 2 when 800928fc is 1.
-                ushort pressed=Match.HumanWinner==1?samples[0].Second.Pressed:samples[0].First.Pressed;
-                if ((pressed&0x20)!=0) Match.Program=3;
+                ResultFrame(samples);
                 break;
             case 3:
                 // 80085d44: a field launch (launch byte 0) leaves; the program's own menu opens again otherwise (800809d8).
@@ -313,10 +373,59 @@ public sealed class BattlingSession
     void Between()
     {
         int rounds=Match.Rounds;
-        if (rounds!=0 && Match.FirstWins==rounds) { Match.Program=Match.FirstComputer!=0?3:6; return; }
-        if (rounds!=0 && Match.SecondWins==rounds) { Match.Program=Match.SecondComputer!=0?3:6; return; }
+        if (rounds!=0 && Match.FirstWins==rounds) { if (Match.FirstComputer!=0) Match.Program=3; else ResultStart(); return; }
+        if (rounds!=0 && Match.SecondWins==rounds) { if (Match.SecondComputer!=0) Match.Program=3; else ResultStart(); return; }
         // 80085dd4: program state 1, then the round start 80085ae8.
         Match.StartRound(); Sounds?.Reset(); Match.Program=1; Match.State.ProgramState=1; Match.Traverse(); Present(true);
+    }
+
+    /// <summary>[80092614]: the result table's winner; [80092618]: its text shown (bit 0).</summary>
+    BattlingFighter? _resultWinner;
+    int _resultText;
+    /// <summary>The result table draws in the 640 x 218 mode (8008976c(0x280, 0xda)).</summary>
+    public bool WideScreen { get; private set; }
+
+    /// <summary>80083c0c(6) -> 800725b0: the winner (player 2 when it won more rounds), the 640-wide screen, the text shown.
+    /// The winner's model turning in the middle (its clone 8008c2c0 and the spin words +0x14..+0x1e) is not drawn.</summary>
+    void ResultStart()
+    {
+        Match.Program=6;
+        _resultWinner=Match.FirstWins<Match.SecondWins?Match.Second:Match.First;
+        _resultText=1; WideScreen=true;
+    }
+
+    /// <summary>
+    /// 80072858: the winner's circle leaves (800726b4: the 320-wide screen again, scale 0x100, state 3); its select toggles
+    /// the text. The text at scale 0x1c0: WINNER, LEVEL (not for game kinds 2 and 3, whose lines start at 0x9a, else 0x86),
+    /// MATCHES and TIME at x 0x18; at x 0xa8 the winner's name, the level's name, "wins/rounds VS opponent" and the match
+    /// clock 80083ce8 (minutes, seconds, hundredths of the 30 Hz ticks); then 80080d20 links the glyphs.
+    /// </summary>
+    void ResultFrame(Span<BattlingPadSample> samples)
+    {
+        var winner=_resultWinner??Match.First;
+        ushort pressed=Match.HumanWinner==1?samples[0].Second.Pressed:samples[0].First.Pressed;
+        if ((pressed&0x20)!=0)
+        {
+            WideScreen=false; Menu.TextScale=0x100; Menu.ClearGlyphs(); Match.Program=3;
+            Present(false);
+            return;
+        }
+        if ((pressed&1)!=0) _resultText++;
+        if ((_resultText&1)!=0)
+        {
+            int kind=Match.State.GameKind; bool pair=kind is 2 or 3; short y=(short)(pair?0x9a:0x86);
+            Menu.TextScale=0x1c0;
+            var labels=pair?new[] { "WINNER","MATCHES","TIME" }:new[] { "WINNER","LEVEL","MATCHES","TIME" };
+            Menu.PrintLeft(0x18,y,labels);
+            int t=Match.MatchClock; var invariant=System.Globalization.CultureInfo.InvariantCulture;
+            string clock=string.Format(invariant,"{0:00}'{1:00}''{2:00}",t/1800,t%1800/30,t%30*99/30);
+            int wins=winner==Match.First?Match.FirstWins:Match.SecondWins;
+            string matches=string.Format(invariant,"{0}/{1} VS {2}",wins,Match.RoundNumber,winner.Opponent.Body.Gear.Name);
+            var values=pair?new[] { winner.Body.Gear.Name,matches,clock }:new[] { winner.Body.Gear.Name,Menu.LevelName(Match.Level),matches,clock };
+            Menu.PrintLeft(0xa8,y,values);
+        }
+        Overlay.MenuDraw(Menu); Menu.ClearGlyphs();
+        Present(false);
     }
 
     void Finish()

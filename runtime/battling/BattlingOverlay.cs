@@ -20,7 +20,7 @@ namespace Xeno.Battling;
 /// <item>the kernel text windows' lines (80034888) and the tutorial pointer (80071724).</item>
 /// </list>
 /// </summary>
-public sealed class BattlingOverlay : IFieldWindowSink
+public sealed partial class BattlingOverlay : IFieldWindowSink
 {
     public readonly BattlingProgram Program;
     public readonly PsxVram Vram;
@@ -37,15 +37,36 @@ public sealed class BattlingOverlay : IFieldWindowSink
     /// <summary>LoadImage 80044894: the words into the program's VRAM (and the frame's load list).</summary>
     public void Upload(int x, int y, int width, int height, ReadOnlySpan<ushort> words) => Upload(x,y,width,height,words[..(width*height)].ToArray());
 
-    /// <summary>The GPU's order: the scene table first (its entries from the highest down, ClearOTagR), then 80092938's own
-    /// links; within an entry the last linked first (AddPrim).</summary>
+    /// <summary>The GPU's order: 80092938's own links made after the splice (8008ae1c), the scene table (its entries from the
+    /// highest down, ClearOTagR), then 80092938's links made before the splice; within an entry the last linked first
+    /// (AddPrim).</summary>
     public IEnumerable<MenuPacket> Drawn()
+    {
+        int splice=SpliceIndex;
+        for (int index=Links.Count-1;index>=splice;index--) if (Links[index].Entry<0) yield return Links[index].Packet;
+        foreach (var packet in Scene()) yield return packet;
+        for (int index=splice-1;index>=0;index--) if (Links[index].Entry<0) yield return Links[index].Packet;
+    }
+
+    /// <summary>The scene table's 2-D packets (the menu loop's fire and menu), its entries from the highest down.</summary>
+    public IEnumerable<MenuPacket> Scene()
     {
         var entries=new SortedSet<int>(Comparer<int>.Create((a,b)=>b.CompareTo(a)));
         foreach (var (entry,_) in Links) if (entry>=0) entries.Add(entry);
         foreach (int entry in entries)
             for (int index=Links.Count-1;index>=0;index--) if (Links[index].Entry==entry) yield return Links[index].Packet;
-        for (int index=Links.Count-1;index>=0;index--) if (Links[index].Entry<0) yield return Links[index].Packet;
+    }
+
+    /// <summary>80092938's own links made before the splice, in the GPU's order (drawn after the scene).</summary>
+    public IEnumerable<MenuPacket> AfterScene()
+    {
+        for (int index=SpliceIndex-1;index>=0;index--) if (Links[index].Entry<0) yield return Links[index].Packet;
+    }
+
+    /// <summary>80092938's own links made after the splice, in the GPU's order (drawn before the scene).</summary>
+    public IEnumerable<MenuPacket> BeforeScene()
+    {
+        for (int index=Links.Count-1;index>=SpliceIndex;index--) if (Links[index].Entry<0) yield return Links[index].Packet;
     }
     readonly BattlingGlyph[] _glyphs;
     readonly Dictionary<char,int> _lookup;
@@ -87,7 +108,7 @@ public sealed class BattlingOverlay : IFieldWindowSink
     /// <summary>The frame buffer index 800928a0 (toggled by each swap, 80088f24); retail keeps two copies of each packet.</summary>
     public int Buffer;
 
-    public void BeginFrame() { Links.Clear(); Uploads.Clear(); Entry=-1; }
+    public void BeginFrame() { Links.Clear(); Uploads.Clear(); Entry=-1; _splice=-1; }
 
     void Upload(int x, int y, int width, int height, ushort[] words)
     {
@@ -141,6 +162,11 @@ public sealed class BattlingOverlay : IFieldWindowSink
         Entry=2; Fire(0xc0);
         Entry=1; MenuDraw(menu);
         Entry=-1;
+        // 8008ae1c splices the scene's table, 80086e24 links the draw mode e1000020, and the main loop the clear TILE, which
+        // 80081e6c (the screens without an arena) set black over the whole 320 x 218 screen.
+        Splice();
+        Link(new([0xe1000020u]));
+        Link(new([0x60000000u,0,0x140|0xdau<<16]));
     }
 
     /// <summary>80081100(message, line) after its change test (the menu's help event): the message renders into the line's plane (80081094: 80034eac(text, raster,

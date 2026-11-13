@@ -435,16 +435,19 @@ public sealed class BattlingScript
     }
 
     /// <summary>80070808(target, d): the reference moves toward the target, Y compared with the lift added.</summary>
-    void EaseReference(BattlingCamera camera, BattlingVector target, int divisor)
+    void EaseReference(BattlingCamera camera, BattlingVector target, int divisor)=>EaseReference(camera,target,divisor,CameraLift);
+
+    /// <summary>80070808 with the lift 800925f4 given.</summary>
+    public static void EaseReference(BattlingCamera camera, BattlingVector target, int divisor, int lift)
     {
         camera.Reference.X+=Approach(target.X,camera.Reference.X,divisor);
         camera.Reference.Z+=Approach(target.Z,camera.Reference.Z,divisor);
-        camera.Reference.Y+=Approach(target.Y,camera.Reference.Y+CameraLift,divisor);
+        camera.Reference.Y+=Approach(target.Y,camera.Reference.Y+lift,divisor);
     }
 
     /// <summary>800708c4(target, d): the eye's step toward the target, limited by the wall routine 800828f8 (radius
     /// 0x3d00).</summary>
-    static void EaseEye(BattlingCamera camera, BattlingVector target, int divisor, BattlingMatchState state)
+    public static void EaseEye(BattlingCamera camera, BattlingVector target, int divisor, BattlingMatchState state)
     {
         var delta=new BattlingVector(Approach(target.X,camera.Eye.X,divisor),Approach(target.Y,camera.Eye.Y,divisor),Approach(target.Z,camera.Eye.Z,divisor));
         BattlingTerrain.WallSlide(in camera.Eye,ref delta,0x3d00,state.StaleWord);

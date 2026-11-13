@@ -20,7 +20,7 @@ namespace Xeno;
 /// <item>POLY_GT4 as POLY_FT4 with one colour per corner (texel × the corner's colour / 128).</item>
 /// <item>POLY_F4 / POLY_G4: the colour(s), semi-transparent through the current draw mode's blend rate.</item>
 /// <item>LINE_F2 / flat poly-lines: each segment a one-pixel band from its first to its last pixel.</item>
-/// <item>SPRT (64h..67h) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
+/// <item>SPRT (64h..67h; 74h..77h 8 x 8 and 7Ch..7Fh 16 x 16) samples through the draw mode's page and texture window (E2h: texel = (t &amp; ~(mask*8)) |
 /// ((offset &amp; mask)*8) per axis) at its CLUT; semi-transparent texels (STP bit) blend at the page's rate, the others
 /// are drawn opaque. TILE (60h..63h): a rectangle of its colour, semi-transparent through the draw mode's rate.</item>
 /// </list>
@@ -104,7 +104,7 @@ public sealed class MenuFramePresenter : IDisposable
                         [Flat(w[at], semi, mode), Flat(w[at + 2], semi, mode), Flat(w[at + 4], semi, mode), Flat(w[at + 6], semi, mode)], semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at += 8;
                 }
-                else if (code is >= 0x40 and <= 0x43 or >= 0x48 and <= 0x4b)
+                else if (code is >= 0x40 and <= 0x47 or >= 0x48 and <= 0x4f)
                 {
                     // LINE_F2 / a flat poly-line: each segment covers the pixels from its first to its last vertex, both
                     // included; drawn as a one-pixel-wide quad along it.
@@ -113,10 +113,11 @@ public sealed class MenuFramePresenter : IDisposable
                     for (int i = at + 1; i + 1 < end; i++) polygons.Add(Segment(P(i), P(i + 1), colour, semi ? Blend(mode >> 5 & 3) : CanvasItemMaterial.BlendModeEnum.Mix));
                     at = poly ? end + 1 : at + 3;
                 }
-                else if (code is >= 0x64 and <= 0x67)
+                else if (code is >= 0x64 and <= 0x67 or >= 0x74 and <= 0x77 or >= 0x7c and <= 0x7f)
                 {
-                    bool semi = (code & 2) != 0, raw = (code & 1) != 0;
-                    var origin = P(at + 1); int width = (int)(w[at + 3] & 0xffff), height = (int)(w[at + 3] >> 16);
+                    // SPRT of a given size, or of the fixed sizes 8 x 8 (74h..77h) and 16 x 16 (7Ch..7Fh) without the size word.
+                    bool semi = (code & 2) != 0, raw = (code & 1) != 0, fixedSize = code >= 0x74;
+                    var origin = P(at + 1); int width = fixedSize ? (code >= 0x7c ? 16 : 8) : (int)(w[at + 3] & 0xffff), height = fixedSize ? width : (int)(w[at + 3] >> 16);
                     int u = (int)(w[at + 2] & 0xff), v = (int)(w[at + 2] >> 8 & 0xff), clut = (int)(w[at + 2] >> 16);
                     if (width > 0 && height > 0)
                     {
@@ -131,7 +132,7 @@ public sealed class MenuFramePresenter : IDisposable
                             polygons.Add(new(Sprite(mode, window, clut, u, v, width, height, true), corners, uv, [applied, applied, applied, applied], Blend(blend)));
                         }
                     }
-                    at += 4;
+                    at += fixedSize ? 3 : 4;
                 }
                 else if (code is >= 0x60 and <= 0x63)
                 {

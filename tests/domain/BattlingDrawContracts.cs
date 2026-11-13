@@ -62,7 +62,7 @@ public static class BattlingDrawContracts
                     .Select(static c => c[1].GetString()+" "+string.Join(' ',Enumerable.Range(2,c[1].GetString()=="playing"?1:4).Select(i => (int)c[i].GetInt64()))).ToList();
                 if (!retailSounds.SequenceEqual(output.Calls)) throw new Exception($"Battling draw {name} frame {frame} sounds: port [{string.Join(", ",output.Calls)}], retail [{string.Join(", ",retailSounds)}].");
                 soundCalls+=output.Calls.Count; output.Calls.Clear();
-                try { Compare(name,frame,retail,session.Overlay,ref packets,ref words,ref uploads); }
+                try { Compare(name,frame,retail,session.Overlay,!session.MenuLoop,ref packets,ref words,ref uploads); }
                 catch (Exception error) { throw new Exception(error.Message+" Port's printed text: "+string.Concat(session.Menu.Glyphs.Select(static g => g.Code)),error); }
                 frame++; frames++;
             }
@@ -70,17 +70,33 @@ public static class BattlingDrawContracts
         Console.WriteLine($"XENO_BATTLING_DRAW_PASS frames={frames} packets={packets} words={words} uploads={uploads} sound_calls={soundCalls}");
     }
 
-    static void Compare(string scenario, int frame, JsonElement retail, BattlingOverlay overlay, ref int packets, ref int words, ref int uploads)
+    static void Compare(string scenario, int frame, JsonElement retail, BattlingOverlay overlay, bool arena, ref int packets, ref int words, ref int uploads)
     {
-        // Retail's frame: the frame block's clear TILE and E1h, the draw environment's E3h..E5h (DrawOTagEnv), then the layer.
-        var expected=retail.GetProperty("packets").EnumerateArray().Select(static p => p.EnumerateArray().Skip(1).Select(static w => (uint)w.GetInt64()).ToArray()).ToList();
-        int start=expected.FindLastIndex(static p => p[0]>>24 is 0xe3 or 0xe4 or 0xe5)+1;
-        expected=expected.Skip(start).ToList();
-        var port=overlay.Drawn().Select(static p => p.Words).ToList();
-        if (port.Count!=expected.Count) throw new Exception($"Battling draw {scenario} frame {frame}: port {port.Count} packets, retail {expected.Count}: {Describe(port)} / {Describe(expected)}");
-        for (int index=0;index<port.Count;index++)
-            if (!port[index].SequenceEqual(expected[index])) throw new Exception($"Battling draw {scenario} frame {frame} packet {index}: port {string.Join(' ',port[index].Select(static w => w.ToString("x8")))}, retail {string.Join(' ',expected[index].Select(static w => w.ToString("x8")))}");
-        packets+=port.Count; words+=port.Sum(static p => p.Length);
+        var all=retail.GetProperty("packets").EnumerateArray().Select(static p => p.EnumerateArray().Skip(1).Select(static w => (uint)w.GetInt64()).ToArray()).ToList();
+        if (retail.TryGetProperty("entries",out var entryList))
+        {
+            // The oracle names the order-table entry each packet hangs from: -1 the frame's own entry before the scene's table
+            // (80092938's links made after the splice 8008ae1c; the draw environment's E3h..E5h belong to the presentation),
+            // 1.. the scene's table (the 3-D, or the menu loop's fire and menu), 0 the links made before the splice.
+            var entries=entryList.EnumerateArray().Select(static e => e.GetInt32()).ToArray();
+            var before=all.Where((p,i) => entries[i]<0 && p[0]>>24 is not (0xe3 or 0xe4 or 0xe5)).ToList();
+            var table=all.Where((p,i) => entries[i]>=1).ToList();
+            var after=all.Where((p,i) => entries[i]==0).ToList();
+            Same(scenario,frame,"before the scene",overlay.BeforeScene().Select(static p => p.Words).ToList(),before);
+            if (!arena) Same(scenario,frame,"scene table",overlay.Scene().Select(static p => p.Words).ToList(),table);
+            else if (overlay.Scene().Any()) throw new Exception($"Battling draw {scenario} frame {frame}: the port links 2-D packets into the arena's scene table.");
+            Same(scenario,frame,"after the scene",overlay.AfterScene().Select(static p => p.Words).ToList(),after);
+            packets+=before.Count+after.Count+(arena?0:table.Count); words+=before.Sum(static p => p.Length)+after.Sum(static p => p.Length)+(arena?0:table.Sum(static p => p.Length));
+        }
+        else
+        {
+            // An export without entries: the frame block's clear TILE and E1h, the draw environment's E3h..E5h, then the layer.
+            int start=all.FindLastIndex(static p => p[0]>>24 is 0xe3 or 0xe4 or 0xe5)+1;
+            var expected=all.Skip(start).ToList();
+            var port=overlay.Scene().Concat(overlay.AfterScene()).Select(static p => p.Words).ToList();
+            Same(scenario,frame,"layer",port,expected);
+            packets+=port.Count; words+=port.Sum(static p => p.Length);
+        }
         // The layer's loads: the text colours (0x140, 0xff), the fire's colours (0, 0x1fd) and picture (0x140, 0x100), the
         // help strip (0x140, 0x30); the textures' loads at the program start are the pictures' (BattlingTableContracts).
         var loads=retail.GetProperty("uploads").EnumerateArray().Select(static u => u.EnumerateArray().Select(static w => w.GetInt32()).ToArray())
@@ -95,6 +111,13 @@ public static class BattlingDrawContracts
         }
     }
 
+    static void Same(string scenario, int frame, string part, List<uint[]> port, List<uint[]> expected)
+    {
+        if (port.Count!=expected.Count) throw new Exception($"Battling draw {scenario} frame {frame} {part}: port {port.Count} packets, retail {expected.Count}: {Describe(port)} / {Describe(expected)}");
+        for (int index=0;index<port.Count;index++)
+            if (!port[index].SequenceEqual(expected[index])) throw new Exception($"Battling draw {scenario} frame {frame} {part} packet {index}: port {string.Join(' ',port[index].Select(static w => w.ToString("x8")))}, retail {string.Join(' ',expected[index].Select(static w => w.ToString("x8")))}");
+    }
+
     sealed class RecordingSound : IBattlingSoundOutput
     {
         public readonly List<string> Calls=new();
@@ -106,5 +129,5 @@ public static class BattlingDrawContracts
         public int SoundChannels(int sound) { Calls.Add($"playing {sound}"); return 0; }
     }
 
-    static string Describe(List<uint[]> packets)=>string.Join(" ",packets.Select(static p => (p[0]>>24).ToString("x2")+(p.Length>1?"@"+(p[1]&0xffff).ToString("x")+","+(p[1]>>16).ToString("x"):"")));
+    static string Describe(List<uint[]> packets)=>(packets.Count>48?"("+(packets.Count-48)+" more) ":"")+string.Join(" ",packets.TakeLast(48).Select(static p => (p[0]>>24).ToString("x2")+(p.Length>1?"@"+(p[1]&0xffff).ToString("x")+","+(p[1]>>16).ToString("x"):"")));
 }

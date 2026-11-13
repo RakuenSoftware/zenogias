@@ -62,7 +62,10 @@ class Battling(Machine):
         S[0x80031bdc] = self.malloc
         for address in (0x800320e8, 0x80032498, 0x80044534, 0x800445d0, 0x8004b54c, 0x80044c44, 0x80044e9c, 0x80019ca0, 0x8001bd40):
             S[address] = ret()
-        S[0x80044ad8] = self.clear_ot
+        # ClearOTagR 80044ad8: the order tables are remembered (base, entries) so the walk can name the entry each packet
+        # hangs from.
+        self.tables = {}
+        S[0x80044ad8] = self.clear_table
         S[0x80044894] = self.load
         S[0x8004495c] = self.move_image
         S[0x80044764] = self.clear_image
@@ -100,6 +103,9 @@ class Battling(Machine):
         S[0x80028738] = lambda m: m.reg_write(UC_MIPS_REG_V0, len(self.file(self.base + self.a(0))))
         # EnterCriticalSection / ExitCriticalSection (syscalls 1 and 2).
         S[0x800404d4] = S[0x800404e4] = ret(1)
+        # 8004b770 / 8004b7a0: calls through the interrupt driver's table 8005892c (empty on this machine: the bout's set-up
+        # reaches them); nothing the 2-D layer reads.
+        S[0x8004b770] = S[0x8004b7a0] = ret()
         # BIOS table calls (a0h / b0h / c0h): the pad and card drivers' set-up; nothing the 2-D layer reads.
         for address in (0xa0, 0xb0, 0xc0):
             S[address] = ret()
@@ -155,12 +161,23 @@ class Battling(Machine):
         m.mem_write(P(0x800594a4), struct.pack('<HH', word & ~previous, 0))
         m.reg_write(UC_MIPS_REG_V0, 0)
 
+    def clear_table(self, m):
+        self.tables[self.a(0)] = self.a(1)
+        self.clear_ot(m)
+
     def walk(self, head):
-        prims, guard, p = [], 0, head
+        # Each packet: its address, then its words; self.entries: the order-table entry it hangs from (the index in the
+        # largest table passed last, -1 before any table entry).
+        prims, guard, p, entry = [], 0, head, -1
+        self.entries = []
         while True:
+            for base, count in self.tables.items():
+                if base <= p < base + 4 * count and count > 1:
+                    entry = (p - base) // 4
             tag = struct.unpack('<I', self.cpu.mem_read(P(p), 4))[0]
             if tag >> 24:
                 prims.append([p] + list(struct.unpack(f'<{tag >> 24}I', self.cpu.mem_read(P(p + 4), (tag >> 24) * 4))))
+                self.entries.append(entry)
             if tag & 0xffffff == 0xffffff:
                 return prims
             p = 0x80000000 | tag & 0xffffff
@@ -171,7 +188,8 @@ class Battling(Machine):
     def draw(self, m):
         # Each packet: its address, then its words (GPU order).
         seed, counter = struct.unpack('<I', m.mem_read(P(0x8005a1fc), 4))[0], struct.unpack('<I', m.mem_read(P(0x800928e8), 4))[0]
-        self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=self.walk(self.a(0)), uploads=self.uploads))
+        packets = self.walk(self.a(0))
+        self.overlay_frames.append(dict(head=self.a(0), seed=seed, counter=counter, packets=packets, entries=self.entries, uploads=self.uploads))
         self.uploads = []
         self.frames.append(None)
         if len(self.frames) >= len(self.script):
@@ -181,8 +199,8 @@ class Battling(Machine):
 SCENARIOS = {
     # Field 221's tutorial launch (0, 2, WELTALL, TIN ROBO, 0, 0): the lesson list, then the first lesson by circle.
     'tutorial': ([0, 2, 0, 28, 0, 0], [0] * 30 + [0x20] + [0] * 30),
-    # Field 221's first bout (0, 0, WELTALL, STIER, 3, 1): the round start.
-    'bout': ([0, 0, 0, 5, 3, 1], [0] * 40),
+    # Field 221's first bout (0, 0, WELTALL, STIER, 3, 1): the round start, then attacks (square, circle) and a walk.
+    'bout': ([0, 0, 0, 5, 3, 1], [0] * 65 + [0x10, 0] * 5 + [0x1000] * 20 + [0x20, 0] * 5 + [0] * 20),
     # The program's own menu (launch 1): idle, then down twice and back up.
     'menu': ([1, 0, 0, 0, 0, 0], [0] * 20 + [0x4000] + [0] * 6 + [0x4000] + [0] * 6 + [0x1000] + [0] * 10),
 }

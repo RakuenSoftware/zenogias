@@ -303,6 +303,19 @@ public sealed class BattlingMenu
     void Right(string text) { short x=TextX; TextX=(short)(TextX-Width(text)); Print(text); TextX=x; TextY+=0x14; }
     void Shifted(string text, int offset) { short x=TextX; TextX=(short)(TextX-offset); Print(text); TextX=x; TextY+=0x14; }
 
+    /// <summary>8007e894(x, y), then 8007ec54 for each line: text the fight prints through the same printer (the
+    /// announcer of 800751c8, the victory text of 8007ae10).</summary>
+    public void PrintCentred(short x, short y, params string[] lines) { TextX=x; TextY=y; foreach (var line in lines) Centred(line); }
+
+    /// <summary>8007e894(x, y), then 8007ebe0 for each line.</summary>
+    public void PrintLeft(short x, short y, params string[] lines) { TextX=x; TextY=y; foreach (var line in lines) Left(line); }
+
+    /// <summary>The level names 800912f4 (8007f97c).</summary>
+    public string LevelName(int level)=>_levels[level];
+
+    /// <summary>80080d10: the printer's glyph count back to 0 (after 80080d20 linked them).</summary>
+    public void ClearGlyphs() => Glyphs.Clear();
+
     /// <summary>8007ee08: the selected line pulses red (vertical blanks * 20) on green, else white.</summary>
     void Highlight(bool selected)
     {

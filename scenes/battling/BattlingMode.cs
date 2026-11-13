@@ -88,8 +88,10 @@ public sealed partial class BattlingMode : Node3D
     {
         Sync();
         View.ApplyPose(0,Match.First.Body); View.ApplyPose(1,Match.Second.Body);
-        View.ShowScene(!Session.MenuLoop);
-        View.ShowOverlay(Session.Overlay);
+        // The result table (state 6) draws no arena (80085c08 has no 800840cc).
+        View.ShowScene(!Session.MenuLoop && Match.Program!=6 && !Session.WideScreen);
+        View.Projection=Match.ProjectionDistance;
+        View.ShowOverlay(Session.Overlay,Session.WideScreen?0x280:0x140);
         View.Present(cut);
     }
 
