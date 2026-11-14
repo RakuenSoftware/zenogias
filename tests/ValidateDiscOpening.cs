@@ -54,7 +54,7 @@ public partial class ValidateDiscOpening : Node
             int readTicks = 0;
             // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
             // down to the requested row; it never writes the window's answer or any campaign state.
-            var answers = new Queue<int>(); FieldDialogueWindow? answeredWindow = null;
+            var answers = new Queue<int>();
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1;
@@ -567,23 +567,33 @@ public partial class ValidateDiscOpening : Node
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     continue;
                 }
-                // A choice can keep a tutorial in a loop when the first row means "explain again". Select requested answers
-                // with the same pad events as a player, waiting for the newest window's choice cursor to become available.
+                // Own queued choices through their confirm press. Native scripts reuse the same window record for
+                // nested questions, so object identity cannot distinguish a newly opened choice from the previous one.
                 FieldDialogueWindow? choiceWindow = null;
                 if (IsInstanceValid(loop.DiscField))
                     foreach (var candidate in loop.DiscField!.Host.DialogueWindows.Windows)
-                        if (candidate.Closing == 0 && candidate.Choice == 0 && candidate.Transition == 0 && candidate.Age == 0)
+                        if (candidate.Closing == 0 && candidate.Choice == 0 && candidate.Age == 0)
                         { choiceWindow = candidate; break; }
-                if (choiceWindow == null) answeredWindow = null;
-                else if (choiceWindow != answeredWindow && answers.Count > 0)
+                if (choiceWindow != null && answers.Count > 0)
                 {
-                    int answer = answers.Dequeue();
-                    if (answer >= choiceWindow.ChoiceCount) throw new ArgumentException($"Choice row {answer} exceeds {choiceWindow.ChoiceCount} answers in field {loop.FieldId}.");
                     if (held != null) { Press(held, false); held = null; }
+                    confirmAge = 0;
+                    // Suppress general text advancement while the foreground choice is opening.
+                    if (choiceWindow.Transition != 0)
+                    {
+                        await Step(loop);
+                        continue;
+                    }
+                    // Let the native pad reader observe the release before a fresh row-zero confirm.
+                    await Step(loop, 4);
+                    int answer = answers.Peek();
+                    if (answer >= choiceWindow.ChoiceCount) throw new ArgumentException($"Choice row {answer} exceeds {choiceWindow.ChoiceCount} answers in field {loop.FieldId}.");
                     for (int attempts = 0; choiceWindow.ChoiceCursor != answer && attempts < choiceWindow.ChoiceCount; attempts++) await Tap(loop, "ui_down");
                     if (choiceWindow.ChoiceCursor != answer) throw new InvalidOperationException($"Dialogue cursor did not reach row {answer} in field {loop.FieldId}.");
-                    answeredWindow = choiceWindow;
                     GD.Print($"DISC_OPENING choice field={loop.FieldId} row={answer} tick={tick}");
+                    await Tap(loop, "ui_accept");
+                    answers.Dequeue();
+                    continue;
                 }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
                 string? want = null; bool plannedPad = false;
