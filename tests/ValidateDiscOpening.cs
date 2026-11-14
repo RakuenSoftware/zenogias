@@ -56,7 +56,7 @@ public partial class ValidateDiscOpening : Node
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>();
             var answerReadPause = new RouteDialogueReadPause();
-            bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
+            bool run = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -156,6 +156,13 @@ public partial class ValidateDiscOpening : Node
                                 throw new ArgumentException("FIELD:pad:ACTION:TICKS requires 1..36000 ticks.");
                             route.Add((int.Parse(parts[0]), PadStep, 0, false));
                             routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(parts[2]), duration, null); continue;
+                        }
+                        // FIELD:run / FIELD:walk change only the normal Cross preference from this point.
+                        // Explicit heading :run modifiers and precision/hop policies retain their own input ownership.
+                        if (parts[1] is "run" or "walk")
+                        {
+                            if (parts.Length != 2) throw new ArgumentException("Speed intent supports only FIELD:run or FIELD:walk.");
+                            route.Add((int.Parse(parts[0]), SpeedStep, parts[1] == "run" ? 1 : 0, false)); continue;
                         }
                         if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
                         // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
@@ -788,6 +795,12 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING route camera field={field} turns={turns} tick={tick} heading={view?.State.Camera.Heading}");
                         routeIndex++; learnField = -1; continue;
                     }
+                    if (route[routeIndex].Field == field && route[routeIndex].X == SpeedStep)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        run = route[routeIndex].Z != 0;
+                        routeIndex++; GD.Print($"DISC_OPENING route speed {(run ? "run" : "walk")} field={field} tick={tick}"); continue;
+                    }
                     if (route[routeIndex].Field == field && route[routeIndex].X is NavStep or DirectStep)
                     {
                         navigate = route[routeIndex].X == NavStep; NavJump = false; navAim = null; navTick = 0;
@@ -1000,7 +1013,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, PadStep = int.MaxValue - 5, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, PadStep = int.MaxValue - 5, SpeedStep = int.MaxValue - 6, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
