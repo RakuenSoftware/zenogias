@@ -7,6 +7,30 @@ namespace Xeno.Tests;
 
 public sealed partial class RouteBattlePlayer
 {
+    /// <summary>The same ordinary button names for route steps and appended input commands.</summary>
+    internal static string? PadAction(string token)
+    {
+        string? action = null;
+        if (token != "none")
+        {
+            var buttons = new List<string>();
+            foreach (string button in token.Split('+'))
+            {
+                string mapped = button switch
+                {
+                    "up" => "ui_up", "right" => "ui_right", "down" => "ui_down", "left" => "ui_left",
+                    "accept" => "ui_accept", "cancel" => "ui_cancel", "jump" => "field_jump", "menu" => "battle_medium",
+                    "camera_left" => "field_camera_left", "camera_right" => "field_camera_right",
+                    _ => throw new InvalidDataException("Unsupported journal pad action: " + button),
+                };
+                if (buttons.Contains(mapped)) throw new InvalidDataException("Repeated journal button: " + button);
+                buttons.Add(mapped);
+            }
+            action = string.Join('+', buttons);
+        }
+        return action;
+    }
+
     /// <summary>Append-only field/map pad journal: ID ACTION TICKS, one newline-terminated record per command.
     /// IDs increase; durations are 1..36000 applied 60 Hz driver steps. None holds no buttons. '+' combines buttons.
     /// Only input is returned; the existing caller owns Input events, the game clock and route progress.</summary>
@@ -52,24 +76,7 @@ public sealed partial class RouteBattlePlayer
                 if (words.Length != 3 || !int.TryParse(words[0], NumberStyles.None, CultureInfo.InvariantCulture, out int id) || id <= last ||
                     !int.TryParse(words[2], NumberStyles.None, CultureInfo.InvariantCulture, out int ticks) || ticks is < 1 or > 36000)
                     throw new InvalidDataException("Expected increasing ID, pad action and 1..36000 ticks: " + line);
-                string? action = null;
-                if (words[1] != "none")
-                {
-                    var buttons = new List<string>();
-                    foreach (string button in words[1].Split('+'))
-                    {
-                        string mapped = button switch
-                        {
-                            "up" => "ui_up", "right" => "ui_right", "down" => "ui_down", "left" => "ui_left",
-                            "accept" => "ui_accept", "cancel" => "ui_cancel", "jump" => "field_jump", "menu" => "battle_medium",
-                            "camera_left" => "field_camera_left", "camera_right" => "field_camera_right",
-                            _ => throw new InvalidDataException("Unsupported journal pad action: " + button),
-                        };
-                        if (buttons.Contains(mapped)) throw new InvalidDataException("Repeated journal button: " + button);
-                        buttons.Add(mapped);
-                    }
-                    action = string.Join('+', buttons);
-                }
+                string? action = PadAction(words[1]);
                 appended.Add((id, action, ticks)); last = id;
             }
             foreach (var command in appended) _pending.Enqueue(command);
