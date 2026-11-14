@@ -36,6 +36,12 @@ internal sealed class RouteDialogueReadPause
         return !open && nativeFrame < _drainUntil;
     }
 
+    /// <summary>A non-choice label does not take native movement control. Scheduled movement keeps
+    /// its pad until arrival; explicit interactions and any live choice retain dialogue ownership.</summary>
+    public static bool MovementOwnsInput(FieldDialogueWindows windows, bool scheduledMovement,
+        bool nativeControl, bool interactionOwned) =>
+        scheduledMovement && nativeControl && !interactionOwned && !windows.AnyChoosing();
+
     // 0: ordinary advancement; 1: still reading; 2: release and let the stopped page settle.
     public int Observe(FieldDialogueWindow? window)
     {

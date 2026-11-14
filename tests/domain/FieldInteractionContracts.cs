@@ -62,6 +62,16 @@ internal static class FieldInteractionContracts
   Check(!drain.ObserveClosed(windows,14),"close pause blocked a later windowless wait");
   windows.Windows[0].Closing=0;drain.ObserveClosed(windows,15);windows.Windows[0].Closing=-1;drain.ObserveClosed(windows,16);
   Check(!drain.ObserveClosed(new FieldDialogueWindows(),0),"new field inherited close pause");
+  // A free-control label does not steal scheduled movement. Native control, choice and explicit
+  // interaction ownership are independent blockers even when the label itself does not lock control.
+  var labelWindows=new FieldDialogueWindows();var label=labelWindows.Windows[0];label.Closing=0;label.Choice=-1;
+  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"noncontrolling label stopped scheduled movement");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,false,true,false),"ambient dialogue acquired movement ownership");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,false,false),"native hold lost dialogue ownership");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,true),"explicit interaction lost dialogue ownership");
+  label.Choice=0;Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"choice lost dialogue ownership");
+  label.Choice=-1;label.Closing=-1;
+  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"timed movement stopped at popup close");
   // Original instruction handlers: a locked scene may wait for Circle without a window. The route must keep its
   // ordinary ambient scene confirm while withholding fresh Talk attempts until the native slot has ended.
   byte[] waitFile=new byte[0x84+128+12];BitConverter.GetBytes(2).CopyTo(waitFile,0x80);
