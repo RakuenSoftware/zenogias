@@ -57,7 +57,7 @@ public sealed partial class RouteBattlePlayer
         Observe(encounter);
         if (state.Cycle.Requested != _turn || state.Cycle.Slot != _turnSlot) Decide(encounter);
         // A Gear's turn: the Gear page as GearPlayer plays it (attack levels, learned Deathblows, Charge, Booster).
-        if (actor.Mounted) { int mask = GearPlayer.Command(encounter, booster: true, feedback: _gearFeedback); return mask == 0 ? null : Press(Action(mask)); }
+        if (actor.Mounted && _intent != Intent.Escape) { int mask = GearPlayer.Command(encounter, booster: true, feedback: _gearFeedback); return mask == 0 ? null : Press(Action(mask)); }
         var selection = state.Selection;
         if (selection.Stage == BattleSelectionStage.List)
         {
@@ -71,7 +71,7 @@ public sealed partial class RouteBattlePlayer
             if (selection.Target == _wantTarget || _wantTarget < 0 || ++_targetTries > 8) return Press("ui_accept");
             return Press("ui_right");
         }
-        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther => 4, Intent.Escape => 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther => 4, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
@@ -163,6 +163,12 @@ public sealed partial class RouteBattlePlayer
             // refused one gives the opponents a free round, so a nearly won battle is better finished.
             if (_intent == Intent.Attack && actor.Slot == low && share < EscapeShare) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
             if (_intent != Intent.Attack) { _wantTarget = low; _log($"turn {who}: heal slot {low} ({state[low].Hp}/{state[low].MaxHp}) with {(_intent == Intent.HealEther ? "ether" : "item")} #{_wantIndex}"); if (_intent == Intent.HealEther) Ethers++; else Items++; return; }
+        }
+        // The native Gear ring has its own Escape page. Respect the same retreat threshold when it is
+        // enabled; a grey command (formation flag 0x80) retains the normal Gear battle policy.
+        if (actor.Mounted && actor.Slot == low && share < EscapeShare && (actor.CommandTable & 0x80) == 0)
+        {
+            _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return;
         }
         if (actor.Mounted) { _log($"turn {who}: gear page abilities={actor.Character.Abilities0:x4}/{actor.Character.Abilities1:x4}/{actor.Character.Abilities2:x4}/{actor.Character.Abilities3:x4} level={actor.AttackLevel}/{actor.MaxAttackLevel} latched={state.GearTurnLevel} step={state.GearStep} tier={state.GearTier}"); return; }
         // The strongest learned Deathblow the AP allows: its inputs, then the 3-AP input with at least 3 AP left.
