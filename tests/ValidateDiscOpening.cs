@@ -250,6 +250,18 @@ public partial class ValidateDiscOpening : Node
             {
                 // The disc title (field 490): confirm until its script raises the load screen, then New Game there (the
                 // cursor up to it, confirm), as a player does; the run starts once field 4 is entered.
+                // Continue/New Game may request a different installed disc before the title can finish
+                // selection. This startup UI owner is separate from the later terminal save player, whose
+                // stop-at-boundary contract requires its own newly completed matching save receipt.
+                if (loop.DiscChangeOpen)
+                {
+                    Press("ui_accept", false);
+                    await Step(loop, 4);
+                    GD.Print($"DISC_OPENING startup_disc_prompt current={loop.DiscNumber} required={loop.RequiredDisc}");
+                    await Capture("startup-disc-prompt");
+                    await Tap(loop, "ui_accept");
+                    continue;
+                }
                 if (loop.DiscLoadScreenOpen)
                 {
                     screenTicks++;
