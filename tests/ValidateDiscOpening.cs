@@ -711,8 +711,15 @@ public partial class ValidateDiscOpening : Node
                         string? action = command.Action;
                         if (command.Heading is { } heading)
                         {
-                            if (view == null) throw new InvalidOperationException("World-heading steps require a disc field camera.");
-                            action = HeadingButton(view, heading) + (action == null ? "" : "+" + action);
+                            string direction;
+                            if (view != null) direction = HeadingButton(view, heading);
+                            else
+                            {
+                                var worldOwner = loop.WorldMapView?.State?.WorldMap ?? throw new InvalidOperationException("World-heading steps require the live map owner.");
+                                direction = RouteWorldMapHeading.Button(worldOwner.Package.Controls ?? throw new InvalidOperationException("The map has no native control rules."),
+                                    (worldOwner.Camera ?? throw new InvalidOperationException("The map camera has not started.")).Yaw, heading);
+                            }
+                            action = direction + (action == null ? "" : "+" + action);
                         }
                         if (padPoint != routeIndex)
                         {
