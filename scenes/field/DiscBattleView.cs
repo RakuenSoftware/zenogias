@@ -106,6 +106,8 @@ public partial class DiscBattleView : Node3D
     private Xeno.Sound.XenoSound? _sound;
     /// <summary>The battle's starter owns the music (<see cref="BattleHandoff.StarterMusic"/>).</summary>
     private bool _starterMusic;
+    /// <summary>The next queued battle owns the current battle track; its final return restores the original field piece.</summary>
+    internal bool PreserveMusicOnExit { get; set; }
 
     public override void _Ready()
     {
@@ -232,10 +234,9 @@ public partial class DiscBattleView : Node3D
             }
             StartCamera(arena); LoadTimings.Lap("camera");
             StartInterface(disc, enemySet); LoadTimings.Lap("interface");
-            // The battle's sound on the one sound service: entry sounds (8001bbac, entry mode 0 as an encounter starts,
-            // 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
+            // The battle's sound on the one sound service: entry sounds (8001bbac, requested mode 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
             _sound = assets.Sound(disc);
-            _sound.BattleEntry(0); if (!request.StarterMusic) _sound.StartBattleMusic(_sound.BattleMusic); _starterMusic = request.StarterMusic; _sound.EnterBattle();
+            _sound.BattleEntry((int)request.Entry); if (!request.StarterMusic && !loop.DiscBattleMusicContinues) _sound.StartBattleMusic(_sound.BattleMusic); _starterMusic = request.StarterMusic; _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
             Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, Playback, disc);
             // The effect interpreter's tremor (cb, 800c1410) starts the one scene shake (800b3658), as the event's does.
@@ -503,6 +504,6 @@ public partial class DiscBattleView : Node3D
         _assetPictures.Clear(); _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
         Host?.ReleaseEventSet();
-        if (_sound != null) { _sound.LeaveBattle(); if (!_starterMusic) _sound.EndBattleMusic(); _sound = null; }
+        if (_sound != null) { _sound.LeaveBattle(); if (!_starterMusic && !PreserveMusicOnExit) _sound.EndBattleMusic(); _sound = null; }
     }
 }
