@@ -62,6 +62,7 @@ public partial class DiscFieldView : Node3D
             Field.PrepareEnvironment(); LoadTimings.Lap("environment");
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
             State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc));
+            State.Control.Field = loop.FieldWord; // 80078070: retain the saved/destination graphics bits; only archive reads mask them.
             State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
@@ -83,7 +84,6 @@ public partial class DiscFieldView : Node3D
             // screen layer takes the same frame: 320 x 224 pixels shown 320:224 (the layer's 4:3 shape times 15/14).
             Field.DialoguePixelAspect = 320f / 224 / (4f / 3);
             Compass = FieldCompass.Install(Field, document, textures);
-            State.Control.Field = loop.FieldId;
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, file => loop.FieldMovieSource(this, file), sound, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
