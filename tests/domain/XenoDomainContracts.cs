@@ -11,6 +11,25 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        string[] journals = args.Where(static item => item.StartsWith("--validate-input-journal=", StringComparison.Ordinal)).ToArray();
+        if (journals.Length > 0)
+        {
+            try
+            {
+                foreach (string argument in journals)
+                {
+                    string path = argument[25..];
+                    RouteBattlePlayer.InputJournal.ValidateFile(path);
+                    Console.WriteLine("INPUT_JOURNAL_VALIDATED " + path);
+                }
+            }
+            catch (Exception error) when (error is InvalidDataException or IOException or UnauthorizedAccessException or ArgumentException)
+            {
+                Console.Error.WriteLine("INPUT_JOURNAL_INVALID " + error.Message);
+                Environment.ExitCode = 2;
+            }
+            return;
+        }
         FieldVariableAliasContracts.Run();
         if (args.Contains("--surface-observer")) SurfaceObservationContracts.Run();
         FieldPartySpriteBankContracts.Run();

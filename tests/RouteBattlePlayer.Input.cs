@@ -36,6 +36,16 @@ public sealed partial class RouteBattlePlayer
     /// Only input is returned; the existing caller owns Input events, the game clock and route progress.</summary>
     public sealed class InputJournal(string path, Action<string> log)
     {
+        /// <summary>Read-only preflight for a complete upload. Uses the live journal's parser without
+        /// applying input or advancing its clock; unfinished records are rejected before transport.</summary>
+        public static void ValidateFile(string path)
+        {
+            string text = File.ReadAllText(path);
+            if (text.Length > 0 && !text.EndsWith('\n'))
+                throw new InvalidDataException("A complete input journal must end with a newline: " + path);
+            new InputJournal(path, _ => { }).Accept(text);
+        }
+
         private readonly Queue<(int Id, string? Action, int Ticks)> _pending = new();
         private string _prefix = "";
         private bool _seen;
@@ -63,7 +73,12 @@ public sealed partial class RouteBattlePlayer
                 if (_seen) throw new InvalidDataException("Input journal was removed after opening: " + path);
                 return;
             }
-            string text = File.ReadAllText(path); _seen = true;
+            Accept(File.ReadAllText(path));
+        }
+
+        private void Accept(string text)
+        {
+            _seen = true;
             if (!text.StartsWith(_prefix, StringComparison.Ordinal)) throw new InvalidDataException("Input journal must only be appended; its accepted prefix changed: " + path);
             int end = text.LastIndexOf('\n') + 1;
             if (end <= _prefix.Length) return;

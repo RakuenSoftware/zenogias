@@ -91,6 +91,20 @@ internal static class InputJournalContracts
                 for (int i = 0; i < 36000; i++) Frame(j, true, null, "maximum legal duration");
                 Frame(j, false, null, "max exact completion");
             }
+            {
+                var (file, j, _) = New("1 up+jump 68\n2 none 120\n");
+                byte[] before = File.ReadAllBytes(file);
+                J.ValidateFile(file);
+                Check(before.AsSpan().SequenceEqual(File.ReadAllBytes(file)), "preflight leaves journal bytes unchanged");
+                Frame(j, true, "ui_up+field_jump", "preflight does not apply or consume input");
+                foreach (string invalid in new[] { "1 up 2\n2 up+field_jump 68\n", "1 up+jump 68" })
+                {
+                    File.WriteAllText(file, invalid);
+                    try { J.ValidateFile(file); throw new Exception("Preflight accepted invalid upload"); }
+                    catch (InvalidDataException) { checks++; }
+                    Check(File.ReadAllText(file) == invalid, "failed preflight leaves upload unchanged");
+                }
+            }
             Console.WriteLine($"XENO_INPUT_JOURNAL_CONTRACTS cases={cases} checks={checks} failed=0");
         }
         finally { if (Directory.Exists(root)) Directory.Delete(root, true); }
