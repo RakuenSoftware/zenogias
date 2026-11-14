@@ -49,6 +49,7 @@ public static class FieldMenuDispatch
             // 80079f88: +0x2320 = the record's +0x1984 (variable 0x54 of the loaded save).
             if ((menus.ResumeField & 0x3fff) < 0x400) menus.ResumeEntry = (menus.RecordVariable?.Invoke(0x54) ?? host.RecordVariables.Read(0x54, false)) & 0xffff;
         }
+        host.RestorePartySpriteBanks(request == FieldMenus.PartyOrganization); // menu modules overwrite the native buffers; this also retires raw alias writes
         if (request == FieldMenus.PartyOrganization)                                                    // 8007a308
         {
             // 8001b044 / 8001b3a8 reload the party's banks (drawings are decoded per field here); 800adbec = 0 leaves for
@@ -59,8 +60,7 @@ public static class FieldMenuDispatch
         else
         {
             // 8007a370: the three party slots' sprite files (8006fabc[slot] + 5) are read back into their buffers
-            // (8005a414[slot], 80032eb4): the menu module's load overwrote them. The disc path decodes the party's drawings
-            // from the field's own files and the menu never evicts them, so they are already what the reload restores.
+            // (8005a414[slot], 80032eb4): RestorePartySpriteBanks above restores those original asset bytes.
             vm.Rerun();                                                                                 // 8007a3ec
         }
         menus.Served();                                                                                 // 8007a400..8007a414

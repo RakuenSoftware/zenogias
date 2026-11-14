@@ -18,9 +18,7 @@ public sealed partial class XenoFieldHost
     public void LeaveParty(int slot)
     {
         if (!World.LeaveParty(World.PartyIdentity(slot))) throw new InvalidOperationException($"fe 19: party slot {slot} has no member to leave.");
-        var drawings = Field.PartyDrawings;
-        for (int index = slot; index < 2; index++) drawings[index] = drawings[index + 1];
-        drawings[2] = 0xff;
+        Field.PartySpriteBanks.RemoveSlot(slot, PartyBankReplaced);
     }
     /// <summary>fe 4e: the actor's file (fe 4a / fe 4b) is dropped.</summary>
     public void FreeActorFile(int actor) { _actorFiles.Remove(actor); BoundActorFiles.Remove(actor); AlternateSet(actor); }

@@ -76,6 +76,7 @@ public partial class TitleLoop : Node
     public void ReturnToTitle()
     {
         CloseSaveSlots();
+        FieldPartySpriteBanks.Retire();
         Campaign=null; DropFieldChange(); _discBattlingField=null; ActiveBattling=null;
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
@@ -124,6 +125,9 @@ public partial class TitleLoop : Node
         }
     }
 
+    /// <summary>Transient party sprite buffers owned by the current field module, retained across its field scenes.</summary>
+    public Field.FieldPartySpriteBanks FieldPartySpriteBanks { get; } = new();
+
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
         _fieldWord = id & 0xffff;
@@ -135,6 +139,7 @@ public partial class TitleLoop : Node
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
             return;
         }
+        FieldPartySpriteBanks.Retire();
         // The world map is the one world-map owner's (WorldMapView, WorldMapTasks).
         _worldMapArrival = worldMap;
         _worldMapRecord = worldMap is { } cut && (cut.Mode & 0x7fff) >= 8 ? _assets.WorldMapProgram(WorldMapDisc).MapRecord(cut.Mode, Campaign?.Variables.Read(0, false) ?? 0) : null;

@@ -30,6 +30,7 @@ public partial class TitleLoop
     private void StartDiscTitle()
     {
         bool powerOn = _startupAction == "boot"; _startupAction = "boot";
+        FieldPartySpriteBanks.Retire();
         Campaign = null;
         if (powerOn)
         {
@@ -79,6 +80,7 @@ public partial class TitleLoop
             switch (mode & 0x7f)
             {
                 case 1:
+                    FieldPartySpriteBanks.Retire();
                     if (world.Resume.Field < 0 || world.Resume.Entry < 0) throw new InvalidOperationException("The save record has no resume field.");
                     ChangeField(world.Resume.Field, world.Resume.Entry);
                     break;
