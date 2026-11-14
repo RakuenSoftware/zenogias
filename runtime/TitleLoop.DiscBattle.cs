@@ -36,6 +36,7 @@ public partial class TitleLoop
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
         if (map) _discSuspendedMap = (WorldMapView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+        _fieldWord = FieldWord;
         DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
         _ = EnterDiscBattle(request, retain);
     }
@@ -128,6 +129,7 @@ public partial class TitleLoop
             _discSuspendedField = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
+            _fieldWord = saved.View.State.Control.Field;
             DiscField = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }
@@ -153,6 +155,7 @@ public partial class TitleLoop
             if (ActiveBattling != null || _discBattlingField != null || DiscBattleRequest != null) throw new InvalidOperationException("The Battling program cannot start while a bout or a battle is active.");
             world.Resume.StoreLeaving(view.Interpreter.RecordEntryCopy, view.Host.Sound.RequestedMusic);   // 80079644..80079658: the record's +0x1932
             _discBattlingField = (view, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+            _fieldWord = view.State.Control.Field;
             DiscField = null; WorldMapView = null; ActiveBattling = request; SceneTickAccumulator = 0; Paused = true;
             _ = EnterBattling();
         }
@@ -172,6 +175,7 @@ public partial class TitleLoop
             _discBattlingField = null; ActiveBattling = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
+            _fieldWord = saved.View.State.Control.Field;
             DiscField = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }
