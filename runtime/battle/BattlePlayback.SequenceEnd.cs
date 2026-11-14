@@ -24,6 +24,8 @@ namespace Xeno.Battle;
 public sealed partial class BattlePlayback
 {
     private int _closeStep;
+    // Successful ff/fe close is performed once while the driver continues waiting for counted effects.
+    private bool _sequenceClosed;
     private bool _closeReturned;
     private readonly List<BattleEffectTask> _falling = new();
 
