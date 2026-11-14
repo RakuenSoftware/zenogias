@@ -21,6 +21,31 @@ public sealed partial class BattleEncounter
         var actor=State[State.Cycle.Slot];int learned=actor.Mounted?actor.Character.Abilities3:actor.Character.Abilities1;
         return (learned&(0x8000>>ability))!=0 && actor.Character.Ep>=technique.Cost;
     }
+    /// <summary>Whether the installed record uses the supported Ether HP-damage calculation. This reads command
+    /// metadata only; targeting and committing the ability still belong to the normal list input path.</summary>
+    public bool TechniqueDealsEtherDamage(int ability) => TechniqueOperation(ability, damage: true);
+    /// <summary>Whether the installed record restores HP, rather than merely allowing a party target.</summary>
+    public bool TechniqueRestoresHp(int ability) => TechniqueOperation(ability, damage: false);
+    private bool TechniqueOperation(int ability, bool damage)
+    {
+        if ((uint)ability >= Techniques.Length || Techniques[ability] is not { } technique) return false;
+        var actor = State[State.Cycle.Slot];
+        AttackProfile? profile = null;
+        foreach (var candidate in _calculate[actor.Slot].Profiles ?? [])
+            if (candidate.Character == -1) { profile = candidate; break; }
+            else if (candidate.Character == actor.Character.Id && candidate.Gear == (actor.Mounted ? actor.Character.Gear.Id : -1)) profile = candidate;
+        if (profile == null || (uint)technique.Record >= profile.Records.Length || profile.Records[technique.Record] is not { } targets) return false;
+        foreach (var commands in targets)
+            if (commands != null)
+                foreach (var step in commands)
+                {
+                    var command = step.Command;
+                    if (!damage && command.Operation == CombatOperation.Healing) return true;
+                    if (damage && command.Operation == CombatOperation.Physical && (command.AttackFlags & 0x100) != 0 &&
+                        command.PowerMode == 1 && command.DefenceMode == 1) return true;
+                }
+        return false;
+    }
     public bool OpenTechniques()
     {
         if(!PlayerCanAct || !State.Controls.Ready || !State.Controls.TechniqueCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x20)!=0)return false;
