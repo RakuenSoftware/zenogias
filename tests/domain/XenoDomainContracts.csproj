@@ -126,6 +126,7 @@
     <Compile Include="DamageContracts.cs" />
     <Compile Include="EntryContracts.cs" />
     <Compile Include="BattleClosingContracts.cs" />
+    <Compile Include="BattleEndAnimationContracts.cs" />
     <Compile Include="BattleChainContracts.cs" />
     <Compile Include="EscortContracts.cs" />
     <Compile Include="EnemyDecisionContracts.cs" />

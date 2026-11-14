@@ -112,8 +112,8 @@ public sealed partial class BattleEventInterpreter
         // ---- the battle and the field ------------------------------------------------------------------------------
         // 801e746c: 800c3d44 = 1 and the halt byte +0x800 = 1; the routine continues.
         On(0x20, static ev => { ev.State.Halt(); return 1; });
-        // 801e748c: 800d2d50 = 1 (battle end returns 1, 800715a0).
-        On(0x21, static ev => { ev.EndResultOne = true; return 1; });
+        // 801e748c: 800d2d50 = 1 (800715a0 selects no party end animations; no outcome or reward write).
+        On(0x21, static ev => { ev.State.SkipEndAnimations = true; return 1; });
         // 801e74a0: +0x801 = 2: this pass ends the call.
         On(0x22, static ev => { ev.ReturnCounter = 2; return 1; });
         // 801e74b8: 800d2fc4 = 1, the halt byte and the battle end byte 800c48ea = 1.

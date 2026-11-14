@@ -19,6 +19,8 @@ public sealed class BattleCinematicState
     public bool HaltedByScript { get; private set; }
     /// <summary>800c3d5c (OP25): a defeat returns result 3 to the field instead of ending the game.</summary>
     public bool ScriptedDefeat;
+    /// <summary>800d2d50 (OP21): selector 1 at 800715a0 skips the party's end animations; outcomes and rewards are unchanged.</summary>
+    public bool SkipEndAnimations;
     /// <summary>800d2fc4 (OP37, 801e74b8): the event ended the battle; the result program awards and shows nothing.</summary>
     public bool EndRequested { get; private set; }
     public BattleClosing Closing;

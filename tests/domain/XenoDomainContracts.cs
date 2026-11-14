@@ -13,6 +13,7 @@ internal static class XenoDomainContracts
     {
         if (args.Contains("--field-trigger-navigation")) FieldTriggerNavigationContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..]);
         if (args.Contains("--input-journal-contracts")) InputJournalContracts.Run();
+        if (args.Contains("--battle-end-animation-contracts")) BattleEndAnimationContracts.Run(args.FirstOrDefault(static item=>item.StartsWith("--disc-image=",StringComparison.Ordinal))?[13..]??throw new ArgumentException("--battle-end-animation-contracts needs --disc-image=PATH."));
         if (args.Contains("--shop-medicine-player")) ShopPlayerContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--shop-medicine-player needs --disc-image=<disc1.bin>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--resident-pictures=", StringComparison.Ordinal)))
             ResidentPicturesContracts.Run(argument[20..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--resident-pictures needs --disc-image=<disc1.bin>."));
@@ -183,6 +184,7 @@ internal static class XenoDomainContracts
 
         foreach (string file in args)
         {
+            if(file=="--battle-end-animation-contracts")continue;
             if(file.StartsWith("--gear-equipment=",StringComparison.Ordinal)) { GearEquipmentContracts.Run(file[17..]);continue; }
             // Every other option was served above; a bare path is a readiness, result or damage fixture.
             if(file.StartsWith("--",StringComparison.Ordinal))continue;
