@@ -93,11 +93,16 @@ public sealed partial class SpriteBank
     public sbyte S8(int at) => (sbyte)U8(at);
     private InvalidDataException Outside(int at, int size) => new($"Sprite bank read of {size} bytes at 0x{at:x} is outside the bank (0x{Data.Length:x} bytes).");
 
-    /// <summary>Offset of animation <paramref name="animation"/>'s header.</summary>
+    /// <summary>800245d8 reads the raw table word, including entries beyond the declared enumeration count
+    /// (field material 0x200000 requests animation 6 on sets declaring only 5). Reads remain bounded by this bank.</summary>
     public int AnimationHeader(int animation)
     {
-        if ((uint)animation >= (uint)AnimationCount) throw new ArgumentOutOfRangeException(nameof(animation), $"Sprite animation {animation} is outside the bank's {AnimationCount}.");
-        return AnimationTable + U16(AnimationTable + 2 + animation * 2);
+        if (animation < 0) throw new ArgumentOutOfRangeException(nameof(animation));
+        long entry = (long)AnimationTable + 2 + (long)animation * 2;
+        if (entry > Data.Length - 2) throw new InvalidDataException($"Sprite animation table entry {animation} is outside the bank (0x{Data.Length:x} bytes).");
+        int header = AnimationTable + U16((int)entry);
+        if (header > Data.Length - 6) throw Outside(header, 6);
+        return header;
     }
 
     /// <summary>Colour <paramref name="index"/> of palette <paramref name="palette"/> in variant <paramref name="variant"/> (a variant is PaletteCount palettes further).</summary>

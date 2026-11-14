@@ -17,6 +17,21 @@ internal static class AnimationStartCases
         using var document = JsonDocument.Parse(System.IO.File.ReadAllBytes(path));
         var primary = new SpriteBank(Convert.FromHexString(document.RootElement.GetProperty("primary").GetString()!));
         var alternateBank = new SpriteBank(Convert.FromHexString(document.RootElement.GetProperty("alternate").GetString()!));
+        // Native lookup is not count-bounded, but the decoder must never read outside its owned blob.
+        void Reject(Action action)
+        {
+            try { action(); }
+            catch (ArgumentOutOfRangeException) { return; }
+            catch (System.IO.InvalidDataException) { return; }
+            throw new Exception("Animation lookup accepted an out-of-bank read.");
+        }
+        Reject(() => primary.AnimationHeader(-1));
+        Reject(() => primary.AnimationHeader(int.MaxValue));
+        Reject(() => primary.AnimationHeader((primary.Data.Length - primary.AnimationTable - 2) / 2 + 1));
+        var invalidHeaderData = (byte[])primary.Data.Clone();
+        invalidHeaderData[primary.AnimationTable + 2] = 0xff;
+        invalidHeaderData[primary.AnimationTable + 3] = 0xff;
+        Reject(() => new SpriteBank(invalidHeaderData).AnimationHeader(0));
         int cases = 0, failed = 0, negative = 0;
         foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
@@ -26,11 +41,26 @@ internal static class AnimationStartCases
             var task = new BattleEffectTask { Name = "case", Primary = primary, Alternate = hasAlternate ? alternateBank : null };
             Convert.FromHexString(item.GetProperty("record").GetString()!).CopyTo(task.Record, 0);
             task.Attached = item.GetProperty("attached").GetString() == "alternate" ? alternateBank : primary;
+            if (item.TryGetProperty("aliases", out var aliases)) task.AliasTable = aliases.GetInt32();
             task.Animations = n => n >= 0 ? (primary.Data, primary.AnimationHeader(n)) : (alternateBank.Data, alternateBank.AnimationHeader(~n));
             var vm = new BattleEffectVm(new RetailCases.Host(0)) { OverlayStep = false, FrameSkip = 1 };
             string problem = "";
             try { vm.StartAnimation(task, animation); }
             catch (BattleEffectException error) { problem = error.Message; }
+            if (problem == "" && item.TryGetProperty("replacement", out var replacement) && replacement.ValueKind == JsonValueKind.Number)
+                vm.StartAnimation(task, replacement.GetInt32());
+            if (problem == "" && item.TryGetProperty("ticks", out var ticks))
+            {
+                foreach (var tick in ticks.EnumerateArray())
+                {
+                    if (tick.GetProperty("error").ValueKind == JsonValueKind.String) throw new Exception("Native animation tick failed: " + tick.GetProperty("error"));
+                    vm.Tick(task);
+                    var record = (byte[])task.Record.Clone();
+                    foreach (int pointer in Pointers) Array.Clear(record, pointer, 4);
+                    if (!record.SequenceEqual(Convert.FromHexString(tick.GetProperty("after").GetString()!)) || task.Cursor != tick.GetProperty("cursor").GetInt32())
+                    { problem = "native first-eight sprite ticks differ"; break; }
+                }
+            }
             if (problem == "")
             {
                 foreach (int pointer in Pointers) for (int b = 0; b < 4; b++) task.Record[pointer + b] = 0;

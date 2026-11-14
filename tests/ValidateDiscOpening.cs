@@ -676,7 +676,7 @@ public partial class ValidateDiscOpening : Node
                             for (int gz = cz - 1024; gz <= cz + 1024; gz += 16)
                             {
                                 bool on; int t;
-                                try { on = mv.Interpreter.ModelSurface(a, gx, gz, out t, out _); } catch { on = false; t = 0; }
+                                try { on = mv.Interpreter.ModelSurface(a, gx, gz, out t, out _, recordScratch: false); } catch { on = false; t = 0; }
                                 if (!on) continue;
                                 hits++; minX = Math.Min(minX, gx); maxX = Math.Max(maxX, gx); minZ = Math.Min(minZ, gz); maxZ = Math.Max(maxZ, gz); lo = Math.Min(lo, t); hi = Math.Max(hi, t);
                                 if (gx % 64 == 0 && gz % 64 == 0) cells.Add($"{gx},{gz},{t}");
