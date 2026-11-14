@@ -29,6 +29,36 @@ public partial class FieldNavigationWindowViewContracts : Node
         if (_loop.Failure != "") throw new InvalidOperationException(_loop.Failure);
     }
 
+    private async Task StoryWindow(DiscFieldView view, bool baseline)
+    {
+        var reader = new RouteDialogueReadPause();
+        bool sawScriptOwned = false;
+        int confirmAge = 0;
+        for (int frame = 0; frame < 1800; frame++)
+        {
+            var foreground = view.Host.DialogueWindows.Windows.FirstOrDefault(w => w.Closing == 0 && w.Age == 0);
+            bool movement = RouteDialogueReadPause.MovementOwnsInput(view.Host.DialogueWindows,
+                true, !view.Host.PlayerControlHeld, false, baseline || view.Host.PlayerControlTicked);
+            if (foreground != null && !view.Host.PlayerControlHeld && !view.Host.PlayerControlTicked)
+            {
+                if (!sawScriptOwned)
+                    GD.Print($"NAV_STORY_WINDOW tick={_tick} owner={foreground.Owner} anchor={foreground.Actor} flags={foreground.Flags:x} independent={foreground.Independent} control_ticked={view.Host.PlayerControlTicked}");
+                sawScriptOwned = true;
+            }
+            if (view.Interpreter.Get(0) == 67 && view.Host.PlayerControlTicked && !view.Host.WindowsOpen) break;
+            bool draining = reader.ObserveClosed(view.Host.DialogueWindows, view.Host.DialogueFrames);
+            if (draining && !movement) { confirmAge = 0; await Step(null); continue; }
+            string? action = movement ? "ui_up" : null;
+            if (!movement && ++confirmAge % 12 < RouteBattlePlayer.Tap) action = "ui_accept";
+            await Step(action);
+        }
+        await Step(null);
+        bool finished = view.Interpreter.Get(0) == 67 && view.Host.PlayerControlTicked && !view.Host.WindowsOpen;
+        if (!sawScriptOwned || (baseline ? finished : !finished))
+            throw new InvalidOperationException($"Original automatic story: finished={finished}, script_window={sawScriptOwned}, GP={view.Interpreter.Get(0)}.");
+        GD.Print($"NAV_STORY_PASS baseline={baseline} gp={view.Interpreter.Get(0)} control_ticked={view.Host.PlayerControlTicked} window={view.Host.WindowsOpen}");
+    }
+
     public override async void _Ready()
     {
         await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
@@ -39,17 +69,32 @@ public partial class FieldNavigationWindowViewContracts : Node
             string[] args = OS.GetCmdlineUserArgs();
             bool baseline = args.Contains("--baseline");
             bool timed = args.Contains("--timed");
+            bool story = args.Contains("--story");
             string card = args.Single(a => a.StartsWith("--world-card="))[13..];
             byte[] before = File.ReadAllBytes(card);
             _loop = GetNode<TitleLoop>("/root/TitleLoop");
             _loop.SetPhysicsProcess(false);
             _loop.Campaign = TitleLoop.ReadCard(before, DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
-            _loop.Campaign.Variables.Write(0, 62); // Explicit initial analysis context only.
-            _loop.ChangeField(101, 1);
+            _loop.Campaign.Variables.Write(0, story ? 66 : 62); // Explicit initial analysis context only.
+            if (story)
+            {
+                _loop.Campaign.LeaveParty(0); _loop.Campaign.LeaveParty(2); _loop.Campaign.JoinParty(3);
+                _loop.Campaign.Variables.Write(0x82, 0x306b);
+                _loop.Campaign.Variables.Write(0x84, 3);
+            }
+            _loop.ChangeField(story ? 105 : 101, story ? 0 : 1);
             for (int frame = 0; frame < 1200 && (!IsInstanceValid(_loop.DiscField) || _loop.DiscField!.Host.SceneData == null); frame++)
                 await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
-            var view = _loop.DiscField ?? throw new InvalidOperationException("No native street view.");
+            var view = _loop.DiscField ?? throw new InvalidOperationException("No native field view.");
             for (int frame = 0; frame < 120; frame++) await Step(null);
+            if (story)
+            {
+                await StoryWindow(view, baseline);
+                if (!before.AsSpan().SequenceEqual(File.ReadAllBytes(card))) throw new InvalidOperationException("Source card changed.");
+                GD.Print("NAV_STORY_CARD_UNCHANGED");
+                GetTree().Quit(0);
+                return;
+            }
             bool reached = false, movedWithLabel = false;
             int confirmAge = 0, applied = 0;
             var ways = new Dictionary<string, (double X, double Z)>();
@@ -63,7 +108,7 @@ public partial class FieldNavigationWindowViewContracts : Node
                     GD.Print($"NAV_WINDOW_GOAL tick={_tick} at={position.Integer} windows={view.Host.WindowsOpen}");
                 reached |= inGoal;
                 bool movement = RouteDialogueReadPause.MovementOwnsInput(view.Host.DialogueWindows,
-                    timed || !reached, view.State.Control.PlayerHold == 0, false);
+                    timed || !reached, view.State.Control.PlayerHold == 0, false, view.Host.PlayerControlTicked);
                 if (baseline) movement &= !view.Host.WindowsOpen;
                 string? action = null;
                 if (movement)
@@ -75,7 +120,7 @@ public partial class FieldNavigationWindowViewContracts : Node
                 }
                 else if (++confirmAge % 12 < RouteBattlePlayer.Tap) action = "ui_accept";
                 if (frame % 120 == 0)
-                    GD.Print($"NAV_WINDOW_FRAME tick={_tick} at={position.Integer} hold={view.State.Control.PlayerHold} window={view.Host.WindowsOpen} movement={movement} action={action ?? "none"}");
+                    GD.Print($"NAV_WINDOW_FRAME tick={_tick} at={position.Integer} hold={view.State.Control.PlayerHold} control_ticked={view.Host.PlayerControlTicked} window={view.Host.WindowsOpen} movement={movement} action={action ?? "none"}");
                 await Step(action);
             }
             await Step(null);

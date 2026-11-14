@@ -250,6 +250,18 @@ public partial class ValidateDiscOpening : Node
             {
                 // The disc title (field 490): confirm until its script raises the load screen, then New Game there (the
                 // cursor up to it, confirm), as a player does; the run starts once field 4 is entered.
+                // Continue/New Game may request a different installed disc before the title can finish
+                // selection. This startup UI owner is separate from the later terminal save player, whose
+                // stop-at-boundary contract requires its own newly completed matching save receipt.
+                if (loop.DiscChangeOpen)
+                {
+                    Press("ui_accept", false);
+                    await Step(loop, 4);
+                    GD.Print($"DISC_OPENING startup_disc_prompt current={loop.DiscNumber} required={loop.RequiredDisc}");
+                    await Capture("startup-disc-prompt");
+                    await Tap(loop, "ui_accept");
+                    continue;
+                }
                 if (loop.DiscLoadScreenOpen)
                 {
                     screenTicks++;
@@ -412,7 +424,7 @@ public partial class ValidateDiscOpening : Node
                             view.Host.TryActorPosition(traced, out var tp);
                             string spritePrimary = view.Host.SpriteTask(traced)?.Primary is { } bank ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bank.Data)).ToLowerInvariant() : "none";
                             string mountedSlots = string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, 3), slot => loop.Campaign?.PartyRecord(slot)?.Mounted == true ? 1 : 0));
-                            GD.Print($"DISC_OPENING trace tick={tick} field_word={view.State.Control.Field:x4} hold={view.State.Control.PlayerHold} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing_metadata={w.Drawing.BankMember:x}/{w.DrawnAsMember} sprite_primary={spritePrimary} mounted_slots=[{mountedSlots}] party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                            GD.Print($"DISC_OPENING trace tick={tick} field_word={view.State.Control.Field:x4} hold={view.State.Control.PlayerHold} control_ticked={view.Host.PlayerControlTicked} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing_metadata={w.Drawing.BankMember:x}/{w.DrawnAsMember} sprite_primary={spritePrimary} mounted_slots=[{mountedSlots}] party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
                         }
                 }
                 if (queued)
@@ -468,6 +480,7 @@ public partial class ValidateDiscOpening : Node
                 {
                     if (held != null) { Press(held, false); held = null; }
                     bool saving = routeIndex < route.Count && route[routeIndex].Field == loop.FieldId && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].Field == loop.FieldId && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
+                    saving = RouteFieldInteraction.ShouldSaveMenu(saving, loop.MainMenu.State.RequestMode);
                     if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
                     if (route[routeIndex].X != SaveStep) routeIndex++;
                     var before = new byte[]?[TitleLoop.SaveSlots];
@@ -617,7 +630,8 @@ public partial class ValidateDiscOpening : Node
                     bool scheduledMovement = step != SaveStep && step != PassStep && step != CameraStep;
                     movementOwnsInput = RouteDialogueReadPause.MovementOwnsInput(loop.DiscField.Host.DialogueWindows,
                         scheduledMovement, !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
-                        loop.DiscField.State.Control.PlayerHold == 0, interaction.Started || interaction.WaitingForPrevious);
+                        loop.DiscField.State.Control.PlayerHold == 0, interaction.Started || interaction.WaitingForPrevious ||
+                        route[routeIndex].Talk && step < int.MinValue + 256, loop.DiscField.Host.PlayerControlTicked);
                 }
                 // Timed movement is continuous through a noncontrolling popup and its close. Ordinary
                 // navigation still keeps the post-close drain before a later interaction can press Circle.

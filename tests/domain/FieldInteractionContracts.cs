@@ -23,11 +23,15 @@ internal static class FieldInteractionContracts
   host.Control.PlayerHold=-1;slot.Reset();Check(!Observe(),"FE54 director handoff completed early");host.Control.PlayerHold=0;
   var window=host.DialogueWindows.Windows[0];window.Owner=1;window.Closing=0;Check(!Observe(),"owned window completed early");window.Closing=-1;window.Owner=255;
   Check(!Observe(menu:true),"menu handoff completed early");Check(Observe(),"nativeTalk did not complete after release");
+  receipt.Reset();slot.Script=2;slot.Priority=3;Check(!Observe(),"delegating Talk ended early");slot.Reset();
+  window.Owner=0;window.Closing=0;Check(!Observe()&&receipt.Started,"delegated window released admitted interaction");
+  window.Closing=-1;Check(Observe(),"delegated window close did not complete interaction");
   Check(!Observe(point:1)&&!receipt.Started,"next point inherited receipt");
   slot.Script=3;slot.Priority=4;Check(!Observe(point:1,contact:true)&&receipt.Started,"nativeContact slot not latched");slot.Reset();Check(Observe(point:1,contact:true),"contact teleport did not complete");
   receipt.Reset();slot.Script=3;slot.Priority=4;Check(!Observe()&&!receipt.Started,"ambient contact completed a talk goal");slot.Reset();
   receipt.Reset();slot.Script=2;slot.Priority=7;Check(!Observe()&&!receipt.Started,"ordinary main priority became an interaction");slot.Reset();
-  window.Owner=0;window.Closing=0;Check(!Observe()&&!receipt.Started,"different actor's window completed point");window.Owner=1;Check(!Observe()&&receipt.Started,"owned window-only start not latched");window.Closing=-1;Check(Observe(),"window-only receipt did not finish");
+  window.Owner=0;window.Closing=0;Check(!Observe()&&!receipt.Started,"different actor's window completed point");window.Owner=1;Check(!Observe()&&receipt.Started,"owned window-only start not latched");window.Closing=-1;Check(!Observe()&&!receipt.Started,"closed window-only episode admitted or blocked a new Talk");
+  slot.Script=2;slot.Priority=3;Check(!Observe(),"fresh Talk completed while running");slot.Reset();Check(Observe(),"fresh Talk after stale window did not finish");
   receipt.Reset();Check(!Observe()&&!receipt.Started,"reset inherited state");
   receipt.Reset();slot.Script=2;slot.Priority=3;receipt.AfterMenu(vm,1,false);
   Check(!Observe(point:2)&&receipt.WaitingForPrevious&&!receipt.Started,"menu tail became the next same-owner talk");slot.Reset();
@@ -65,13 +69,14 @@ internal static class FieldInteractionContracts
   // A free-control label does not steal scheduled movement. Native control, choice and explicit
   // interaction ownership are independent blockers even when the label itself does not lock control.
   var labelWindows=new FieldDialogueWindows();var label=labelWindows.Windows[0];label.Closing=0;label.Choice=-1;
-  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"noncontrolling label stopped scheduled movement");
-  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,false,true,false),"ambient dialogue acquired movement ownership");
-  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,false,false),"native hold lost dialogue ownership");
-  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,true),"explicit interaction lost dialogue ownership");
-  label.Choice=0;Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"choice lost dialogue ownership");
+  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false,true),"noncontrolling label stopped scheduled movement");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,false,true,false,true),"ambient dialogue acquired movement ownership");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,false,false,true),"native hold lost dialogue ownership");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,true,true),"explicit interaction lost dialogue ownership");
+  Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false,false),"script-owned story was treated as player-controlled movement");
+  label.Choice=0;Check(!RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false,true),"choice lost dialogue ownership");
   label.Choice=-1;label.Closing=-1;
-  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false),"timed movement stopped at popup close");
+  Check(RouteDialogueReadPause.MovementOwnsInput(labelWindows,true,true,false,true),"timed movement stopped at popup close");
   // Original instruction handlers: a locked scene may wait for Circle without a window. The route must keep its
   // ordinary ambient scene confirm while withholding fresh Talk attempts until the native slot has ended.
   byte[] waitFile=new byte[0x84+128+12];BitConverter.GetBytes(2).CopyTo(waitFile,0x80);
