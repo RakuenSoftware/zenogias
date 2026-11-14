@@ -24,6 +24,7 @@ internal static class FootEtherPolicyContracts
         Check(fight.Techniques[0] is {Record:22,Cost:2,Descriptor:0x1000} && fight.TechniqueDealsEtherDamage(0), "Original foot Guided Shot record classification.");
         Check(!fight.TechniqueDealsEtherDamage(2), "Self/support Ether classified as HP damage.");
         Check(fight.Techniques[1] is {Record:23} && fight.TechniqueRestoresHp(1) && !fight.TechniqueDealsEtherDamage(1), "Original Inner Healing classification.");
+        Check(fight.Techniques[2] is {Record:24,Descriptor:0x4000} && !fight.TechniqueRestoresHp(2), "Original Iron Valor is a self buff, not HP recovery.");
         policy.Observe(fight);
         policy.Arm(0,0,22);
         // An intent alone, enemy cast and physical attack do not become committed Ether attempts.

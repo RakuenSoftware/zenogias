@@ -147,7 +147,7 @@ public sealed partial class RouteBattlePlayer
             // An Ether that restores HP (the Ether list: its target is the party and its record heals) ...
             var techniques = encounter.Techniques;
             for (int ability = 0; ability < techniques.Length && _intent == Intent.Attack; ability++)
-                if (techniques[ability] is { } technique && encounter.TechniqueAvailable(ability) && HealingEther(technique))
+                if (techniques[ability] is { } technique && encounter.TechniqueAvailable(ability) && HealingEther(technique) && encounter.TechniqueRestoresHp(ability))
                 { _intent = Intent.HealEther; _wantIndex = ability; }
             // ... else an HP item from the Item list.
             if (_intent == Intent.Attack && state.Controls.ItemsEnabled && (actor.Character.CommandsEnabled & 0x10) == 0)
