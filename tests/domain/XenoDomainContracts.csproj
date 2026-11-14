@@ -142,6 +142,7 @@
     <Compile Include="EncounterContracts.cs" />
     <Compile Include="DiscBattleContracts.cs" />
     <Compile Include="AbilityGearContracts.cs" />
+    <Compile Include="AbilityPartyContracts.cs" />
     <Compile Include="../GearPlayer.cs" />
     <Compile Include="../RouteBattlePlayer.cs" />
     <Compile Include="TurnKindEncounterContracts.cs" />

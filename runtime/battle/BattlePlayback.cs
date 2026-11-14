@@ -384,10 +384,11 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (Gears is { AbilityRequest: not 0 } asking)
         {
             int resource = asking.AbilityRequest; asking.AbilityRequest = 0;
-            LoadAbility(resource); Cast(); asking.AbilityCast = true;
+            LoadAbility(resource, () => { Cast(); asking.AbilityCast = true; });
         }
         if (Vm.CastRequest != null && Vm.Actor != null) { Vm.CastRequest = null; RunCast(); }
         // 800be790: the Gear controllers (800be89c 800a9a50 -> 800a9d88) run before the update list (800be8cc 8001c964).
+        ObserveAbilityPartyExit();
         _gearFrames++; Gears?.Frame();
         UpdatePass(clock);
         for (int pass = 0, extra = clock?.CatchUp ?? 0; pass < extra && !Vm.FrameHeld; pass++) { camera?.Invoke(); UpdatePass(clock); }
@@ -406,12 +407,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// drawing's end.</summary>
     private void FrameAfterTasks(BattleState state, Wol.Engine.Combat.CommandSequence<BattleAction> playback)
     {
+        AdvanceAbilityParty();
         AdvanceTravel();
         AdvanceTurnEnd();
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
-        if (!playback.AwaitingPlayback || _receipt != playback.Requested) return;
+        if (!playback.AwaitingPlayback || _receipt != playback.Requested || AbilityPartyHeld) return;
         bool finished = _gearAction ? Gears!.ActionEnded : _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
         // A return (record fe, driver state 0ah 800ba2d4) ends once nothing the action allocated is still alive: 80059464
@@ -703,7 +705,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public Action<int>? LoadAbilityPictures;
 
     /// <summary>800b7c34(resource): the ability's sprite bank (file 2a + 20h) and its pictures (file 2a + 21h).</summary>
-    private void LoadAbility(int resource)
+    private void LoadAbility(int resource, Action ready)
     {
         // 800b7c40..800b7ce4: resource e3h first keeps the three Gear texture places (800c3668) at (280h / 240h / 200h, 100h).
         if (resource == 0xe3)
@@ -716,22 +718,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var data = bank.Data; int part = BitConverter.ToInt32(data, 4);
         if (part < 0 || part + 2 > data.Length) throw new BattleEffectException($"800b7d54: ability resource {resource:x}'s part 1 at {part:#x} lies outside its {data.Length:#x} bytes.");
         int kind = BitConverter.ToUInt16(data, part) >> 12 & 3;
-        if (kind != 0) ClearParty(resource, kind);
-        LoadAbilityPictures?.Invoke(resource);
+        if (kind != 0) ClearParty(resource, kind, () => { LoadAbilityPictures?.Invoke(resource); ready(); });
+        else { LoadAbilityPictures?.Invoke(resource); ready(); }
     }
 
-    /// <summary>800b7d78..800b7df8, an ability resource of kind 1..3: 800c362c = the kind, the camera frames nothing
-    /// (800bc404(0)); kind 1: 800bb080(-1) and every party texture place free (800c3666 = 0); kind 2 / 3: the bit of the
-    /// actor's slot (800c3e1c +a8 / +ac bits 30..33) cleared in 800c3666 (a slot number, though 800bb540 sets place numbers)
-    /// and 800bb080(that slot). 800bb080(keep): the party sprites but keep's (800c3eb0 + 8c8ch + 4 slot, those with +48 0)
-    /// end, and 800b14cc(keep) plays animation 5 on the other party Gears, runs battle frames (800be790) until their +34 / +38
-    /// clear and releases them (800a9ff0).</summary>
-    private void ClearParty(int resource, int kind)
-    {
-        int keep = kind == 1 ? -1 : (Vm.Actor ?? throw new BattleEffectException($"800b7db4: ability resource {resource:x} (kind {kind}) without an actor (800c3e1c).")).Slot;
-        Gears?.ReleaseTexturePlaces(keep);
-        throw new BattleEffectException($"800b7c34: ability resource {resource:x} has kind {kind} (800b7d70): 800bb080({keep}) (the party's sprites end, 800b14cc's Gear exits with animation 5 and their release) is not modelled.");
-    }
 
     /// <summary>800b9fb4 -> 800b7e94: the loaded ability (directory 14, <see cref="LoadedAbility"/>) is cast on the actor
     /// (800c3e1c). A bank whose pictures lie in VRAM (8001ee68 of its frame table) runs its animation 800c3df0 as a child of
@@ -739,6 +729,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// (+4c, 80021bf0) and the actor plays its animation 0 (800245d8 with -1).</summary>
     private bool Cast()
     {
+        if (_abilityPartyKind != 0) _abilityPartyCastStarted = true; // the action enters the kind's state-8 wait
         var actor = Vm.Actor ?? throw new BattleEffectException("A cast (800c3628) without an actor (800c3e1c).");
         if (LoadedAbility < 0) throw new BattleEffectException($"{actor.Name} casts (sub 2f) but no ability resource is loaded (800b7c34).");
         var bank = _abilityBank is { } loaded && _abilityBankNumber == LoadedAbility ? loaded : BattleEffectBanks.Ability(_disc, LoadedAbility);
@@ -811,10 +802,12 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// (80021bf8(task, 0)) and <paramref name="then"/> continues the action reader's case.</summary>
     private void Prepare(BattleEffectTask task, int pose, int resource, Action then)
     {
-        LoadAbility(resource); task.Set8(0xaf, pose);
-        _drawing = task; _cycled = false;
-        task.Cycle = ended => { if (!ReferenceEquals(ended, task)) return; task.Cycle = null; then(); };
-        Vm.StartAnimation(task, pose); Drawings++;
+        LoadAbility(resource, () =>
+        {
+            task.Set8(0xaf, pose); _drawing = task; _cycled = false;
+            task.Cycle = ended => { if (!ReferenceEquals(ended, task)) return; task.Cycle = null; then(); };
+            Vm.StartAnimation(task, pose); Drawings++;
+        });
     }
     /// <summary>The party members' attack bundles (800c3618 once loaded), which an attack makes the alternate set (+4c).</summary>
     private readonly SpriteBank?[] _attackSets = new SpriteBank?[3];
@@ -912,10 +905,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 // (800b7c34), stepping battle frames until the program cycles.
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Battle playback PrepareAbility of slot {actor.Slot}: a mounted body loads the resource for its Gear (800b9eac), which the Gear interpreter owns.");
                 Vm.Actor = task;
-                PreparedVariant = (action.Argument >> 9) & 0x3f; LoadAbility(action.Argument & 0x1ff);
-                task.Set8(0xaf, 0x11);
-                task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
-                Vm.StartAnimation(task, 0x11); _drawing = task; Drawings++;
+                PreparedVariant = (action.Argument >> 9) & 0x3f;
+                LoadAbility(action.Argument & 0x1ff, () =>
+                {
+                    task.Set8(0xaf, 0x11);
+                    task.Cycle = ended => { if (ReferenceEquals(ended, _drawing)) _cycled = true; };
+                    Vm.StartAnimation(task, 0x11); _drawing = task; Drawings++;
+                });
                 break;
             }
             // The calculation already moved the formation membership; the action draws nothing.
