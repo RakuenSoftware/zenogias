@@ -82,7 +82,7 @@ public sealed partial class BattlePlayback
                 {
                     var member = _encounter.State[slot];
                     // Original record +8 and +6, not the active-roster membership or current HP.
-                    if (!member.Mounted || member.Character.Gear.Id >= 0x11 || (_abilityPartyKind == 2 && slot == _abilityPartyActor)) continue;
+                    if (!member.Mounted || (uint)member.Character.Gear.Id >= 0x11 || (_abilityPartyKind == 2 && slot == _abilityPartyActor)) continue;
                     if (Gears == null) CreateGears();
                     Gears!.Board(slot); GearBody(slot);
                 }
