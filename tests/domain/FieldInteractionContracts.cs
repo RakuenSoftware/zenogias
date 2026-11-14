@@ -23,6 +23,23 @@ internal static class FieldInteractionContracts
   window.Owner=1;window.Closing=0;Check(!Observe(point:2)&&receipt.WaitingForPrevious,"old post-menu window became a new interaction");window.Closing=-1;
   Check(!Observe(point:2)&&!receipt.WaitingForPrevious&&!receipt.Started,"old menu completion retired a new point");
   slot.Script=2;slot.Priority=3;Check(!Observe(point:2)&&receipt.Started,"fresh same-owner talk was not armed");slot.Reset();Check(Observe(point:2),"fresh same-owner talk did not finish");
+  // Walk-away is explicit: a real Talk2 AND its own window episode are necessary, and native control/menu release wins.
+  receipt.Reset();slot.Script=2;slot.Priority=3;
+  Check(!receipt.Observe(vm,3,1,false,walkAway:true),"windowless active talk released early");
+  window.Owner=0;window.Closing=0;Check(!receipt.Observe(vm,3,1,false,walkAway:true),"foreign window enabled walkaway");
+  window.Owner=1;Check(!receipt.Observe(vm,3,1,false,walkAway:true),"open owned window released early");
+  window.Closing=-1;host.Control.PlayerHold=-1;Check(!receipt.Observe(vm,3,1,false,walkAway:true),"window close preceded native unlock");
+  host.Control.PlayerHold=0;Check(!receipt.Observe(vm,3,1,true,walkAway:true),"walkaway ignored menu handoff");
+  Check(!receipt.Observe(vm,3,1,false),"default slot-ended contract weakened");
+  Check(receipt.Observe(vm,3,1,false,walkAway:true),"owned dialogue/control release did not permit walkaway");
+  receipt.AfterMenu(vm,1,false);Check(!receipt.Observe(vm,4,1,false,walkAway:true)&&receipt.WaitingForPrevious,"old gate slot became fresh interaction");
+  slot.Reset();Check(!receipt.Observe(vm,4,1,false,walkAway:true)&&!receipt.Started,"old gate end completed new talk");
+  window.Owner=1;window.Closing=0;receipt.Reset();Check(!receipt.Observe(vm,5,1,false,walkAway:true),"window without Talk slot completed");window.Closing=-1;
+  Check(!receipt.Observe(vm,5,1,false,walkAway:true),"window-only walkaway bypassed Talk requirement");
+  receipt.Reset();window.Owner=1;window.Closing=0;receipt.Observe(vm,6,1,false,walkAway:true);window.Closing=-1;
+  slot.Script=2;slot.Priority=3;Check(!receipt.Observe(vm,6,1,false,walkAway:true),"preexisting window episode enabled fresh windowless Talk");slot.Reset();
+  receipt.Reset();slot.Script=3;slot.Priority=4;window.Owner=1;window.Closing=0;receipt.Observe(vm,6,1,false,contact:true,walkAway:true);window.Closing=-1;
+  Check(!receipt.Observe(vm,6,1,false,contact:true,walkAway:true),"walkaway weakened contact lifetime");slot.Reset();
   // Original instruction handlers: a locked scene may wait for Circle without a window. The route must keep its
   // ordinary ambient scene confirm while withholding fresh Talk attempts until the native slot has ended.
   byte[] waitFile=new byte[0x84+128+12];BitConverter.GetBytes(2).CopyTo(waitFile,0x80);

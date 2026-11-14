@@ -32,7 +32,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -166,7 +166,8 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:cam:N turns the field camera as a player does with L1 / R1: N presses of field_camera_right (N > 0)
                         // or of field_camera_left (N < 0), one octant each, before walking on (the footage's player turns it).
                         if (parts[1] == "cam") { route.Add((int.Parse(parts[0]), CameraStep, int.Parse(parts[2]), false)); continue; }
-                        // FIELD:aN[:t] talks to actor N; :c instead walks into its native contact and awaits its receipt.
+                        // FIELD:aN[:t] talks to actor N; :t:walkaway explicitly walks on after its owned dialogue/control release
+                        // even if the gatekeeper keeps Talk2 alive while waiting for the player to pass. :c awaits native contact.
                         // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
                         // scene's floor area), as a player walks into a doorway.
                         if (parts[1].StartsWith('q')) { route.Add((int.Parse(parts[0]), QuadTarget + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t")); continue; }
@@ -175,6 +176,11 @@ public partial class ValidateDiscOpening : Node
                             bool contact = parts.Length > 2 && parts[2] == "c";
                             route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, contact || parts.Length > 2 && parts[2] == "t"));
                             if (contact) contacts.Add(route.Count - 1);
+                            if (Array.IndexOf(parts, "walkaway") >= 0)
+                            {
+                                if (contact || parts.Length < 4 || parts[2] != "t" || parts[3] != "walkaway" || parts.Length != 4) throw new ArgumentException("Walk-away requires FIELD:aN:t:walkaway");
+                                walkAwayTalks.Add(route.Count - 1);
+                            }
                         }
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
@@ -303,12 +309,13 @@ public partial class ValidateDiscOpening : Node
                     route[routeIndex].X < int.MinValue + 256)
                 {
                     int owner = route[routeIndex].X - int.MinValue;
-                    if (interaction.Observe(loop.DiscField.Interpreter, routeIndex, owner, loop.DiscMenuOpen || loop.MainMenu.IsOpen, contacts.Contains(routeIndex)))
+                    if (interaction.Observe(loop.DiscField.Interpreter, routeIndex, owner, loop.DiscMenuOpen || loop.MainMenu.IsOpen, contacts.Contains(routeIndex), walkAwayTalks.Contains(routeIndex)))
                     {
                         if (held != null) { Press(held, false); held = null; }
                         GD.Print($"DISC_OPENING route reached field={loop.FieldId} point={routeIndex} actor={owner} interaction=complete tick={tick}");
+                        bool walkAway = walkAwayTalks.Contains(routeIndex);
                         routeIndex++; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
-                        interaction.Reset();
+                        if (walkAway) interaction.AfterMenu(loop.DiscField.Interpreter, owner, false); else interaction.Reset();
                     }
                 }
                 else if (IsInstanceValid(loop.DiscField)) interaction.Reset();
