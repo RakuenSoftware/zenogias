@@ -6,6 +6,13 @@ internal sealed class RouteFieldInteraction
  private FieldInterpreter? _interpreter;
  private int _point=-1,_actor=-1;
  private FieldInterpreter? _previous;private int _previousActor=-1;private bool _previousContact;
+ // Numeric/map Talk retains its legacy timed arrival. An explicit actor needs an observed receipt;
+ // an inactive actor can have a perfectly reachable talk box without ever accepting Circle.
+ public static bool AwaitUnobservedTalk(bool explicitActor, ref int arrivedTicks)
+ {
+  arrivedTicks++;
+  return explicitActor || arrivedTicks < 60;
+ }
  public bool WaitingForPrevious { get; private set; }
  public bool Started { get; private set; }
  private bool _talkStarted,_windowSeen;
