@@ -374,6 +374,9 @@ public partial class ValidateDiscOpening : Node
                 if (entered >= 0 && entered != routeField)
                 {
                     int departed = routeField; routeField = entered;
+                    // A new scene owns input now. Retire the departing actor's receipt, including field→map.
+                    // A retained field's temporary battle suspension has entered=-1 and keeps its receipt.
+                    interaction.Reset();
                     // A doorway can fire before its approach/talk step finishes. Only discard those departing-field
                     // steps on a real departure; never search past an unvisited room to a later revisit.
                     int next = routeIndex;
