@@ -20,6 +20,7 @@ internal static class Program
             case "unit": return Math.Max(ArchitectureRules.Run(Root()), UnitTests.Run());
             case "architecture": return ArchitectureRules.Run(Option("--root", Root()));
             case "archives": return ArchiveChecks.Run(new[] { disc1, disc2 });
+            case "trigger-reach": return TriggerReachCases.Run(disc1);
             case "walkmesh": return WalkmeshDump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Option("--out", "walkmesh.json"));
             case "dump": return Dump.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--field", "0")), Convert.ToInt32(Option("--pc", "0"), 16), int.Parse(Option("--count", "40")));
             case "cases":
