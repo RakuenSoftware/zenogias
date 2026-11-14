@@ -70,8 +70,8 @@ public sealed partial class BattleEventInterpreter
     public static readonly FieldDialogueStyle DialogueDefaults = new() { X = 0x7fff, Y = 0x7fff, Width = 0x10, Height = 0x8, Flags = 0x1f0 };
     /// <summary>[800d3278]+0x81e: the music volume byte OP2F leaves.</summary>
     public byte MusicVolume;
-    /// <summary>800d2d50 (OP21): battle end returns 1 (800715a0).</summary>
-    public bool EndResultOne;
+    /// <summary>800d2d50 (OP21): party end-animation selector 1, not the field result byte.</summary>
+    public bool EndResultOne => State.SkipEndAnimations;
     /// <summary>A call is in progress (between its first pass and the pass that executed OP22).</summary>
     public bool Calling { get; private set; }
     /// <summary>The pass position (index into <see cref="Order"/>) of the next actor slice.</summary>

@@ -4,12 +4,19 @@ namespace Xeno.Combat;
 
 /// <summary>The result byte the field reads after a battle (800594d0, published to script variable 0x46 by 800a314c).</summary>
 public enum BattleExit : byte { Victory=0, GameOver=1, Escape=2, ScriptedDefeat=3 }
+/// <summary>800b853c's presentation selector, independent of the field result byte.</summary>
+public enum BattleEndAnimation : byte { Victory=0, None=1, Escape=2 }
 
 public sealed partial class BattleEncounter
 {
     /// <summary>Script variable that mirrors the battle result byte for the field (800a3148..800a3150).</summary>
     public const int FieldResultVariable=0x46;
     public BattleExit Exit=>(BattleExit)State.Rewards.ExitMode;
+    /// <summary>80071560..715a0, read after the closing event: OP21 overrides the party poses/fader, never the result.</summary>
+    public BattleEndAnimation EndAnimation => SelectEndAnimation(State);
+    public static BattleEndAnimation SelectEndAnimation(BattleState state) => state.Script is { SkipEndAnimations:true }
+        ? BattleEndAnimation.None : (BattleExit)state.Rewards.ExitMode switch
+        { BattleExit.GameOver=>BattleEndAnimation.None, BattleExit.Escape=>BattleEndAnimation.Escape, _=>BattleEndAnimation.Victory };
 
     /// <summary>Retail battle end, 800713d4..80071558, once the outcome's playback has retired. An escape returns 2
     /// and a defeat 1 (game over) without another run of the event. A victory returns 0. A defeat in a battle whose

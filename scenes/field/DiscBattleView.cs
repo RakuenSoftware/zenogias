@@ -376,6 +376,7 @@ public partial class DiscBattleView : Node3D
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.
+            Playback.Frame(Clock, CatchUpCamera);
             PresentFrame(); Clock.End(Xeno.Battle.BattleFrameCost.Elapsed(Encounter.State)); Close(); return;
         }
         else
@@ -440,7 +441,14 @@ public partial class DiscBattleView : Node3D
     private void Close()
     {
         var state = Encounter.State;
-        if (!_closed) { if (!Encounter.AdvanceClosing()) return; _closed = true; }
+        if (!_closed)
+        {
+            if (!Encounter.AdvanceClosing()) return;
+            _closed = true;
+            Playback.BeginEndAnimation(Encounter.EndAnimation);
+            if (Encounter.EndAnimation == BattleEndAnimation.Victory) FrameCamera(-1);
+            else if (Encounter.EndAnimation == BattleEndAnimation.Escape) FrameCamera(0);
+        }
         if (!_finalized)
         {
             if (state.Phase == BattlePhase.Victory && !state.Rewards.Cancelled)
@@ -452,7 +460,7 @@ public partial class DiscBattleView : Node3D
                     var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
                 }
             }
-            if (state.Phase == BattlePhase.Escaped)
+            if (Encounter.EndAnimation == BattleEndAnimation.Escape)
             {
                 // The fader runs 0x28 * 2 task steps (one per blank); the battle steps 0x28 drawn frames.
                 if (_leaveTicks == 0 && Field.SetScreenColorEffect(new(1, 1, 1, 1), 0x28 * 2, CanvasItemMaterial.BlendModeEnum.Sub) != Error.Ok) throw new InvalidOperationException("Cannot present the escape fader.");
