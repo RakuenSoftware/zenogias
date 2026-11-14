@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Wol.Engine.Combat;
 using Wol.Engine.World;
 using Xeno.Combat;
@@ -41,6 +42,7 @@ public partial class DiscBattleView : Node3D
     public IReadOnlyDictionary<int, int> Stances => _stances;
     private readonly Dictionary<int, int> _stances = new();
     private readonly List<CharacterAsset> _assets = new();
+    private readonly Dictionary<CharacterAsset, Texture2D[]> _assetPictures = new();
     /// <summary>The engine routines of the battle (fader, dialogue, sprites, ...) the event interpreter and battle start call.</summary>
     public DiscBattleEventHost Host { get; private set; } = null!;
     /// <summary>Battle end's closing run (the event's included) has finished.</summary>
@@ -75,13 +77,30 @@ public partial class DiscBattleView : Node3D
             _sheetReads[slot] = reads;
         });
         var made = CharacterAsset.Load(content.Definition, content.Images, BattleHz, out var asset);
-        if (made != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
-        _assets.Add(asset); _slotAssets[slot] = asset;
-        // A Gear's body has no sprite: its drawing is carried by the effect actors alone (PresentTask).
-        if (Playback.Sprites[slot] == null) return;
-        string id = Encounter.State[slot].ActorId;
-        var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
-        if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
+        if (made != Error.Ok) { asset.Dispose(); foreach (var picture in content.Images.Values.Distinct()) picture.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
+        _slotAssets.TryGetValue(slot, out var previous);
+        _assets.Add(asset); _assetPictures.Add(asset, content.Images.Values.Distinct().ToArray()); _slotAssets[slot] = asset;
+        // A Gear's body has no sprite; pooled effect actors can still carry its previous bank, even while hidden.
+        if (Playback.Sprites[slot] != null)
+        {
+            string id = Encounter.State[slot].ActorId;
+            var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
+            if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
+        }
+        if (previous != null)
+        {
+            foreach (var (actor, shown) in _shownEffects.ToArray())
+                if (ReferenceEquals(shown.Asset, previous))
+                {
+                    var set = Field.SetCharacter(actor, asset, preservePresentation: true);
+                    if (set != Error.Ok) throw new InvalidOperationException($"Effect {actor} cannot refresh its battle drawing ({set}).");
+                    _shownEffects[actor] = (asset, shown.Clip, shown.Look);
+                }
+            var retired = Field.RetireCharacterAsset(previous);
+            if (retired != Error.Ok) throw new InvalidOperationException($"Slot {slot}'s previous drawing is still owned ({retired}).");
+            foreach (var picture in _assetPictures[previous]) picture.Dispose();
+            _assetPictures.Remove(previous); _assets.Remove(previous);
+        }
     }
 
     private Xeno.Sound.XenoSound? _sound;
@@ -480,7 +499,8 @@ public partial class DiscBattleView : Node3D
         if (Encounter != null && ReferenceEquals(Encounter.World.Battle, Encounter.State)) Encounter.World.EndBattle();
         RetireInterface();
         foreach (var asset in _assets) asset.Dispose();
-        _assets.Clear();
+        foreach (var pictures in _assetPictures.Values) foreach (var picture in pictures) picture.Dispose();
+        _assetPictures.Clear(); _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
         Host?.ReleaseEventSet();
         if (_sound != null) { _sound.LeaveBattle(); if (!_starterMusic) _sound.EndBattleMusic(); _sound = null; }
