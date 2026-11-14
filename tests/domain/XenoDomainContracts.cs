@@ -14,6 +14,7 @@ internal static class XenoDomainContracts
         FieldVariableAliasContracts.Run();
         if (args.Contains("--surface-observer")) SurfaceObservationContracts.Run();
         FieldPartySpriteBankContracts.Run();
+        if (args.Contains("--ability-party-contracts")) AbilityPartyContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--ability-party-contracts needs --disc-image=PATH."));
         foreach (string argument in args.Where(static item => item.StartsWith("--worldmap-bridge=", StringComparison.Ordinal)))
             WorldMapBridgeContracts.Run(argument[18..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--worldmap-bridge needs --disc-image=PATH."));
         if (args.Contains("--field-interaction")) FieldInteractionContracts.Run();
