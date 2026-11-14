@@ -115,8 +115,16 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
             if (_packetSources.TryGetValue(model, out var packets))
             {
                 byte[] colours = task.PacketColours[packetBuffer] ?? packets.Prepared;
+                bool litUntextured = packets.Model.Primitives.Any(p => p.Kind == TmdPrimitiveKind.Polygon && !p.Textured && p.Lit);
+                bool knownLighting = type == 7 && task.PacketColours[packetBuffer] != null && !task.PacketLightsUnknown[packetBuffer];
                 if (type == 7 && task.PacketLightsUnknown[packetBuffer])
                     report("model_light", $"model_light task={task.Name} reason=\"type 7 retains preceding GTE light registers, which are not available\"");
+                else if (litUntextured && !knownLighting)
+                {
+                    // The native type2/15 lit-untextured draw has not yet been qualified: preserve its previous lighting,
+                    // including an unlit polygon grouped into the same mesh, rather than broadly removing Lambert shading.
+                    if (!colours.AsSpan().SequenceEqual(packets.Prepared)) report("model_packet_lighting", $"model_recolour task={task.Name} reason=\"lit-untextured model draw lighting remains unqualified\"");
+                }
                 else if (packets.Groups.Any(g => g.Texture == "" && g.PacketCorners.Count != 0))
                 {
                     for (int surface = 0; surface < packets.Groups.Length; surface++)

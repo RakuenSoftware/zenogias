@@ -64,7 +64,20 @@ public partial class SpriteTaskModelColourContracts : Node
             if (models.Drawing != 1 || firstView.Mesh != field.ModelMeshes[0]) throw new Exception("Retired effect retained its private colours.");
             models.Present([], vm.DrawBuffer);
             if (models.Drawing != 0 || secondView.Mesh != field.ModelMeshes[0]) throw new Exception("Effect pool did not restore source colours.");
-            GD.Print($"SPRITE_MODEL_PACKET_COLOURS ability=31 parent=40 child=52 f3=28c f2=295 polygons=48 native_fade_frames={verified} per_corner=1 private=1 bounded_meshes=1 retirement=1 failed=0"); result = 0;
+            // Original ability79 also contains a lit-untextured TMD. Without a qualified lighting buffer, ordinary
+            // type2/15 must keep their previous source drawing instead of inheriting this unlit fade's unshaded policy.
+            var litBank = BattleEffectBanks.Ability(disc, 79); var litModel = PsxTmd.Decode(litBank.Data, 0x2f28)[0];
+            if (!litModel.Primitives.Any(p => !p.Textured && p.Lit)) throw new Exception("Original lit-untextured scope fixture differs.");
+            foreach (int type in new[] { 2, 7, 15 })
+            {
+                var litTask = new BattleEffectTask { Name = "original unqualified lit TMD", Model = litBank.Data, ModelAt = 0x2f28, ModelKind = SpriteModelKind.Tmd };
+                litTask.Initialize(); litTask.Set32(0x3c, 2); litTask.Set32(0x40, (uint)type << 13);
+                models.Present([litTask], vm.DrawBuffer);
+                var visible = field.Actors.Values.Single(actor => actor.Visible);
+                if (visible.GetNode<ModelInstance>("Model").Mesh != field.ModelMeshes[^1]) throw new Exception("An unqualified lit model acquired unshaded packet colours.");
+                models.Present([], vm.DrawBuffer);
+            }
+            GD.Print($"SPRITE_MODEL_PACKET_COLOURS ability=31 parent=40 child=52 f3=28c f2=295 polygons=48 native_fade_frames={verified} per_corner=1 private=1 bounded_meshes=1 retirement=1 unknown_lighting_preserved=1 failed=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("SPRITE_MODEL_PACKET_COLOURS error " + error); }
         GetTree().Quit(result);
