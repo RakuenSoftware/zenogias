@@ -39,6 +39,8 @@
     <Compile Include="../RouteFieldTrigger.cs" />
     <Compile Include="../RouteFieldAvoidance.cs" />
     <Compile Include="../RouteFieldTalk.cs" />
+    <Compile Include="../RouteWorldMapHeading.cs" />
+    <Compile Include="WorldMapHeadingContracts.cs" />
     <Compile Include="FieldBoxTalkContracts.cs" />
     <Compile Include="SurfaceObservationContracts.cs" />
     <Compile Include="../RouteFieldInteraction.cs" />
