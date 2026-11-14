@@ -32,7 +32,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -136,6 +136,25 @@ public partial class ValidateDiscOpening : Node
                         {
                             if (parts.Length > 2 && parts[2].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[2][1..]), 0, true));
                             route.Add((int.Parse(parts[0]), SaveStep, 0, false)); continue;
+                        }
+                        // FIELD:heading:AAA:TICKS[:run][:jump] uses world heading AAA (hex), mapped through the live camera.
+                        if (parts[1] == "heading")
+                        {
+                            if (parts.Length < 4 || !int.TryParse(parts[2], System.Globalization.NumberStyles.HexNumber, null, out int heading) || heading is < 0 or > 0xfff ||
+                                !int.TryParse(parts[3], out int duration) || duration is < 1 or > 36000)
+                                throw new ArgumentException("FIELD:heading:AAA:TICKS requires heading000..fff and 1..36000 ticks.");
+                            var modifiers = new List<string>();
+                            foreach (string modifier in parts[4..]) modifiers.Add(modifier switch { "run" => "cancel", "jump" => "jump", _ => throw new ArgumentException("Heading step supports only :run and :jump.") });
+                            route.Add((int.Parse(parts[0]), PadStep, 0, false));
+                            routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(modifiers.Count == 0 ? "none" : string.Join('+', modifiers)), duration, heading); continue;
+                        }
+                        // FIELD:pad:ACTION:TICKS applies ordinary input for that many controlled 60 Hz ticks.
+                        if (parts[1] == "pad")
+                        {
+                            if (parts.Length != 4 || !int.TryParse(parts[3], out int duration) || duration is < 1 or > 36000)
+                                throw new ArgumentException("FIELD:pad:ACTION:TICKS requires 1..36000 ticks.");
+                            route.Add((int.Parse(parts[0]), PadStep, 0, false));
+                            routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(parts[2]), duration, null); continue;
                         }
                         if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
                         // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
@@ -358,7 +377,7 @@ public partial class ValidateDiscOpening : Node
                             if ((uint)traced >= (uint)view.Interpreter.Entities.Length) continue;
                             var e = view.Interpreter.Entities[traced]; var w = view.Host.Actor(traced);
                             view.Host.TryActorPosition(traced, out var tp);
-                            GD.Print($"DISC_OPENING trace tick={tick} hold={view.State.Control.PlayerHold} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                            GD.Print($"DISC_OPENING trace tick={tick} hold={view.State.Control.PlayerHold} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing={w.Drawing.BankMember:x}/{w.DrawnAsMember} party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
                         }
                 }
                 if (queued)
@@ -567,7 +586,7 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING choice field={loop.FieldId} row={answer} tick={tick}");
                 }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
-                string? want = null;
+                string? want = null; bool plannedPad = false;
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
                 bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
@@ -623,6 +642,29 @@ public partial class ValidateDiscOpening : Node
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
                     Fixed3 me = default; bool located = view != null ? view.Host.TryActorPosition(view.Host.ControlledActor, out me)
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
+                    if (route[routeIndex].Field == field && route[routeIndex].X == PadStep)
+                    {
+                        var command = routePads[routeIndex];
+                        string? action = command.Action;
+                        if (command.Heading is { } heading)
+                        {
+                            if (view == null) throw new InvalidOperationException("World-heading steps require a disc field camera.");
+                            action = HeadingButton(view, heading) + (action == null ? "" : "+" + action);
+                        }
+                        if (padPoint != routeIndex)
+                        {
+                            padPoint = routeIndex; padLeft = command.Ticks;
+                            GD.Print($"DISC_OPENING route pad start field={field} point={routeIndex} action={action ?? "none"} heading={command.Heading?.ToString("x") ?? "pad"} ticks={padLeft} frame_vblanks={view?.FrameVblanks} tick={tick}");
+                        }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        jumpWant = false; want = action; plannedPad = true; walking = false;
+                        if (--padLeft == 0)
+                        {
+                            GD.Print($"DISC_OPENING route pad applied field={field} point={routeIndex} ticks={command.Ticks} tick={tick}");
+                            routeIndex++; padPoint = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                        }
+                        goto RouteInputChosen;
+                    }
                     if (route[routeIndex].Field == field && route[routeIndex].X == CameraStep)
                     {
                         if (held != null) { Press(held, false); held = null; }
@@ -785,6 +827,7 @@ public partial class ValidateDiscOpening : Node
                         }
                     }
                 }
+                RouteInputChosen:
                 if (walking)
                 {
                     confirmAge = 0; want = walk[walkStep].Action;
@@ -792,7 +835,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                else if (!plannedPad && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (untilDiscChange == 0 && endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
@@ -817,7 +860,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, PadStep = int.MaxValue - 5, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
@@ -1155,11 +1198,8 @@ public partial class ValidateDiscOpening : Node
         return (into.X, into.Z);
     }
 
-    /// <summary>The hop: the button whose walk heading (a7: pad table less the view heading) is nearest the heading is held for
-    /// 90 field frames, the jump (0x80) pressed through field frames 4, 26 and 48; with <paramref name="hold"/> >= 0 the jump is
-    /// pressed once and the button let go after <paramref name="hold"/> frames of 100. <paramref name="pressFrame"/> selects
-    /// the first jump frame (default 4); the triple jumps are22frames apart. Returns where the body stands after.</summary>
-    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading, int hold = -1, int pressFrame = 4)
+    // One world-heading to pad-direction owner for fixed hops and scheduled input steps.
+    private static string HeadingButton(DiscFieldView view, int heading)
     {
         var ways = new Dictionary<string, (double X, double Z)>(); CameraWays(view, ways);
         string button = "ui_up"; double best = double.MaxValue;
@@ -1170,6 +1210,16 @@ public partial class ValidateDiscOpening : Node
             double miss = 1 - (way.X * hx + way.Z * hz) / length;
             if (miss < best) { best = miss; button = name; }
         }
+        return button;
+    }
+
+    /// <summary>The hop: the button whose walk heading (a7: pad table less the view heading) is nearest the heading is held for
+    /// 90 field frames, the jump (0x80) pressed through field frames 4, 26 and 48; with <paramref name="hold"/> >= 0 the jump is
+    /// pressed once and the button let go after <paramref name="hold"/> frames of 100. <paramref name="pressFrame"/> selects
+    /// the first jump frame (default 4); the triple jumps are22frames apart. Returns where the body stands after.</summary>
+    private async System.Threading.Tasks.Task<string> Hop(TitleLoop loop, DiscFieldView view, int heading, int hold = -1, int pressFrame = 4)
+    {
+        string button = HeadingButton(view, heading);
         static void Hold(string action, bool pressed) { RouteBattlePlayer.PressInput(action,pressed); }
         Hold(button, true); bool holding = true;
         for (int frame = 0; frame < (hold >= 0 ? 100 : 90) && IsInstanceValid(view); frame++)
