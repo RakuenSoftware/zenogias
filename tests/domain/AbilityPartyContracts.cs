@@ -69,9 +69,11 @@ Console.WriteLine($"ACTUAL_AI_EFFECT frames={f} complete={q.Playback.Phase} load
   p.Vm.Actor=p.Bodies[3];int ready=0;typeof(BattlePlayback).GetMethod("LoadAbility",BindingFlags.Instance|BindingFlags.NonPublic)!.Invoke(p,new object[]{13,(Action)(()=>ready++)});
   for(int f=0;f<500&&ready==0;f++)p.Frame();
   if(ready!=1||g.Controllers.Take(3).Any(c=>c!=null))throw new Exception("Original party exits did not include guest controllers");
+  // Method-boundary negative: the typed no-Gear sentinel represents the native byte ff, never a reloadable id.
+  e.State[1].Character.Gear.Id=-1;
   p.Vm.SignalRaised=true;for(int f=0;f<3;f++)p.Frame();
   if(p.AbilityPartyKind!=0||g.Controllers[0]==null||g.Controllers[1]!=null||g.Controllers[2]!=null||!ReferenceEquals(enemy,g.Controllers[3]))throw new Exception("Native GearID17 exclusion or enemy scope lost");
-  world.EndBattle();Console.WriteLine("KIND1_ESCORT native_slots012_exit=1 gear_id17_not_reloaded=1 enemy_unchanged=1");
+  world.EndBattle();Console.WriteLine("KIND1_ESCORT native_slots012_exit=1 gear_id17_and_none_not_reloaded=1 enemy_unchanged=1");
  }
 
  // A preparation loads the resource; only the later cast enters the effect's driver-state-8 wait.
