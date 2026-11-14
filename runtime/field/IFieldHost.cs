@@ -18,6 +18,8 @@ public interface IFieldHost
 {
     /// <summary>800a3074: an unchecked variable store past the variable bank, resolved by the owner of that native address.</summary>
     bool WriteOutsideVariables(int offset, int value);
+    /// <summary>8007a370: restore all nonempty party drawing buffers after a menu module returns.</summary>
+    void RestorePartySpriteBanks(bool stageParty = false);
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -473,6 +475,7 @@ public readonly record struct FieldSpriteSetup(int VramSlot, int BankMember, int
 public class UnboundFieldHost : IFieldHost
 {
     public virtual bool WriteOutsideVariables(int offset, int value) => false;
+    public virtual void RestorePartySpriteBanks(bool stageParty = false) { }
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public FieldMovie Movie { get; } = new();

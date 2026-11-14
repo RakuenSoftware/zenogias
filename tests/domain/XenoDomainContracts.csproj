@@ -47,6 +47,7 @@
     <Compile Include="../battlevm/FieldReach.cs" />
     <Compile Include="FieldTriggerNavigationContracts.cs" />
     <Compile Include="FieldVariableAliasContracts.cs" />
+    <Compile Include="FieldPartySpriteBankContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Shop.cs" />
     <Compile Include="ShopPlayerContracts.cs" />

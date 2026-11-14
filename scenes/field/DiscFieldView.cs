@@ -61,7 +61,7 @@ public partial class DiscFieldView : Node3D
             Vram = XenoVramPictures.ForDisc(Field, data.Textures, textures);
             Field.PrepareEnvironment(); LoadTimings.Lap("environment");
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
-            State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc));
+            State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc)) { PartySpriteBanks = loop.FieldPartySpriteBanks };
             State.Control.Field = loop.FieldWord; // 80078070: retain the saved/destination graphics bits; only archive reads mask them.
             State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
@@ -74,6 +74,7 @@ public partial class DiscFieldView : Node3D
                 Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => loop.Disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), Directories = disc.Directories, Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = assets.FieldDialogue(disc, FieldId, archive.Dialogue), TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            Host.PreparePartySpriteBanks();
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram); LoadTimings.Lap("host");
             // 80074108 draws the field compass every frame unless 800b21d1 hides it (fe 52 / fe 51, the control hold): the one
@@ -335,6 +336,7 @@ public partial class DiscFieldView : Node3D
     /// is out of the scene tree here (it re-enters after), so the title loop hands in its battle return mode.</summary>
     public void Restarted(BattleReturnMode returnMode)
     {
+        Host.RestorePartySpriteBanks(stageParty: true);
         Host.Control.Restart();
         SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)returnMode)); // 80078d64 .. 8007923c
         _leftMode = false;

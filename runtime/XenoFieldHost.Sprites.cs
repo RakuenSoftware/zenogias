@@ -243,6 +243,7 @@ public sealed partial class XenoFieldHost
     public void SpriteFrame()
     {
         if (Interpreter is not { } vm) return;
+        PreparePartySpriteBanks();
         if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         _linkedPieces.Clear();
         BuildActorFrames();   // 80075318 -> 8001d468 (the children's frames were built at the end of their last pass)

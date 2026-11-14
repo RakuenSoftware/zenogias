@@ -252,31 +252,45 @@ public sealed partial class XenoFieldHost : IFieldHost
         Sprites.Add((actor, setup));
         if (Drawings?.Bind(Scene, actor, setup, PartyBank(slot, character)) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
-    private readonly Dictionary<int, (int Drawing, Xeno.Disc.SpriteBank Bank)> _partyBanks = new();
     private readonly Dictionary<int, (Battle.BattleEffectTask Task, long Revision)> _changedPartyParts = new();
     /// <summary>Party slot <paramref name="slot"/>'s bank: the drawing staging chose (8006fabc), else the member itself (its
     /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
     private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
     {
+        PreparePartySpriteBanks();
         int drawing = Field.PartyDrawings[slot];
         if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
-        return _partyBanks.TryGetValue(slot, out var loaded) && loaded.Drawing == drawing ? loaded.Bank : LoadPartyBank(slot, drawing);
+        return Field.PartySpriteBanks.TryGet(slot, out var loaded) && loaded.Drawing == drawing ? loaded.Bank : LoadPartyBank(slot, drawing);
     }
 
-    private Xeno.Disc.SpriteBank LoadPartyBank(int slot, int drawing)
+    private Xeno.Disc.SpriteBank LoadPartyBank(int slot, int drawing) => Field.PartySpriteBanks.Load(slot, drawing, ReadPartyBank(drawing), PartyBankReplaced);
+    private byte[] ReadPartyBank(int drawing) => Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5));
+    private void PartyBankReplaced(Xeno.Disc.SpriteBank bank, byte[] previous)
     {
-        byte[] data = Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5));
-        if (!_partyBanks.TryGetValue(slot, out var loaded))
-        {
-            var bank = new Xeno.Disc.SpriteBank(data); _partyBanks[slot] = (drawing, bank); return bank;
-        }
-        byte[] previous = loaded.Bank.Data;
-        loaded.Bank.Reload(data); _partyBanks[slot] = (drawing, loaded.Bank);
         // Native cursors remain offsets into the slot's same fixed buffer, including child programs.
-        if (_spriteVm != null) foreach (var task in _spriteVm.Tasks) { if (ReferenceEquals(task.Code, previous)) task.Code = data; if (ReferenceEquals(task.Model, previous)) task.Model = data; }
-        foreach (var task in _spriteTasks.Values) { if (ReferenceEquals(task.Code, previous)) task.Code = data; if (ReferenceEquals(task.Model, previous)) task.Model = data; }
-        PartyBankChanged(loaded.Bank);
-        return loaded.Bank;
+        if (_spriteVm != null) foreach (var task in _spriteVm.Tasks) { if (ReferenceEquals(task.Code, previous)) task.Code = bank.Data; if (ReferenceEquals(task.Model, previous)) task.Model = bank.Data; }
+        foreach (var task in _spriteTasks.Values) { if (ReferenceEquals(task.Code, previous)) task.Code = bank.Data; if (ReferenceEquals(task.Model, previous)) task.Model = bank.Data; }
+        PartyBankChanged(bank);
+    }
+    /// <summary>8001b044 / 8001b3a8: same-mode handoffs keep bytes; changed modes restore each occupied slot.</summary>
+    public void PreparePartySpriteBanks(bool force = false)
+    {
+        int mode = (CurrentField & 0xc000) == 0 ? 1 : 2;
+        if (Field.PartySpriteBanks.Mode == mode && !force) return;
+        Span<int> drawings = stackalloc int[3];
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int character = World.PartyIdentity(slot);
+            drawings[slot] = character == 0xff ? 0xff : mode == 1 ? character : (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10;
+        }
+        Field.PartySpriteBanks.Prepare(mode, drawings, ReadPartyBank, PartyBankReplaced, force);
+    }
+    /// <summary>8007a370 / restarted field module: decode the party files again into their retained slot owners.</summary>
+    public void RestorePartySpriteBanks(bool stageParty = false)
+    {
+        if (stageParty || Field.PartySpriteBanks.Mode == 0) { PreparePartySpriteBanks(force: true); return; }
+        // 8007a370 uses the already staged drawing IDs, including explicit script replacements.
+        Field.PartySpriteBanks.Prepare(Field.PartySpriteBanks.Mode, Field.PartyDrawings, ReadPartyBank, PartyBankReplaced, force: true);
     }
 
     /// <summary>800a3074 stores without a bank bound check. Field init first locks the common sound file (80085890,
@@ -291,7 +305,7 @@ public sealed partial class XenoFieldHost : IFieldHost
         const uint capacity = 0x14000, stride = capacity + 8;
         if (address < first) return false;
         uint relative = address - first, slot = relative / stride, at = relative % stride;
-        if (slot >= 3 || at + 2 > capacity || !_partyBanks.TryGetValue((int)slot, out var loaded) || at + 2 > loaded.Bank.Data.Length) return false;
+        if (slot >= 3 || at + 2 > capacity || !Field.PartySpriteBanks.TryGet((int)slot, out var loaded) || at + 2 > loaded.Bank.Data.Length) return false;
         if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at)) == (ushort)value) return true;
         System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at), (ushort)value);
         PartyBankChanged(loaded.Bank);
