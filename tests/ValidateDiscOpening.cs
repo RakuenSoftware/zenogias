@@ -32,7 +32,7 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
@@ -165,11 +165,16 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:cam:N turns the field camera as a player does with L1 / R1: N presses of field_camera_right (N > 0)
                         // or of field_camera_left (N < 0), one octant each, before walking on (the footage's player turns it).
                         if (parts[1] == "cam") { route.Add((int.Parse(parts[0]), CameraStep, int.Parse(parts[2]), false)); continue; }
-                        // FIELD:aN[:t] steers to actor N (where it stands) instead of a fixed point.
+                        // FIELD:aN[:t] talks to actor N; :c instead walks into its native contact and awaits its receipt.
                         // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
                         // scene's floor area), as a player walks into a doorway.
                         if (parts[1].StartsWith('q')) { route.Add((int.Parse(parts[0]), QuadTarget + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t")); continue; }
-                        if (parts[1].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t"));
+                        if (parts[1].StartsWith('a'))
+                        {
+                            bool contact = parts.Length > 2 && parts[2] == "c";
+                            route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[1][1..]), 0, contact || parts.Length > 2 && parts[2] == "t"));
+                            if (contact) contacts.Add(route.Count - 1);
+                        }
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
                         if (parts.Length > 3 && Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
@@ -279,6 +284,7 @@ public partial class ValidateDiscOpening : Node
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
             string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
             var passedViews = new HashSet<ulong>();
+            var interaction = new RouteFieldInteraction();
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
             int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
@@ -289,6 +295,22 @@ public partial class ValidateDiscOpening : Node
             for (int tick = 0; tick < ticks; tick++)
             {
                 inputTick = tick;
+                // Observe native target ownership even while FE54/dialogue/menu holds the controls. Retire a
+                // finished interaction before another ambient confirm can start the same actor again.
+                if (IsInstanceValid(loop.DiscField) && routeIndex < route.Count &&
+                    route[routeIndex].Field == loop.DiscField!.FieldId && route[routeIndex].Talk &&
+                    route[routeIndex].X < int.MinValue + 256)
+                {
+                    int owner = route[routeIndex].X - int.MinValue;
+                    if (interaction.Observe(loop.DiscField.Interpreter, routeIndex, owner, loop.DiscMenuOpen || loop.MainMenu.IsOpen, contacts.Contains(routeIndex)))
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        GD.Print($"DISC_OPENING route reached field={loop.FieldId} point={routeIndex} actor={owner} interaction=complete tick={tick}");
+                        routeIndex++; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                        interaction.Reset();
+                    }
+                }
+                else if (IsInstanceValid(loop.DiscField)) interaction.Reset();
                 // The journal owns only ordinary field/map input. Battle and menu players keep their existing clocks;
                 // queued durations pause during those handoffs. The route planner pauses while manually steering; actual field visits are still observed.
                 bool inputEligible = !inBattle && battlingPlayer == null && !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null && loop.DiscBattle == null &&
@@ -649,6 +671,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 if (control && routeIndex < route.Count && inputWaitPoint != routeIndex && route[routeIndex].X != PassStep)
                 {
+                    if (interaction.Started) { want = null; jumpWant = false; goto RouteInputChosen; }
                     // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
                     // map position, 4096 to a unit, the world-map owner's).
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
@@ -751,6 +774,7 @@ public partial class ValidateDiscOpening : Node
                                 // Large scenery (beds, boulders) can be contacted without walking into its collision body.
                                 if ((view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) == 0)
                                     actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
+                                if (contacts.Contains(routeIndex)) actorArrival = 0; // contact starts at the native body's edge before its center
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
                             int quad = gx0 >= QuadTarget && gx0 < QuadTarget + 256 ? gx0 - QuadTarget : -1;
@@ -797,6 +821,8 @@ public partial class ValidateDiscOpening : Node
                                     GD.Print($"DISC_OPENING route awaiting input field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
                                     await Capture("input-wait");
                                 }
+                                else if (talk && interaction.Started) want = null; // windows/choices keep their existing input owner
+                                else if (contacts.Contains(routeIndex)) want = null;
                                 else if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
                                 {
@@ -855,7 +881,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (!plannedPad && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                else if (!plannedPad && (!interaction.Started || window) && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (untilDiscChange == 0 && endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
