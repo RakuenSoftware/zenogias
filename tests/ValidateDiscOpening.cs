@@ -469,6 +469,11 @@ public partial class ValidateDiscOpening : Node
                     else { confirmAge++; tap = confirmAge % 12 < RouteBattlePlayer.Tap ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
+                    if (tick % 600 == 0 && IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } tracedBattle)
+                    {
+                        var state = tracedBattle.State; var queue = state.Queue;
+                        GD.Print($"DISC_OPENING battle_state tick={tick} cycle={state.Cycle.Requested}/{state.Cycle.Completed} slot={state.Cycle.Slot} phase={state.Phase} ap={state.RemainingAp} queue={queue.Requested}/{queue.Running}/{queue.Completed} program={queue.Program} playback={queue.Playback.Index}/{queue.Playback.Count} waiting={queue.Playback.AwaitingPlayback} detail=\"{loop.DiscBattle.Playback.Describe()}\"");
+                    }
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
