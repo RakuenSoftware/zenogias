@@ -143,6 +143,8 @@ public sealed class BattleEffectTask
     public long BuildOrder;
     /// <summary>A frame build has written <see cref="Parts"/> (the buffer holds no retail parts before).</summary>
     public bool PartsBuilt;
+    /// <summary>The native part-cache rebuilds completed for this object (8001dae8).</summary>
+    public long PartsRevision;
     /// <summary>+40 bits 2..7: the parts the last build made.</summary>
     public int PartCount => (int)((U32(0x40) >> 2) & 0x3f);
     public const int TravelSize = 0x20;

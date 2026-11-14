@@ -312,7 +312,11 @@ public sealed partial class FieldInterpreter
     /// <summary>800a3018: reads variable byte offset <paramref name="variable"/>, unsigned when the script's bitmap says so.</summary>
     public int Get(int variable) => Variables.Read(variable, Script.IsUnsigned(variable));
     /// <summary>800a3074: stores the low 16 bits.</summary>
-    public void Set(int variable, int value) => Variables.Write(variable, value);
+    public void Set(int variable, int value)
+    {
+        if ((uint)variable >= FieldVariableBank.Length && Host.WriteOutsideVariables(variable, value)) return;
+        Variables.Write(variable, value);
+    }
 
     /// <summary>800acdec: u16 at PC+offset; bit 15 set = the literal value &amp; 0x7fff, otherwise a variable reference.</summary>
     public int ImmediateOrVariable(int offset)

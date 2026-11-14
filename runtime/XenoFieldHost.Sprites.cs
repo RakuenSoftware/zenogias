@@ -196,6 +196,7 @@ public sealed partial class XenoFieldHost
         bool drewA = _spriteAssets.ContainsKey(actor), drewB = _spriteAssets.ContainsKey(other);
         if (drewA != drewB) throw new InvalidOperationException($"16: actors {actor} and {other} exchange drawn objects and only one of them has a sprite drawing (the other's model object is not exchanged on the disc path).");
         Swap(_spriteTasks, actor, other); Swap(_spriteAssets, actor, other); Swap(_spriteSetups, actor, other);
+        Swap(_changedPartyParts, actor, other);
         foreach (int which in new[] { actor, other })
         {
             if (_spriteTasks.TryGetValue(which, out var task)) _spriteActors[task] = which;
@@ -301,6 +302,16 @@ public sealed partial class XenoFieldHost
     /// <summary>Each sprite that drew shows its frame clip (frame +0x34, mirrored with +0x3c bit 3); frame 0 draws nothing.</summary>
     private void PresentSprites()
     {
+        // A raw store into a bank changes future part builds, not the parts already cached by the native object.
+        // Rebind only after that same object has consumed the changed bytes through Compose/8001dae8.
+        foreach (int actor in new List<int>(_changedPartyParts.Keys))
+        {
+            var pending = _changedPartyParts[actor];
+            if (!_spriteTasks.TryGetValue(actor, out var task) || !ReferenceEquals(task, pending.Task)) { _changedPartyParts.Remove(actor); continue; }
+            if (task.PartsRevision == pending.Revision) continue;
+            if (_spriteSetups.TryGetValue(actor, out var setup) && Drawings != null) Redraw(actor, task, setup.Placement);
+            _changedPartyParts.Remove(actor);
+        }
         // The draw pass (80075b44) draws a sprite actor's frame +0x34 every frame; frame 0 draws nothing, so a drawing whose
         // program has shown no frame yet (or shows 0) is not seen, whatever clip the scene bound it at.
         foreach (var (actor, task) in _spriteTasks)
