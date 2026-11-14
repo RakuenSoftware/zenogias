@@ -58,7 +58,7 @@ public partial class ValidateDiscOpening : Node
             var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
-            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1;
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -802,7 +802,7 @@ public partial class ValidateDiscOpening : Node
                         }
                         else
                         {
-                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56; bool boxTalk = false, boxReached = false;
+                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56; bool boxTalk = false, boxReached = false, roundTalk = false;
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
@@ -814,6 +814,7 @@ public partial class ValidateDiscOpening : Node
                                     actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
                                 boxTalk = talk && (view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) != 0 && !contacts.Contains(routeIndex);
                                 if (boxTalk) boxReached = RouteFieldTalk.BoxReached(view.Host, gx0 - int.MinValue, me);
+                                roundTalk = talk && !boxTalk && !contacts.Contains(routeIndex);
                                 if (contacts.Contains(routeIndex)) actorArrival = 0; // contact starts at the native body's edge before its center
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
@@ -824,8 +825,9 @@ public partial class ValidateDiscOpening : Node
                                 if (tick >= navTick || navGoal != (gx0, gz0) || quad >= 0 && navQuadStep != routeIndex)
                                 {
                                     var previousGoal = navQuadGoal;
+                                    navTalkStep = roundTalk ? routeIndex : -1;
                                     navAim = NavigateAim(view.Host.Walkmesh, view.Host, view.Interpreter, me, gx0, gz0, quad, out navQuadGoal,
-                                        boxTalk ? route[routeIndex].X - int.MinValue : -1);
+                                        boxTalk ? route[routeIndex].X - int.MinValue : -1, roundTalk ? route[routeIndex].X - int.MinValue : -1);
                                     if (quad >= 0 && (navQuadStep != routeIndex || previousGoal != navQuadGoal))
                                     {
                                         GD.Print($"DISC_OPENING trigger_goal field={field} quad={quad} {NavNote}"); navQuadStep = routeIndex;
@@ -845,7 +847,10 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            bool actorReached = boxTalk ? boxReached : distance < actorArrival;
+                            bool roundFallback = roundTalk && navigate && !jumps.Contains(routeIndex) && navTalkStep == routeIndex && navQuadGoal is { } roundGoal && (roundGoal.X != gx0 || roundGoal.Z != gz0);
+                            if (roundFallback) actorArrival = Math.Max(1, RouteFieldTalk.RoundReach(view!.Host, route[routeIndex].X - int.MinValue) - 1);
+                            bool actorReached = boxTalk ? boxReached : roundFallback
+                                ? RouteFieldTalk.RoundReached(view!.Host, route[routeIndex].X - int.MinValue, me, 1) : distance < actorArrival;
                             bool facingActor = actorTarget && actorReached && facing < 8;
                             if (facingActor)
                             {
@@ -1085,8 +1090,9 @@ public partial class ValidateDiscOpening : Node
     /// up to the first change of layer) in a straight line inside the path's triangles, the body's width either side.
     /// Null when the goal is under the actor or no path is known (the walk then heads straight).
     /// </summary>
-    internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1)
+    internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
+        int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
         NavNote = "no walkmesh"; NavJump = false; resolvedQuad = null;
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return null;
@@ -1143,27 +1149,27 @@ public partial class ValidateDiscOpening : Node
             foreach (var pair in quadGoals) if (pair.Value.X == gx && pair.Value.Z == gz) goals.Add(pair.Key);
             if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
         }
-        else if (boxTarget >= 0)
+        else if (approachTarget >= 0)
         {
-            quadGoals = RouteFieldTalk.Candidates(mesh.Layers, host, boxTarget);
+            quadGoals = RouteFieldTalk.Candidates(mesh.Layers, host, approachTarget, roundTarget >= 0);
             foreach (var pair in quadGoals) if (pair.Value.X == gx && pair.Value.Z == gz) goals.Add(pair.Key);
             if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
         }
         else for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
         NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
         if (quad >= 0) NavNote += $" quad={quad} height={mode} interiors={quadGoals!.Count}";
-        if (boxTarget >= 0) NavNote += $" box={boxTarget} interiors={quadGoals!.Count}";
+        if (approachTarget >= 0) NavNote += $" {(roundTarget >= 0 ? "round" : "box")}={approachTarget} interiors={quadGoals!.Count}";
         var body = interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
         uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
         bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
         bool Blocked(int node)
         {
             // Native Commit masks movement-class layers even when their material checks are free.
-            if (boxTarget >= 0 && (body.Flags4 & (1u << (node >> 16))) != 0) return true;
+            if (approachTarget >= 0 && (body.Flags4 & (1u << (node >> 16))) != 0) return true;
             if (Free(node >> 16)) return false;
             uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0;
         }
-        if (boxTarget >= 0)
+        if (approachTarget >= 0)
         {
             foreach (int node in System.Linq.Enumerable.ToArray(quadGoals!.Keys))
                 if (Blocked(node)) { quadGoals.Remove(node); goals.Remove(node); }
@@ -1172,9 +1178,9 @@ public partial class ValidateDiscOpening : Node
         if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return null; }
         if (goals.Contains(start))
         {
-            if (boxTarget >= 0 && Blocked(start)) return null;
+            if (approachTarget >= 0 && Blocked(start)) return null;
             if (quadGoals != null) resolvedQuad = quadGoals[start];
-            if (boxTarget >= 0 && resolvedQuad is { } goal) return (goal.X, goal.Z);
+            if (approachTarget >= 0 && resolvedQuad is { } goal) return (goal.X, goal.Z);
             return null;
         }
         bool Steep(int from, int to) => !Free(to >> 16) && (Word(to) & 0x400000) != 0 && Centroid(to).Y < Centroid(from).Y - 10;
