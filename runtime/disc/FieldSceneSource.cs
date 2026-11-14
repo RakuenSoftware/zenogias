@@ -192,18 +192,40 @@ public static class FieldSceneSource
     public static List<FieldEntrance> Entrances(byte[] script)
     {
         var result = new List<FieldEntrance>();
-        if (script.Length < 0x86) throw new InvalidDataException("Field script is shorter than its header.");
-        int actors = BinaryPrimitives.ReadInt32LittleEndian(script.AsSpan(0x80));
-        int code = 0x84 + 64 * actors;
-        if (actors < 0 || code >= script.Length) throw new InvalidDataException($"Field script lists {actors} actors past its end.");
+        int code = EntranceCode(script);
         int first = BinaryPrimitives.ReadUInt16LittleEndian(script.AsSpan(0x84));
         if (script[code] != 0xff || first == 0 || (first - 1) % 7 != 0) return result;
         for (int index = 0; index < (first - 1) / 7; index++)
         {
-            int at = code + 1 + index * 7;
-            if (at + 7 > script.Length) throw new InvalidDataException("Field entrance table runs past the script.");
-            result.Add(new(BinaryPrimitives.ReadInt16LittleEndian(script.AsSpan(at)), BinaryPrimitives.ReadInt16LittleEndian(script.AsSpan(at + 2)), script[at + 4], script[at + 5], script[at + 6]));
+            TryEntrance(script, index, out var row);
+            result.Add(row);
         }
         return result;
+    }
+
+    /// <summary>8009fa54 checks the code's 0xff marker, then reads seven bytes at 1 + 7 * entry. The first
+    /// actor's script offset describes the declared rows, but is not a native lookup bound: hidden/off actors can
+    /// read following script bytes before their initializer switches them off. Keep the complete source buffer as
+    /// the bound, without changing the raw layer, camera or facing bytes.</summary>
+    public static bool TryEntrance(byte[] script, int entry, out FieldEntrance row)
+    {
+        int code = EntranceCode(script);
+        row = default;
+        if (script[code] != 0xff) return false;
+        long offset = code + 1L + 7L * entry;
+        if (offset < 0 || offset > script.Length - 7L)
+            throw new InvalidDataException($"Field entrance {entry} reads seven bytes outside its {script.Length}-byte script (8009fa54).");
+        int at = (int)offset;
+        row = new(BinaryPrimitives.ReadInt16LittleEndian(script.AsSpan(at)), BinaryPrimitives.ReadInt16LittleEndian(script.AsSpan(at + 2)), script[at + 4], script[at + 5], script[at + 6]);
+        return true;
+    }
+
+    private static int EntranceCode(byte[] script)
+    {
+        if (script.Length < 0x86) throw new InvalidDataException("Field script is shorter than its header.");
+        int actors = BinaryPrimitives.ReadInt32LittleEndian(script.AsSpan(0x80));
+        long code = 0x84L + 64L * actors;
+        if (actors < 0 || code >= script.Length) throw new InvalidDataException($"Field script lists {actors} actors past its end.");
+        return (int)code;
     }
 }

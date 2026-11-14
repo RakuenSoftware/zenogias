@@ -48,6 +48,7 @@
     <Compile Include="../RouteDialogueReadPause.cs" />
     <Compile Include="FieldInteractionContracts.cs" />
     <Compile Include="FieldMenuOwnershipContracts.cs" />
+    <Compile Include="FieldEntranceSourceContracts.cs" />
     <Compile Include="FieldActorAvoidanceContracts.cs" />
     <Compile Include="../battlevm/FieldReach.cs" />
     <Compile Include="FieldTriggerNavigationContracts.cs" />

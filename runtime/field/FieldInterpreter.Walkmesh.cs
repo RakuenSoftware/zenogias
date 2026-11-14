@@ -131,6 +131,18 @@ public sealed partial class FieldInterpreter
         LocateSurface(index);
         var body = Body(index);
         var start = body.Position; int startLayer = body.Layer;
+        if ((uint)body.Layer >= (uint)surface.Layers)
+        {
+            // An unchecked native entrance can place an OFF body past the layer table. Native Commit still reads
+            // unrelated RAM there. Retain only the observed inert state; never invent a surface or simulate that RAM.
+            if (RetainOffBodyOutsideSurfaces(index, body, surface))
+            {
+                actor.Fall = 0;
+                RecordTrail(index);
+                return;
+            }
+            throw Error($"actor {index} moves on layer {body.Layer} (+0x10), outside the walkmesh's {surface.Layers} layers");
+        }
         var saved = (short[])actor.Triangles.Clone();
         int layers = surface.Layers;
         Span<int> top = stackalloc int[4], depth = stackalloc int[4], order = stackalloc int[4];
@@ -246,6 +258,23 @@ public sealed partial class FieldInterpreter
         }
         Place(index, at, layer);
         RecordTrail(index);
+    }
+
+    // This is a typed-domain observational boundary, not an original OFF movement gate. Active, visible,
+    // scripted, moving, carried or surface-backed bodies continue to require a real layer.
+    private bool RetainOffBodyOutsideSurfaces(int index, FieldWalkSurface.Body body, FieldWalkSurface surface)
+    {
+        var entity = Entities[index]; var actor = Host.Actor(index);
+        if ((entity.Flags0 & 1) == 0 || (entity.Flags4 & 0x100000) == 0 || (entity.ObjectFlags & 0x20) == 0 ||
+            actor.Velocity != default || actor.Motion40 != default || actor.Lift != 0 || actor.Fall != 0 ||
+            actor.ModelSpeed != 0 || actor.ObjectC != 0 || actor.Object14 != 0 || actor.Carrier != 0xff)
+            return false;
+        int x = (short)(body.Position.X >> 16), z = (short)(body.Position.Z >> 16);
+        for (int layer = 0; layer < surface.Layers - 1; layer++)
+            if (surface.Mesh.Layers[layer].Surface(x, z, out _) >= 0 ||
+                surface.LayerSurface(body, layer, Host.PartyActorsSuspended, out _, out _, out _, out _) == 0)
+                return false;
+        return true;
     }
 
     /// <summary>80080968 on the actor's triangle of <paramref name="layer"/>.</summary>

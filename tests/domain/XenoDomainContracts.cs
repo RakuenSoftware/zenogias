@@ -31,6 +31,8 @@ internal static class XenoDomainContracts
             return;
         }
         FieldVariableAliasContracts.Run();
+        foreach (string argument in args.Where(static item => item.StartsWith("--field-entrance-rows=", StringComparison.Ordinal)))
+            FieldEntranceSourceContracts.Run(argument[22..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--field-entrance-rows needs --disc-image=PATH."));
         if (args.Contains("--surface-observer")) SurfaceObservationContracts.Run();
         FieldPartySpriteBankContracts.Run();
         if (args.Contains("--ability-party-contracts")) AbilityPartyContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--ability-party-contracts needs --disc-image=PATH."));

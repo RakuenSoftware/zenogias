@@ -324,9 +324,17 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
     public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
-        if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
-        if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
-        var row = Entrances[entry];
+        Xeno.Disc.FieldEntrance row;
+        if (SceneData is { } source)
+        {
+            if (!Xeno.Disc.FieldSceneSource.TryEntrance(source.Archive.Script, entry, out row)) return null;
+        }
+        else
+        {
+            if (Entrances.Count == 0) return null;
+            if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
+            row = Entrances[entry];
+        }
         Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
         PlaceActor(actor, row.X, row.Z);
         return (row.Camera, row.Facing);
