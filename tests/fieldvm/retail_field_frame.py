@@ -43,7 +43,7 @@ from psx_gte import Gte
 
 P = lambda a: a & 0x1fffffff
 # The heap: the boot places it after the game mode's code (80019b3c: 80031b10(end + 0x800)); its top is below the stack.
-OVERLAY, SAVE, HEAP0, HEAP1 = 0x8006faf0, 0x8006d634, 0x800c4a70, 0x801f0000
+OVERLAY, SAVE, HEAP0, HEAP1 = 0x8006faf0, 0x8006d634, 0x800c4a70, 0x801fc000
 BSS = (0x800af5e4, 0x800c426c)
 ENTRY = 0x80077e88
 MECHA = 0x801dc000
@@ -212,17 +212,36 @@ class Field:
 
     def boot_state(self):
         """What the boot leaves for the field mode that the field's text reads: the dialogue font and the system text
-        (80033558 / 800335f4 with kernel directory 1 files 4 and 5, each in a heap block of its own, as the boot keeps them),
+        (80033558 / 800335f4 with kernel directory 1 files 4 and 5, locked mode-1 allocations at the heap's top),
         New Game's record (8001b970: the kernel record into 8006d634 with the names as font codes, 80033b34) and New Game's
         window colour (800594d4 = 88 76 54, 8001bb74)."""
         c = self.cpu
         # Boot 80019660 -> 80028230 -> 800282ec sets mode a0 through this original helper; stream setup retains it.
         self.call(0x8002a428, 0xa0)
-        for data, routine in ((self.font, 0x80033558), (self.system_text, 0x800335f4)):
-            at = self.call(0x80031bdc, len(data), 0)
-            c.mem_write(P(at), data); self.call(routine, at)
+        # 80019638 starts below the later overlay. Compressed temporary files come from the bottom; 80032e88(file,1)
+        # unpacks to the top and the initializers lock those blocks. A mode-0 unpack would incorrectly put retained text
+        # inside the field's later packet allocations and turn native heap-alias probes into false text mutations.
+        self.call(0x80031a68, OVERLAY, HEAP1)
+        self.call(0x80028470, 0, 1)
+        for number, routine in ((6, 0x80033558), (7, 0x800335f4)):
+            size = self.call(0x80028738, number)
+            packed = self.call(0x80031bdc, size, 0)
+            self.call(0x800295d8, number, packed, 0, 0)
+            self.call(0x800324b8, 0x31)
+            at = self.call(0x80032e88, packed, 1)
+            self.call(routine, at)
+            self.call(0x800320e8, packed)
         self.call(0x8001b970); self.record_start()
         c.mem_write(P(0x800594d4), bytes([0x88, 0x76, 0x54]))
+        # 80019acc: retire unlocked boot blocks above the future BSS, read the overlay, clear BSS, then lower the free
+        # heap to BSS end+4 and reset tags. Retained font/system blocks survive both original 31b10 calls.
+        self.call(0x80031b10, BSS[1] + 0x800)
+        c.mem_write(P(OVERLAY), self.overlay)
+        c.mem_write(P(BSS[0]), bytes(BSS[1] - BSS[0]))
+        for address in self.code_words:
+            if OVERLAY <= address < OVERLAY + len(self.overlay): c.mem_write(P(address), bytes(4))
+        self.call(0x80031b10, BSS[1] + 4)
+        self.call(0x80031a30)
 
     def a(self, i): return self.cpu.reg_read((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i])
     def w32(self, a): return struct.unpack('<I', self.cpu.mem_read(P(a), 4))[0]
