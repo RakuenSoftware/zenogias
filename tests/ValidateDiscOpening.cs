@@ -814,7 +814,8 @@ public partial class ValidateDiscOpening : Node
                                 if (tick >= navTick || navGoal != (gx0, gz0) || quad >= 0 && navQuadStep != routeIndex)
                                 {
                                     var previousGoal = navQuadGoal;
-                                    navAim = NavigateAim(view.Host.Walkmesh, view.Host, view.Interpreter, me, gx0, gz0, quad, out navQuadGoal);
+                                    navAim = NavigateAim(view.Host.Walkmesh, view.Host, view.Interpreter, me, gx0, gz0, quad, out navQuadGoal,
+                                        boxTalk ? route[routeIndex].X - int.MinValue : -1);
                                     if (quad >= 0 && (navQuadStep != routeIndex || previousGoal != navQuadGoal))
                                     {
                                         GD.Print($"DISC_OPENING trigger_goal field={field} quad={quad} {NavNote}"); navQuadStep = routeIndex;
@@ -867,7 +868,7 @@ public partial class ValidateDiscOpening : Node
                                     }
                                     routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
-                            else if (quad >= 0 && navQuadGoal == null) { want = null; }
+                            else if ((quad >= 0 || boxTalk && navigate) && navQuadGoal == null) { want = null; }
                             else
                             {
                                 // Held against something for 4 s (an actor standing in the way), the player steps aside for a
@@ -1074,7 +1075,7 @@ public partial class ValidateDiscOpening : Node
     /// up to the first change of layer) in a straight line inside the path's triangles, the body's width either side.
     /// Null when the goal is under the actor or no path is known (the walk then heads straight).
     /// </summary>
-    internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad)
+    internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1)
     {
         NavNote = "no walkmesh"; NavJump = false; resolvedQuad = null;
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
@@ -1132,19 +1133,40 @@ public partial class ValidateDiscOpening : Node
             foreach (var pair in quadGoals) if (pair.Value.X == gx && pair.Value.Z == gz) goals.Add(pair.Key);
             if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
         }
+        else if (boxTarget >= 0)
+        {
+            quadGoals = RouteFieldTalk.Candidates(mesh.Layers, host, boxTarget);
+            foreach (var pair in quadGoals) if (pair.Value.X == gx && pair.Value.Z == gz) goals.Add(pair.Key);
+            if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
+        }
         else for (int l = 0; l < bodies; l++) for (int t = 0; t < mesh.Layers[l].Triangles.Length; t++) if (Inside(l << 16 | t, gx, gz)) goals.Add(l << 16 | t);
         NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
         if (quad >= 0) NavNote += $" quad={quad} height={mode} interiors={quadGoals!.Count}";
-        if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return null; }
-        if (goals.Contains(start))
-        {
-            if (quadGoals != null) resolvedQuad = quadGoals[start];
-            return null;
-        }
+        if (boxTarget >= 0) NavNote += $" box={boxTarget} interiors={quadGoals!.Count}";
         var body = interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
         uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
         bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
-        bool Blocked(int node) { if (Free(node >> 16)) return false; uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0; }
+        bool Blocked(int node)
+        {
+            // Native Commit masks movement-class layers even when their material checks are free.
+            if (boxTarget >= 0 && (body.Flags4 & (1u << (node >> 16))) != 0) return true;
+            if (Free(node >> 16)) return false;
+            uint m = Word(node); return (classes & (m >> 5)) != 0 || (m & 0x800000) != 0;
+        }
+        if (boxTarget >= 0)
+        {
+            foreach (int node in System.Linq.Enumerable.ToArray(quadGoals!.Keys))
+                if (Blocked(node)) { quadGoals.Remove(node); goals.Remove(node); }
+            if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
+        }
+        if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return null; }
+        if (goals.Contains(start))
+        {
+            if (boxTarget >= 0 && Blocked(start)) return null;
+            if (quadGoals != null) resolvedQuad = quadGoals[start];
+            if (boxTarget >= 0 && resolvedQuad is { } goal) return (goal.X, goal.Z);
+            return null;
+        }
         bool Steep(int from, int to) => !Free(to >> 16) && (Word(to) & 0x400000) != 0 && Centroid(to).Y < Centroid(from).Y - 10;
         // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
         // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
