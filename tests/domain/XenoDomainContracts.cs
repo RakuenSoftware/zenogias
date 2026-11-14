@@ -37,6 +37,8 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--worldmap-bridge=", StringComparison.Ordinal)))
             WorldMapBridgeContracts.Run(argument[18..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--worldmap-bridge needs --disc-image=PATH."));
         if (args.Contains("--field-interaction")) FieldInteractionContracts.Run();
+        foreach (string argument in args.Where(static item => item.StartsWith("--field-menu-ownership=", StringComparison.Ordinal)))
+            FieldMenuOwnershipContracts.Run(argument[23..]);
         if (args.Contains("--field-box-talk")) FieldBoxTalkContracts.Run();
         if (args.Contains("--field-round-talk")) FieldRoundTalkContracts.Run(args.FirstOrDefault(a => a.StartsWith("--disc-image="))?[13..] ?? throw new ArgumentException("--field-round-talk needs --disc-image=PATH."));
         if (args.Contains("--worldmap-heading")) WorldMapHeadingContracts.Run(args.FirstOrDefault(a=>a.StartsWith("--disc-image="))?[13..] ?? throw new ArgumentException("--worldmap-heading needs --disc-image=PATH."));

@@ -468,6 +468,7 @@ public partial class ValidateDiscOpening : Node
                 {
                     if (held != null) { Press(held, false); held = null; }
                     bool saving = routeIndex < route.Count && route[routeIndex].Field == loop.FieldId && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].Field == loop.FieldId && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
+                    saving = RouteFieldInteraction.ShouldSaveMenu(saving, loop.MainMenu.State.RequestMode);
                     if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
                     if (route[routeIndex].X != SaveStep) routeIndex++;
                     var before = new byte[]?[TitleLoop.SaveSlots];

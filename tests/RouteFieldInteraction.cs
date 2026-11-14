@@ -13,6 +13,9 @@ internal sealed class RouteFieldInteraction
   arrivedTicks++;
   return explicitActor || arrivedTicks < 60;
  }
+ /// <summary>Route intent cannot turn an equipment menu into a save menu. FE55 snapshots the native
+ /// FE99 parameter; File lists Save only when that copied low byte is nonzero.</summary>
+ public static bool ShouldSaveMenu(bool requested, int requestMode) => requested && (requestMode & 0xff) != 0;
  public bool WaitingForPrevious { get; private set; }
  public bool Started { get; private set; }
  private bool _talkStarted,_windowSeen;
