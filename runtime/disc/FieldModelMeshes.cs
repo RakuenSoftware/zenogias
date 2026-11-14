@@ -31,6 +31,8 @@ public sealed class MeshGroup
     /// give the colour times IR' / 4096).</summary>
     public bool MatrixLit;
     public double[] EnvironmentOrigin = [0, 0], EnvironmentSize = [1, 1];
+    /// <summary>Original TMD primitive/corner and blend gain per emitted vertex; absent for ordinary field geometry.</summary>
+    public List<(int Primitive, int Corner, double Gain)> PacketCorners = new();
     public int VertexCount => Vertices.Count / 3;
 }
 
@@ -181,6 +183,7 @@ public static class FieldModelMeshes
             foreach (int corner in order)
             {
                 int vertex = primitive.Index(corner); AddVertex(target, vertex, primitive);
+                if (primitive.PacketIndex >= 0) target.PacketCorners.Add((primitive.PacketIndex, corner, gain));
                 if (gouraud) target.LightNormals.AddRange([block.Normals[vertex * 3] / 4096.0, -block.Normals[vertex * 3 + 1] / 4096.0, block.Normals[vertex * 3 + 2] / 4096.0]);
                 else target.LightNormals.AddRange([face.X / 4096.0, -face.Y / 4096.0, face.Z / 4096.0]);
                 if (!vertexNormals || !AddNormal(target, vertex)) target.Normals.AddRange(flatNormal);

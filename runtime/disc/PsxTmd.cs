@@ -182,8 +182,9 @@ public static class PsxTmd
     public static FieldModel ToFieldModel(TmdObject source, int? blendRate, out int skipped)
     {
         var primitives = new List<FieldPrimitive>(source.Primitives.Length); skipped = 0;
-        foreach (var p in source.Primitives)
+        for (int packetIndex = 0; packetIndex < source.Primitives.Length; packetIndex++)
         {
+            var p = source.Primitives[packetIndex];
             if (p.Kind != TmdPrimitiveKind.Polygon) { skipped++; continue; }
             byte U(int corner) => p.Textured ? p.Uv[Math.Min(corner, p.Corners - 1) * 2] : (byte)0;
             byte V(int corner) => p.Textured ? p.Uv[Math.Min(corner, p.Corners - 1) * 2 + 1] : (byte)0;
@@ -192,7 +193,7 @@ public static class PsxTmd
             if (blendRate is { } rate && p.SemiTransparent) page = (page & ~0x60) | (rate & 3) << 5;
             uint command = p.Colors.Length >= 3 ? (uint)(p.Colors[0] | p.Colors[1] << 8 | p.Colors[2] << 16) : 0x808080u;
             primitives.Add(new FieldPrimitive(0, p.Corners, p.Textured, p.SemiTransparent, p.Gouraud, p.RawTexture, false,
-                I(0), I(1), I(2), I(3), U(0), V(0), U(1), V(1), U(2), V(2), U(3), V(3), page, p.Clut, command));
+                I(0), I(1), I(2), I(3), U(0), V(0), U(1), V(1), U(2), V(2), U(3), V(3), page, p.Clut, command) { PacketIndex = packetIndex });
         }
         var block = new FieldModelBlock { Flags = 0, Vertices = source.Vertices, Normals = [], SeparateNormals = false, Morphs = [], Primitives = primitives.ToArray() };
         return new FieldModel { Blocks = [block] };

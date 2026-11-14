@@ -61,7 +61,7 @@ public sealed partial class XenoFieldHost
     {
         var tasks = SpriteVm.Tasks;
         if (_childModels == null && Vram != null) _childModels = new SpriteTaskModels(Scene, Vram.Words, Vram, ChildPlace, Report, ChildModelBase, ChildModelCount);
-        _childModels?.Present(tasks);
+        _childModels?.Present(tasks, SpriteVm.DrawBuffer);
         foreach (var actor in _childActors.Values) { Scene.SetCharacterVisibility(actor, false); _freeChildActors.Push(actor); }
         _childActors.Clear();
     }
