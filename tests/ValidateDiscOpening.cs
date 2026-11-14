@@ -870,7 +870,9 @@ public partial class ValidateDiscOpening : Node
                                 }
                                 else if (talk && interaction.Started) want = null; // windows/choices keep their existing input owner
                                 else if (contacts.Contains(routeIndex)) want = null;
-                                else if (talk && ++arrivedTicks < 60) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
+                                // Explicit actor goals finish only through their observed interaction (or native scene/menu handoff).
+                                // Position plus repeated Circle is not evidence that an inactive target accepted Talk.
+                                else if (talk && RouteFieldInteraction.AwaitUnobservedTalk(actorTarget, ref arrivedTicks)) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
                                 {
                                     GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");

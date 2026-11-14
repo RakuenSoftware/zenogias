@@ -8,6 +8,17 @@ internal static class FieldInteractionContracts
   byte[] bytes=new byte[0x84+128+1];BitConverter.GetBytes(2).CopyTo(bytes,0x80);var host=new UnboundFieldHost();var vm=new FieldInterpreter(new FieldScript(bytes),new FieldVariableBank(new ScriptVariables(),new ScriptVariables()),host);var receipt=new RouteFieldInteraction();
   bool Observe(int point=0,int owner=1,bool menu=false,bool contact=false)=>receipt.Observe(vm,point,owner,menu,contact);
   Check(!Observe()&&!receipt.Started,"idle target completed");
+  // Position/confirm attempts cannot complete an explicit inactive target. This is the same arrival
+  // policy used by Opening, combined with its real receipt observer rather than a fitted timeout.
+  int actorArrivals=0;
+  vm.Entities[1].Flags0|=1;
+  for(int tick=0;tick<180;tick++)
+   Check(RouteFieldInteraction.AwaitUnobservedTalk(true,ref actorArrivals)&&!Observe()&&!receipt.Started,
+    "unaccepted explicit Talk timed out into success");
+  vm.Entities[1].Flags0&=~1u;
+  int numericArrivals=0;
+  for(int tick=1;tick<60;tick++)Check(RouteFieldInteraction.AwaitUnobservedTalk(false,ref numericArrivals),"numeric Talk ended early");
+  Check(!RouteFieldInteraction.AwaitUnobservedTalk(false,ref numericArrivals)&&numericArrivals==60,"numeric Talk legacy arrival changed");
   var slot=vm.Entities[1].Slots[1];slot.Script=2;slot.Priority=3;Check(!Observe()&&receipt.Started,"nativeTalk slot not latched");
   host.Control.PlayerHold=-1;slot.Reset();Check(!Observe(),"FE54 director handoff completed early");host.Control.PlayerHold=0;
   var window=host.DialogueWindows.Windows[0];window.Owner=1;window.Closing=0;Check(!Observe(),"owned window completed early");window.Closing=-1;window.Owner=255;
