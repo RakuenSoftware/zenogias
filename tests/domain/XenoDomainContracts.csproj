@@ -38,6 +38,8 @@
     <Compile Include="InputJournalContracts.cs" />
     <Compile Include="../RouteFieldTrigger.cs" />
     <Compile Include="../RouteFieldAvoidance.cs" />
+    <Compile Include="../RouteFieldTalk.cs" />
+    <Compile Include="FieldBoxTalkContracts.cs" />
     <Compile Include="../RouteFieldInteraction.cs" />
     <Compile Include="FieldInteractionContracts.cs" />
     <Compile Include="FieldActorAvoidanceContracts.cs" />

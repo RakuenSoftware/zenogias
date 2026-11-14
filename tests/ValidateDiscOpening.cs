@@ -785,7 +785,7 @@ public partial class ValidateDiscOpening : Node
                         }
                         else
                         {
-                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56;
+                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56; bool boxTalk = false, boxReached = false;
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
@@ -795,6 +795,8 @@ public partial class ValidateDiscOpening : Node
                                 // Large scenery (beds, boulders) can be contacted without walking into its collision body.
                                 if ((view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) == 0)
                                     actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
+                                boxTalk = talk && (view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) != 0 && !contacts.Contains(routeIndex);
+                                if (boxTalk) boxReached = RouteFieldTalk.BoxReached(view.Host, gx0 - int.MinValue, me);
                                 if (contacts.Contains(routeIndex)) actorArrival = 0; // contact starts at the native body's edge before its center
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
@@ -825,7 +827,8 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            bool facingActor = actorTarget && distance < actorArrival && facing < 8;
+                            bool actorReached = boxTalk ? boxReached : distance < actorArrival;
+                            bool facingActor = actorTarget && actorReached && facing < 8;
                             if (facingActor)
                             {
                                 facing++; distance = actorArrival;
@@ -834,7 +837,7 @@ public partial class ValidateDiscOpening : Node
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if ((quad >= 0 ? inQuad : distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
+                            if ((quad >= 0 ? inQuad : actorTarget ? actorReached && !facingActor : distance < (field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
                             {
                                 if (stuck > 1200 && journal != null)
                                 {
