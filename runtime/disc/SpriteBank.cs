@@ -52,19 +52,22 @@ public sealed class SpriteFrame
 /// </summary>
 public sealed partial class SpriteBank
 {
-    public byte[] Data { get; }
-    public int AnimationTable { get; }
-    public int FrameTable { get; }
-    public int PaletteTable { get; }
-    public int AnimationCount { get; }
-    public int FrameCount { get; }
+    public byte[] Data { get; private set; } = null!;
+    public int AnimationTable { get; private set; }
+    public int FrameTable { get; private set; }
+    public int PaletteTable { get; private set; }
+    public int AnimationCount { get; private set; }
+    public int FrameCount { get; private set; }
     /// <summary>Frame table bit 0x8000: pieces are rectangles of pictures already in VRAM.</summary>
-    public bool SheetPictures { get; }
-    public byte[] FrameAliases { get; }
-    public int PaletteCount { get; }
-    public int PaletteVariants { get; }
+    public bool SheetPictures { get; private set; }
+    public byte[] FrameAliases { get; private set; } = [];
+    public int PaletteCount { get; private set; }
+    public int PaletteVariants { get; private set; }
 
-    public SpriteBank(byte[] data)
+    public SpriteBank(byte[] data) => Reload(data);
+
+    /// <summary>Decode replacement bytes in the same native sprite-buffer owner. Existing references to this set remain valid.</summary>
+    public void Reload(byte[] data)
     {
         Data = data ?? throw new ArgumentNullException(nameof(data));
         if (data.Length < 16) throw new InvalidDataException("Sprite bank is shorter than its header.");

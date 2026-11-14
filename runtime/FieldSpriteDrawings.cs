@@ -23,6 +23,18 @@ public sealed class FieldSpriteDrawings : IDisposable
     private readonly XenogearsAssets _assets;
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _members;
     private readonly Dictionary<(FieldSpritePlacement, SpriteBank?, string, SpriteBank?), CharacterAsset> _decoded = new();
+    private readonly List<CharacterAsset> _retired = new();
+    private long _drawingGeneration;
+
+    /// <summary>A native write changed a party bank's frame bytes. Existing bindings live until replaced or disposed;
+    /// subsequent bindings decode the changed bytes rather than reusing their old pictures.</summary>
+    public void Invalidate(SpriteBank bank)
+    {
+        var keys = new List<(FieldSpritePlacement, SpriteBank?, string, SpriteBank?)>();
+        foreach (var pair in _decoded)
+            if (ReferenceEquals(pair.Key.Item2, bank) || ReferenceEquals(pair.Key.Item4, bank)) keys.Add(pair.Key);
+        foreach (var key in keys) { _retired.Add(_decoded[key]); _decoded.Remove(key); }
+    }
     /// <summary>The alternate set's frames are numbered from here in a drawing.</summary>
     public const int AlternateFrames = 512;
     private readonly Dictionary<int, SpriteBank> _banks = new();
@@ -60,7 +72,7 @@ public sealed class FieldSpriteDrawings : IDisposable
         placement.UploadPalettes(bank, _vram.Words);
         string pageKey = pages == null ? "" : string.Concat(System.Linq.Enumerable.Select(pages, page => $"-p{page.X:x}.{page.Y:x}"));
         if (_decoded.TryGetValue((placement, alternate, pageKey, party), out var asset)) return (asset, bank);
-        string name = $"sprite-{(party == null ? member.ToString() : $"party{_decoded.Count}")}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}{pageKey}";
+        string name = $"sprite-generation{++_drawingGeneration}-{(party == null ? member.ToString() : $"party{_decoded.Count}")}-{placement.Slot}-{placement.Clut.X}-{placement.Clut.Y}{(alternate == null ? "" : $"-alt{_decoded.Count}")}{pageKey}";
         var sheet = placement.Sheet(_vram.Words);
         if (pages != null)
         {
@@ -70,10 +82,13 @@ public sealed class FieldSpriteDrawings : IDisposable
         }
         int variant = placement.Variant;
         var timing = LoadTimings.Measure("sprite_content");
-        var content = _assets.CharacterDrawing(bank, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
+        // Prepared frame geometry is the native object's cached parts. Live VRAM callbacks may update texels,
+        // but must not reread later raw writes/reloads through the mutable slot bank before its next part build.
+        var pictures = party == null ? bank : new SpriteBank((byte[])bank.Data.Clone());
+        var content = _assets.CharacterDrawing(pictures, SpriteHost.Field, [], sheet, placement.Variant, live: _vram, name: name,
             extend: built =>
             {
-                SpriteCharacterDefinition.AddFrameClips(built, bank, "frame", 0, sheet, variant);
+                SpriteCharacterDefinition.AddFrameClips(built, pictures, "frame", 0, sheet, variant);
                 if (alternate != null) SpriteCharacterDefinition.AddFrameClips(built, alternate, "alternate", AlternateFrames, alternate.SheetPictures ? sheet : null, variant);
                 // The engine binds a drawing at its "idle" clip; the sprite program replaces it with its own frame in the same
                 // setup (80076ac0 starts animation 0 and ticks it), so the binding holds frame 1 until then.
@@ -108,5 +123,5 @@ public sealed class FieldSpriteDrawings : IDisposable
         return (bank, placement, asset);
     }
 
-    public void Dispose() { foreach (var asset in _decoded.Values) asset.Dispose(); _decoded.Clear(); }
+    public void Dispose() { foreach (var asset in _decoded.Values) asset.Dispose(); _decoded.Clear(); foreach (var asset in _retired) asset.Dispose(); _retired.Clear(); }
 }

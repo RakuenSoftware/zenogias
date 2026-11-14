@@ -16,6 +16,8 @@ namespace Xeno.Field;
 /// </summary>
 public interface IFieldHost
 {
+    /// <summary>800a3074: an unchecked variable store past the variable bank, resolved by the owner of that native address.</summary>
+    bool WriteOutsideVariables(int offset, int value);
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -470,6 +472,7 @@ public readonly record struct FieldSpriteSetup(int VramSlot, int BankMember, int
 /// <summary>A minimal host with no engine behind it (every actor scheduled, nothing suspended): for scripts and tests that only use the interpreter's own opcodes.</summary>
 public class UnboundFieldHost : IFieldHost
 {
+    public virtual bool WriteOutsideVariables(int offset, int value) => false;
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public FieldMovie Movie { get; } = new();

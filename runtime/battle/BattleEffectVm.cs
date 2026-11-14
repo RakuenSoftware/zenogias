@@ -692,6 +692,7 @@ public sealed partial class BattleEffectVm
             palettes, (int)((mode >> 20) & 0xf), pages, _queuedVram, out int height, out int extent, task.MakeSubgroupTable);
         task.Set16(0x36, height); task.Set16(0x38, extent);
         task.PartsBuilt = true;
+        task.PartsRevision++;
         task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);
         FrameBuilds++;
     }

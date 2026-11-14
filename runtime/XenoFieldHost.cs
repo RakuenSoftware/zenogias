@@ -252,15 +252,57 @@ public sealed partial class XenoFieldHost : IFieldHost
         Sprites.Add((actor, setup));
         if (Drawings?.Bind(Scene, actor, setup, PartyBank(slot, character)) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
-    private readonly Dictionary<int, Xeno.Disc.SpriteBank> _partyBanks = new();
+    private readonly Dictionary<int, (int Drawing, Xeno.Disc.SpriteBank Bank)> _partyBanks = new();
+    private readonly Dictionary<int, (Battle.BattleEffectTask Task, long Revision)> _changedPartyParts = new();
     /// <summary>Party slot <paramref name="slot"/>'s bank: the drawing staging chose (8006fabc), else the member itself (its
     /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
     private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
     {
         int drawing = Field.PartyDrawings[slot];
         if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
-        if (!_partyBanks.TryGetValue(drawing, out var bank)) _partyBanks[drawing] = bank = new Xeno.Disc.SpriteBank(Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5)));
-        return bank;
+        return _partyBanks.TryGetValue(slot, out var loaded) && loaded.Drawing == drawing ? loaded.Bank : LoadPartyBank(slot, drawing);
+    }
+
+    private Xeno.Disc.SpriteBank LoadPartyBank(int slot, int drawing)
+    {
+        byte[] data = Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5));
+        if (!_partyBanks.TryGetValue(slot, out var loaded))
+        {
+            var bank = new Xeno.Disc.SpriteBank(data); _partyBanks[slot] = (drawing, bank); return bank;
+        }
+        byte[] previous = loaded.Bank.Data;
+        loaded.Bank.Reload(data); _partyBanks[slot] = (drawing, loaded.Bank);
+        // Native cursors remain offsets into the slot's same fixed buffer, including child programs.
+        if (_spriteVm != null) foreach (var task in _spriteVm.Tasks) { if (ReferenceEquals(task.Code, previous)) task.Code = data; if (ReferenceEquals(task.Model, previous)) task.Model = data; }
+        foreach (var task in _spriteTasks.Values) { if (ReferenceEquals(task.Code, previous)) task.Code = data; if (ReferenceEquals(task.Model, previous)) task.Model = data; }
+        PartyBankChanged(loaded.Bank);
+        return loaded.Bank;
+    }
+
+    /// <summary>800a3074 stores without a bank bound check. Field init first locks the common sound file (80085890,
+    /// directory 4 native file a8), then allocates three 14000-byte party drawing buffers (80077c98..80077d10).
+    /// Resolve only those owned sprite bytes; other native memory remains unmodelled and is rejected.</summary>
+    public bool WriteOutsideVariables(int offset, int value)
+    {
+        if ((uint)offset > ushort.MaxValue) return false;
+        uint address = 0x800c3a68u + ((uint)offset & ~1u);
+        // 80019b3c / 80077e88: the field BSS ends at 800c426c; heap reset uses end+4, with an eight-byte header.
+        uint first = 0x800c4278u + ((uint)ReadFieldFile(0xa8).Length + 3u & ~3u) + 8u;
+        const uint capacity = 0x14000, stride = capacity + 8;
+        if (address < first) return false;
+        uint relative = address - first, slot = relative / stride, at = relative % stride;
+        if (slot >= 3 || at + 2 > capacity || !_partyBanks.TryGetValue((int)slot, out var loaded) || at + 2 > loaded.Bank.Data.Length) return false;
+        if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at)) == (ushort)value) return true;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at), (ushort)value);
+        PartyBankChanged(loaded.Bank);
+        return true;
+    }
+    private void PartyBankChanged(Xeno.Disc.SpriteBank bank)
+    {
+        if (Drawings == null) return;
+        Drawings.Invalidate(bank);
+        foreach (var pair in _spriteSetups)
+            if (_spriteTasks.TryGetValue(pair.Key, out var task) && (ReferenceEquals(task.Primary, bank) || ReferenceEquals(task.Alternate, bank))) _changedPartyParts[pair.Key] = (task, task.PartsRevision);
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
