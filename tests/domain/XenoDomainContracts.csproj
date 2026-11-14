@@ -45,6 +45,7 @@
     <Compile Include="FieldRoundTalkContracts.cs" />
     <Compile Include="SurfaceObservationContracts.cs" />
     <Compile Include="../RouteFieldInteraction.cs" />
+    <Compile Include="../RouteDialogueReadPause.cs" />
     <Compile Include="FieldInteractionContracts.cs" />
     <Compile Include="FieldActorAvoidanceContracts.cs" />
     <Compile Include="../battlevm/FieldReach.cs" />

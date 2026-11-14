@@ -606,6 +606,18 @@ public partial class ValidateDiscOpening : Node
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     continue;
                 }
+                // A window closes after the scripts/ActorFrame pass. Give its caller neutral native frames
+                // to consume that close before ambient Circle can retire and re-open the same Talk in one pass.
+                // This also applies after the last queued answer and to ordinary non-choice dialogue.
+                if (IsInstanceValid(loop.DiscField) && answerReadPause.ObserveClosed(
+                    loop.DiscField!.Host.DialogueWindows, loop.DiscField.Host.DialogueFrames))
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false; confirmAge = 0;
+                    await Step(loop);
+                    continue;
+                }
                 // Own queued choices through their confirm press. Native scripts reuse the same window record for
                 // nested questions, so object identity cannot distinguish a newly opened choice from the previous one.
                 FieldDialogueWindow? choiceWindow = null;
