@@ -82,7 +82,7 @@ public partial class TitleLoop : Node
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
-        _fieldWord = -1; FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
+        _fieldWord = -1; FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; DiscBattleMusicContinues = false; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         DropDiscBattleEntry();
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);

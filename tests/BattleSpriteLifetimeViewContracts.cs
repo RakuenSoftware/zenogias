@@ -24,7 +24,10 @@ public partial class BattleSpriteLifetimeViewContracts : Node
         try
         {
             string[] args = OS.GetCmdlineUserArgs(); string card = args.Single(a => a.StartsWith("--world-card="))[13..];
-            int casts = int.Parse(args.Single(a => a.StartsWith("--casts="))[8..]); byte[] before = File.ReadAllBytes(card);
+            int casts = int.Parse(args.Single(a => a.StartsWith("--casts="))[8..]);
+            int renderEvery = args.FirstOrDefault(a => a.StartsWith("--render-every=")) is { } cadence ? int.Parse(cadence[15..]) : 32;
+            if (renderEvery < 1) throw new Exception("Invalid render cadence");
+            byte[] before = File.ReadAllBytes(card);
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false);
             loop.Campaign = TitleLoop.ReadCard(before, DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
             loop.StartDiscBattle(new BattleHandoff(131, 0, false, null, BattleEntryMode.Scripted));
@@ -62,9 +65,10 @@ public partial class BattleSpriteLifetimeViewContracts : Node
                     if (!state.Queue.Playback.AwaitingPlayback) { state.Queue.Playback.Advance(); if (state.Queue.Playback.Phase == SequencePhase.Complete) break; }
                     p.Frame(); p.UpdateCamera(); present.Invoke(view, null);
                     if (view.Pictures.Flush() != Error.Ok) throw new Exception("VRAM flush failed");
-                    if ((++frames & 31) == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    if (++frames % renderEvery == 0) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                     if (frames > 5000) throw new Exception("Native heal presentation did not finish");
                 } while (state.Queue.Playback.Phase != SequencePhase.Complete);
+                GD.Print($"SPRITE_LIFETIME_CLOCK cast={cast} source_frames={frames} render_every={renderEvery}");
                 Report(cast);
             }
             // Explicit renderer-owner boundary: one active and one hidden pooled drawing, including screen-drawn state.
@@ -107,10 +111,10 @@ public partial class BattleSpriteLifetimeViewContracts : Node
             view.TreeExiting += () => childOffTree = !field.IsInsideTree();
             long beforeExit = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TextureMemUsed);
             view.Free();
-            for (int fence = 0; fence < 2; fence++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            for (int fence = 0; fence < 8; fence++) await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
             long afterExit = (long)RenderingServer.GetRenderingInfo(RenderingServer.RenderingInfo.TextureMemUsed);
             if (!childOffTree || afterExit >= beforeExit) throw new Exception("Battle teardown did not release texture ownership after its child exited");
-            GD.Print($"SPRITE_LIFETIME_EXIT before={beforeExit} after={afterExit} child_off_tree=1 fences=2");
+            GD.Print($"SPRITE_LIFETIME_EXIT before={beforeExit} after={afterExit} child_off_tree=1 fences=8");
             GD.Print("SPRITE_LIFETIME_VIEW_PASS original_heal=1 resources_unchanged=1 card_unchanged=1 analysis_only=1"); exit = 0;
         }
         catch (Exception e) { GD.PrintErr("SPRITE_LIFETIME_VIEW_ERROR " + e); }

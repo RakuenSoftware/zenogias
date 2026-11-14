@@ -370,7 +370,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0; _sequenceClosed = false;
             StartDriver(state);
             // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
             DefeatedPoses |= playback.Current.DefeatedMask;
@@ -416,18 +416,21 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (!playback.AwaitingPlayback || _receipt != playback.Requested || AbilityPartyHeld) return;
         bool finished = _gearAction ? Gears!.ActionEnded : _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
-        // A return (record fe, driver state 0ah 800ba2d4) ends once nothing the action allocated is still alive: 80059464
-        // equals (800d2d68 != 0), the hit display's task not being one of the effect interpreter's.
-        // The hit numbers and the total's copies made in the window are counted too (8001cc18), the total object is the one
-        // allowed (800bf720 returns 800d2d68 != 0).
-        if (finished && playback.Current.Kind == BattleActionKind.Return && Vm.CountedTasks + state.Displays.Counted(Vm.CountWindow) != 0) finished = false;
         if (!finished) return;
         if (_drawing != null) _drawing.Cycle = null;
         // The list's last action is followed by its ff record and the driver's end waits (800b95c8, 800b8ebc).
         bool last = playback.Index == playback.Count - 1;
         if (!_driverEnded)
         {
-            if (last && !CloseSequence(playback.Current.Kind)) return;
+            if (last && !_sequenceClosed)
+            {
+                if (!CloseSequence(playback.Current.Kind)) return;
+                _sequenceClosed = true;
+            }
+            // 800b8ebc -> 800b8f24..800b8f44: every final driver end waits for its allocated tasks, not just record fe.
+            // The actor's cast pose may cycle before the ability child reaches 8b. Keep the current result record and
+            // receipt owned while those effects and hit displays run; only the total object may remain (800bf720).
+            if ((last || playback.Current.Kind == BattleActionKind.Return) && Vm.CountedTasks + state.Displays.Counted(Vm.CountWindow) != 0) return;
             EndDriver();
             // 800bede8: the action's last record closes the driver and its task count.
             // 800b8f64 -> 800be0dc: after the list's count wait the total object ends.
