@@ -160,6 +160,7 @@
     <Compile Include="ShopSourceContracts.cs" />
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
+    <Compile Include="WorldMapBridgeContracts.cs" />
     <Compile Include="WorldMapGearContracts.cs" />
     <Compile Include="WorldMapPartsContracts.cs" />
     <Compile Include="WorldMapShipSequenceContracts.cs" />
