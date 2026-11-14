@@ -86,6 +86,11 @@ public sealed partial class XenoFieldHost
                 if (_onRigRecords.Remove(actor) && Scene.ParentActor(id, "") != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot return to the field from its rig record.");
                 _rigRecordsPending.Remove(actor); continue;
             }
+            // The engine needs an attachment only for a model that will draw. Native sprites bypass the model
+            // transform pass (80074ad0); hidden models are rejected at 80075040 after the native matrix lookup.
+            // Defer that presentation binding rather than resolving unused (possibly out-of-range) hidden records.
+            // Keep it pending so showing the model retries the strict anchor lookup with the current rig.
+            if (Interpreter is { } vm && (vm.Entities[actor].ObjectFlags & 0x60) != 0) continue;
             int slot = record >> 12;
             if (!GearRigs.Has(slot)) { Report($"rigrecord{actor}", $"rig_record actor={actor} record={record:x4} reason=\"its rig slot {slot} is empty (801e72cc leaves the matrix unwritten)\""); continue; }
             var (parent, anchor) = RigRecordAnchor(slot, record & 0xfff);
