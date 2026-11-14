@@ -55,6 +55,7 @@ public partial class ValidateDiscOpening : Node
             // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>();
+            var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1;
@@ -604,6 +605,7 @@ public partial class ValidateDiscOpening : Node
                         { choiceWindow = candidate; break; }
                 if (choiceWindow != null && answers.Count > 0)
                 {
+                    answerReadPause.Observe(choiceWindow);
                     if (held != null) { Press(held, false); held = null; }
                     confirmAge = 0;
                     // Suppress general text advancement while the foreground choice is opening.
@@ -622,6 +624,21 @@ public partial class ValidateDiscOpening : Node
                     await Tap(loop, "ui_accept");
                     answers.Dequeue();
                     continue;
+                }
+                if (answers.Count > 0 && IsInstanceValid(loop.DiscField))
+                {
+                    FieldDialogueWindow? foreground = null;
+                    foreach (var candidate in loop.DiscField!.Host.DialogueWindows.Windows)
+                        if (candidate.Closing == 0 && candidate.Age == 0) { foreground = candidate; break; }
+                    int reading = answerReadPause.Observe(foreground);
+                    if (reading != 0)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        confirmAge = 0;
+                        await Step(loop, reading == 2 ? Math.Max(2, loop.DiscField!.FrameVblanks) * 2 : 1);
+                        continue;
+                    }
                 }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
                 string? want = null; bool plannedPad = false;
@@ -768,7 +785,7 @@ public partial class ValidateDiscOpening : Node
                         }
                         else
                         {
-                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56;
+                            var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56; bool boxTalk = false, boxReached = false;
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
@@ -778,6 +795,8 @@ public partial class ValidateDiscOpening : Node
                                 // Large scenery (beds, boulders) can be contacted without walking into its collision body.
                                 if ((view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) == 0)
                                     actorArrival = Math.Max(8, view.Host.Actor(view.Host.ControlledActor).Radius + words.Radius + 24);
+                                boxTalk = talk && (view.Interpreter.Entities[gx0 - int.MinValue].Flags0 & 0x2000) != 0 && !contacts.Contains(routeIndex);
+                                if (boxTalk) boxReached = RouteFieldTalk.BoxReached(view.Host, gx0 - int.MinValue, me);
                                 if (contacts.Contains(routeIndex)) actorArrival = 0; // contact starts at the native body's edge before its center
                                 gx0 = (target.X >> 16) + words.ForwardX; gz0 = (target.Z >> 16) + words.ForwardZ;
                             }
@@ -808,7 +827,8 @@ public partial class ValidateDiscOpening : Node
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
-                            bool facingActor = actorTarget && distance < actorArrival && facing < 8;
+                            bool actorReached = boxTalk ? boxReached : distance < actorArrival;
+                            bool facingActor = actorTarget && actorReached && facing < 8;
                             if (facingActor)
                             {
                                 facing++; distance = actorArrival;
@@ -817,7 +837,7 @@ public partial class ValidateDiscOpening : Node
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if ((quad >= 0 ? inQuad : distance < (actorTarget ? actorArrival : field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
+                            if ((quad >= 0 ? inQuad : actorTarget ? actorReached && !facingActor : distance < (field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
                             {
                                 if (stuck > 1200 && journal != null)
                                 {

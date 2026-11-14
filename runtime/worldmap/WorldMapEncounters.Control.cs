@@ -8,6 +8,8 @@ public sealed partial class WorldMapEncounters
 {
     public WorldMapShip? Ship { get; private set; }
     public WorldMapGear? Gear { get; private set; }
+    /// <summary>8007193c..80071970 accepted the ship's Triangle request; the scene serves its native exit record.</summary>
+    public bool BridgeRequested { get; private set; }
     /// <summary>Party Gears of slots 1 and 2 (tasks 5 and 6), null for an empty slot.</summary>
     public readonly WorldMapGearFollower?[] Followers = new WorldMapGearFollower?[2];
     /// <summary>The ground shadows the movers register (80074794) for the draw task's 800747dc.</summary>
@@ -563,7 +565,7 @@ public sealed partial class WorldMapEncounters
     {
         if (Ship == null && Gear == null) throw new InvalidOperationException("No Yggdrasil or map Gear is under player control.");
         Confirmed = 0;
-        if (Formation >= 0) return WorldMapShipEvent.None;
+        if (BridgeRequested || Formation >= 0) return WorldMapShipEvent.None;
         if (!_entered) { Reset(world.WorldMap.Flags); Enter(); _entered = true; }
         if (FadeFrames > 0) FadeFrames--;
         bool stepped = false; var happened = WorldMapShipEvent.None;
@@ -630,7 +632,6 @@ public sealed partial class WorldMapEncounters
             else if (happened == WorldMapShipEvent.Exit) Confirmed = 1;
             // The dock (8008f2a4) runs in the ship's states 0x20..0x22; their end leaves the map (8008faac: 8009d554 = 0).
             else if (happened == WorldMapShipEvent.Docked) Enabled = false;
-            else if (happened == WorldMapShipEvent.Bridge) throw new InvalidOperationException("The return to the Yggdrasil bridge (triangle, 8007193c -> 290:3) is not converted.");
         }
         SeaObjects?.Advance(world);   // the object tasks (slots 15..) after the movers (slots 4..7)
         ObjectAngles();
@@ -643,8 +644,15 @@ public sealed partial class WorldMapEncounters
         {
             Dismount(world); happened = WorldMapShipEvent.Dismounted;
         }
-        if (!Armed || Gear == null && happened is WorldMapShipEvent.Dismounted or WorldMapShipEvent.Boarded) { Due = 0; return happened; }
-        Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom, ExitGroup);
+        if (Armed && !(Gear == null && happened is WorldMapShipEvent.Dismounted or WorldMapShipEvent.Boarded))
+            Check(_partyX, _partyZ, world.Variables.Read(0, false), busy, world.NextRandom, ExitGroup);
+        // The map loop checks a due battle first (80071774), then the menu request (80071890). A fade, another
+        // handoff or a battle that just cleared 8009d554 refuses it. The next map arrival must use the saved hull place.
+        if (happened == WorldMapShipEvent.Bridge && Enabled && FadeFrames == 0 && !busy)
+        {
+            world.WorldMap.Flags |= 0x2000;
+            Enabled = false; BridgeRequested = true;
+        }
         Due = 0;
         return happened;
     }

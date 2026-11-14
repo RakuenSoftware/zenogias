@@ -38,6 +38,8 @@
     <Compile Include="InputJournalContracts.cs" />
     <Compile Include="../RouteFieldTrigger.cs" />
     <Compile Include="../RouteFieldAvoidance.cs" />
+    <Compile Include="../RouteFieldTalk.cs" />
+    <Compile Include="FieldBoxTalkContracts.cs" />
     <Compile Include="../RouteFieldInteraction.cs" />
     <Compile Include="FieldInteractionContracts.cs" />
     <Compile Include="FieldActorAvoidanceContracts.cs" />
@@ -160,6 +162,7 @@
     <Compile Include="ShopSourceContracts.cs" />
     <Compile Include="WorldMapTravelContracts.cs" />
     <Compile Include="WorldMapControlContracts.cs" />
+    <Compile Include="WorldMapBridgeContracts.cs" />
     <Compile Include="WorldMapGearContracts.cs" />
     <Compile Include="WorldMapPartsContracts.cs" />
     <Compile Include="WorldMapShipSequenceContracts.cs" />

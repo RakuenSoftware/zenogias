@@ -39,6 +39,8 @@ public sealed class WorldMapProgram
     /// then the records of the cutscene modes 8..18 (0x8009b58c + mode*8, index mode + 1). See <see cref="MapRecord"/>.</summary>
     public (int Base, int ChunksX, int ChunksZ, int ExitMode)[] MapRecords { get; }
     public int[] EncounterStages { get; }
+    /// <summary>8007194c's exit record at 8009b6e4, read by 80071170/80071184: the ship's Triangle return.</summary>
+    public (int Field, int Entry) BridgeReturn { get; }
     public (int X, int Z)[] SplitOrigins { get; } = new (int, int)[16];
     public (int X, int Z)[] SplitNormals { get; } = new (int, int)[16];
     public (int X, int Z)[] SlideNormals { get; } = new (int, int)[16];
@@ -81,6 +83,9 @@ public sealed class WorldMapProgram
     {
         if (Convert.ToHexString(SHA256.HashData(program)).ToLowerInvariant() != ProgramSha256) throw new InvalidDataException("Unverified world-map program (directory 0 file 15).");
         _program = program;
+        Expect("Yggdrasil bridge return", (0x8007194c, 0x2442b6e4), (0x80071964, 0xac22d7d8),
+            (0x80071968, 0x34632000), (0x80071970, 0xa4830000));
+        BridgeReturn = ((ushort)Half(0x8009b6ec), (ushort)Half(0x8009b6ee));
         // 0x80071b9c: the first compared threshold is 0x8009b566; the list ends with -1.
         var thresholds = Halves(0x8009b566, 9);
         if (thresholds[8] != -1) throw new InvalidDataException("Invalid world-map progress thresholds (no -1 at 0x8009b576).");

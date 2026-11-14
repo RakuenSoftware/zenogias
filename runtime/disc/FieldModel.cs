@@ -11,6 +11,8 @@ public readonly record struct FieldPrimitive(
     ushort I0, ushort I1, ushort I2, ushort I3, byte U0, byte V0, byte U1, byte V1, byte U2, byte V2, byte U3, byte V3,
     int TexturePage, int Clut, uint Command)
 {
+    /// <summary>Original packet primitive index, when this record came from a TMD; otherwise no packet-colour source.</summary>
+    public int PacketIndex { get; init; } = -1;
     public ushort Index(int corner) => corner switch { 0 => I0, 1 => I1, 2 => I2, _ => I3 };
     public (byte U, byte V) Uv(int corner) => corner switch { 0 => (U0, V0), 1 => (U1, V1), 2 => (U2, V2), _ => (U3, V3) };
 }

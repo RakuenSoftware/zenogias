@@ -18,5 +18,5 @@ public partial class DiscBattleView
     private void PrepareModelActors() => _models = new SpriteTaskModels(Field, Vram, Pictures, WorldPlace, Report, ModelActorBase, ModelActorCount);
 
     /// <summary>Once per battle frame: every model task's actor shows its model, place and object matrix.</summary>
-    private void PresentModels() => _models!.Present(Playback.Vm.Tasks);
+    private void PresentModels() => _models!.Present(Playback.Vm.Tasks, Playback.Vm.DrawBuffer);
 }

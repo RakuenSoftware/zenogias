@@ -64,6 +64,7 @@ public sealed partial class WorldMapTasks
         for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
         if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
         foreach (var exit in WorldMapSeaObjectSet.Exits(program)) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
+        _changes.Add(program.BridgeReturn);
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
         // routine returns to is one of the map's exits.
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
@@ -442,6 +443,9 @@ public sealed partial class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        // The native menu request names a fixed program exit record rather than a terrain rectangle (8007194c).
+        // Reuse the field transition owner so camera saving, fade and the module handoff match every map exit.
+        if (_owner.BridgeRequested) { var bridge = _map.Program.BridgeReturn; Leave(world, bridge.Field, bridge.Entry); return; }
         // 8008faac after the dock (state 0x22): 8009d7cc = 0 leaves through the record 8009d7d8 the circle was pressed in
         // (80071118..8007118c), wherever the hull now is.
         if (_owner.Ship is { Docked: true, DockExit: { } dock }) { Leave(world, dock.Field | dock.FieldFlags, dock.Entry); return; }
