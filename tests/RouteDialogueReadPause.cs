@@ -10,6 +10,32 @@ internal sealed class RouteDialogueReadPause
     private TextCursor _message, _cursor;
     private int _stop;
 
+    private FieldDialogueWindows? _closeOwner;
+    private bool _hadOpenWindow;
+    private int _drainUntil = -1;
+
+    /// <summary>After the last window closes, let the script consume its close before a fresh Circle can
+    /// finish it and start the same actor again in ActorFrame. Count actual field dialogue frames, not outer
+    /// 60Hz polls; initial windowless button waits are unaffected.</summary>
+    public bool ObserveClosed(FieldDialogueWindows owner, int nativeFrame)
+    {
+        if (!ReferenceEquals(_closeOwner, owner))
+        {
+            _closeOwner = owner;
+            _hadOpenWindow = false;
+            _drainUntil = -1;
+        }
+        bool open = false;
+        foreach (var window in owner.Windows) if (window.Closing == 0) { open = true; break; }
+        if (open) _hadOpenWindow = true;
+        else if (_hadOpenWindow)
+        {
+            _hadOpenWindow = false;
+            _drainUntil = nativeFrame + 2;
+        }
+        return !open && nativeFrame < _drainUntil;
+    }
+
     // 0: ordinary advancement; 1: still reading; 2: release and let the stopped page settle.
     public int Observe(FieldDialogueWindow? window)
     {

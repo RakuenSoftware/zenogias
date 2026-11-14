@@ -51,6 +51,17 @@ internal static class FieldInteractionContracts
   slot.Script=2;slot.Priority=3;Check(!receipt.Observe(vm,6,1,false,walkAway:true),"preexisting window episode enabled fresh windowless Talk");slot.Reset();
   receipt.Reset();slot.Script=3;slot.Priority=4;window.Owner=1;window.Closing=0;receipt.Observe(vm,6,1,false,contact:true,walkAway:true);window.Closing=-1;
   Check(!receipt.Observe(vm,6,1,false,contact:true,walkAway:true),"walkaway weakened contact lifetime");slot.Reset();
+  // A close episode drains by native frames, including a last choice with no future queued answers.
+  // Multiple outer polls cannot spend that pause; changing field owners cannot inherit it.
+  var drain=new RouteDialogueReadPause();var windows=new FieldDialogueWindows();
+  Check(!drain.ObserveClosed(windows,10),"initial windowless scene was paused");
+  windows.Windows[0].Owner=1;windows.Windows[0].Closing=0;windows.Windows[0].Choice=0;
+  Check(!drain.ObserveClosed(windows,11),"open choice was drained");
+  windows.Windows[0].Closing=-1;
+  Check(drain.ObserveClosed(windows,12)&&drain.ObserveClosed(windows,12)&&drain.ObserveClosed(windows,13),"close pause used outer polls instead of native frames");
+  Check(!drain.ObserveClosed(windows,14),"close pause blocked a later windowless wait");
+  windows.Windows[0].Closing=0;drain.ObserveClosed(windows,15);windows.Windows[0].Closing=-1;drain.ObserveClosed(windows,16);
+  Check(!drain.ObserveClosed(new FieldDialogueWindows(),0),"new field inherited close pause");
   // Original instruction handlers: a locked scene may wait for Circle without a window. The route must keep its
   // ordinary ambient scene confirm while withholding fresh Talk attempts until the native slot has ended.
   byte[] waitFile=new byte[0x84+128+12];BitConverter.GetBytes(2).CopyTo(waitFile,0x80);
