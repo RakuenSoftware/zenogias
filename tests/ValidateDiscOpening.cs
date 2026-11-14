@@ -824,6 +824,14 @@ public partial class ValidateDiscOpening : Node
                                     double score = (way.X * aimX + way.Z * aimZ) / length;
                                     if (score > best) { best = score; want = button; }
                                 }
+                                if (navigate && view != null && want != null && !facingActor &&
+                                    !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) && !NavJump)
+                                {
+                                    int targetActor = actorTarget ? route[routeIndex].X - int.MinValue : -1;
+                                    string? around = RouteFieldAvoidance.Alternative(view.Host, view.Interpreter, view.Host.Walkmesh, me,
+                                        learned, want, aimX, aimZ, targetActor, out int obstacle);
+                                    if (around != null) want = around;
+                                }
                                 // Cross is the original run button (80082bb8). Keep the opted-in stride on a push
                                 // surface: walking may lose ground to its current even beside a navigation portal.
                                 // On flat ground release before precision points; a stride can persist one field frame.
@@ -975,7 +983,7 @@ public partial class ValidateDiscOpening : Node
 
     /// <summary>The walk of each direction button and pair as the screen shows it: a7's direction (the pad table entry less the
     /// view heading, 8009f6a4..), as the vector the learning formula reads a heading with.</summary>
-    private static void CameraWays(DiscFieldView view, Dictionary<string, (double X, double Z)> ways)
+    internal static void CameraWays(DiscFieldView view, Dictionary<string, (double X, double Z)> ways)
     {
         ways.Clear();
         var host = view.Host; int table = host.AlternatePadDirections ? Xeno.Field.FieldInterpreter.AlternatePadDirections : Xeno.Field.FieldInterpreter.PadDirections;
