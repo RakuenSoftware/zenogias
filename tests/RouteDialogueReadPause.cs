@@ -37,10 +37,11 @@ internal sealed class RouteDialogueReadPause
     }
 
     /// <summary>A non-choice label does not take native movement control. Scheduled movement keeps
-    /// its pad until arrival; explicit interactions and any live choice retain dialogue ownership.</summary>
+    /// its pad until arrival only when native A7 actually read player control this frame.
+    /// Explicit interactions, script-owned stories and any live choice retain dialogue ownership.</summary>
     public static bool MovementOwnsInput(FieldDialogueWindows windows, bool scheduledMovement,
-        bool nativeControl, bool interactionOwned) =>
-        scheduledMovement && nativeControl && !interactionOwned && !windows.AnyChoosing();
+        bool nativeControl, bool interactionOwned, bool playerControlTicked) =>
+        scheduledMovement && nativeControl && playerControlTicked && !interactionOwned && !windows.AnyChoosing();
 
     // 0: ordinary advancement; 1: still reading; 2: release and let the stopped page settle.
     public int Observe(FieldDialogueWindow? window)

@@ -133,7 +133,7 @@ public partial class FieldTalkDrainViewContracts : Node
                     GD.Print($"WELL_CALL tick={_tick} flags82={_view.Interpreter.Get(0x82):x} target_started={receipt.Started} owner={_view.Host.DialogueWindows.Windows.First(w => w.Closing == 0).Owner}");
                 bool movementOwns = well && delegated && RouteDialogueReadPause.MovementOwnsInput(
                     _view.Host.DialogueWindows, true, !_view.Host.PlayerControlHeld,
-                    receipt.Started || !movementBaseline); // actual next goal is explicit actor Talk.
+                    receipt.Started || !movementBaseline, _view.Host.PlayerControlTicked); // actual next goal is explicit actor Talk.
                 bool draining = reading.ObserveClosed(_view.Host.DialogueWindows, _view.Host.DialogueFrames);
                 if (!baseline && draining && !movementOwns)
                 {
