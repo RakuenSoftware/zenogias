@@ -28,7 +28,11 @@ foreach(int resource in new[]{13,36,41,138,6}){
  {
 foreach(var (caster,animation,resource) in new[]{(0,29,13),(1,30,36),(1,35,41)}){
  var w=XenoNewGame.Create(disc);if(caster!=0){w.LeaveParty(0);w.LeaveParty(2);w.Roster.Get(caster).Available=true;w.JoinParty(caster);}w.Roster.Get(3).Available=true;w.JoinParty(3);w.Roster.Get(3).Mounted=true;var row=BattleArenaSource.Formation(FieldArchive.Load(disc,55).Encounters,1);var src=BattleSource.Load(disc,row);var e=BattleEncounter.FromDisc(w,disc,55,1);var p=new BattlePlayback(e,disc,src.Formation.EnemySet,src.ArenaConfiguration,w.NextRandom,BattleEntryMode.Scripted);var g=p.Gears!;int actor=Enumerable.Range(0,3).Single(s=>e.State[s].Filled&&e.State[s].Character.Id==caster);int mounted=Enumerable.Range(0,3).Single(s=>e.State[s].Filled&&e.State[s].Mounted);var previous=g.Controllers[mounted];
- var plan=new List<BattleAction>{new(BattleActionKind.Attack,Animation:animation,TargetMask:8)};e.State.Queue.Actor=e.State[actor];e.State.Queue.Playback.Begin(ref plan);e.State.Queue.Playback.Advance();int f=0;bool cleared=false;
+ var plan=new List<BattleAction>{new(BattleActionKind.Attack,Animation:animation,TargetMask:8)};e.State.Queue.Actor=e.State[actor];
+ // This presentation-only method supplies explicit zero result packets; use the production record-builder seam,
+ // so its native 8b owns a real canonical row rather than borrowing a default managed action.
+ e.State.Records.BeginTurn();e.State.Records.Build(e.State,e.State[actor],BattleProgram.PlayerTechnique,TurnKind.Command,plan.ToArray());
+ e.State.Queue.Playback.Begin(ref plan);e.State.Queue.Playback.Advance();int f=0;bool cleared=false;
  for(;f<3000;f++){p.Frame();p.UpdateCamera();if(g.Controllers[mounted]==null)cleared=true;if(f>30&&p.AbilityPartyKind==0&&cleared&&g.Controllers[mounted]!=null&&p.LoadedAbility==resource)break;}if(f>=3000||p.AbilityPartyKind!=0||!cleared||ReferenceEquals(previous,g.Controllers[mounted]))throw new Exception("Native human effect did not release/reload party");Console.WriteLine($"HUMANCAST caster{caster} anim{animation} expected{resource} loaded{p.LoadedAbility} frames{f} kind{p.AbilityPartyKind} clear{cleared} signal{p.Vm.SignalRaised} count{p.Vm.CountedTasks} reload{!ReferenceEquals(previous,g.Controllers[mounted])}");
  w.EndBattle();
 }

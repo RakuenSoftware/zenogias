@@ -50,11 +50,12 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         EntryMode = entryMode;
         _encounter = encounter; _random = random; _disc = disc; _enemySet = enemySet; _arenaConfiguration = arenaConfiguration;
         // 800be330 draws the kernel random for the total's drifting copies.
-        encounter.State.Displays.Random = random; encounter.State.Displays.CountWindow = () => Vm.CountWindow;
         // The Gear call's drawing (800826cc -> 800baf48) is this playback's boarding.
         encounter.BoardingDrawing = Board;
         var executable = disc.Executable();
         Vm = new BattleEffectVm(this) { Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(executable), StaticLights = BattleModelPackets.StaticLights.FromExecutable(executable), Terrain = new BattleTerrain(arenaConfiguration), CommonBank = BattleEffectBanks.Common(disc) };
+        encounter.State.Displays.Random = random; encounter.State.Displays.CountWindow = () => Vm.CountWindow;
+        encounter.State.Displays.CountChange = delta => Vm.CountedTasks = unchecked(Vm.CountedTasks + delta);
         // Loader file 2615's callback 801e6e48 after the common bank's load: 80022224 binds it to the set record 8006be10 with
         // origin (380h, 0) and CLUT (0, 1d1h).
         Vm.CommonSetRecord.Origin = (0x380, 0); Vm.CommonSetRecord.Clut = (0, 0x1d1);
@@ -187,8 +188,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             return;
         }
         if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
-        var actor = state.Queue.Actor ?? throw new BattleEffectException("A hit cue has no acting combatant.");
-        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact, HitBody); Hits++;
+        var actor = ResultActor(state, "A hit cue");
+        var resultPackets = ResultPackets("A hit cue");
+        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody); Hits++;
     }
     public int Hits { get; private set; }
 
@@ -211,12 +213,29 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         var playback = _encounter.State.Queue.Playback;
         if (_gearEvent || _eventRecord && !playback.AwaitingPlayback) return EventRecordByte(slot, reader);
         if ((uint)slot >= BattleState.SlotCount) return -1;
-        if (playback.AwaitingPlayback) return playback.Current.Impact[slot].Type;
-        if (!_lastAction) throw new BattleEffectException($"{reader} reads an action result (800c4000) before any action.");
-        return _lastImpact[slot].Type;
+
+        if (_resultRow < 0) throw new BattleEffectException($"{reader} reads an action result (800c4000) before any consumed record.");
+        int type = _encounter.State.Records.Type(_resultRow, slot, reader);
+        return type == 0xff ? -1 : type;
     }
-    private DamagePackets _lastImpact;
-    private bool _lastAction;
+    /// <summary>Each original record names its actor (+23); an enemy reaction does not replace the turn's Queue.Actor.</summary>
+    private static BattleParticipant DrawingActor(BattleState state, in BattleAction action)
+    {
+        if (action.Owner == 0) return state.Queue.Actor ?? throw new BattleEffectException("A playback action has no acting combatant.");
+        int slot = action.Owner - 1;
+        if ((uint)slot >= BattleState.SlotCount || !state[slot].Filled) throw new BattleEffectException($"A reaction drawing names empty/out-of-range slot {slot}.");
+        return state[slot];
+    }
+    private BattleParticipant ResultActor(BattleState state, string reader)
+    {
+        if (_resultRow < 0) throw new BattleEffectException($"{reader} has no consumed result record.");
+        int slot = state.Records.ActorOf(_resultRow, reader);
+        if ((uint)slot >= BattleState.SlotCount || !state[slot].Filled) throw new BattleEffectException($"{reader} names empty/out-of-range actor {slot}.");
+        return state[slot];
+    }
+    private int _resultRow = -1;
+    private DamagePackets ResultPackets(string reader) => _resultRow >= 0 ? _encounter.State.Records.ResultPackets(_resultRow, reader)
+        : throw new BattleEffectException($"{reader} has no consumed result record.");
 
     /// <summary>Gear 3f (800bf6cc -> 800bd2e4): while an action driver runs (800c3610; a battle event's Gear action has
     /// none) the current action's results show.</summary>
@@ -224,8 +243,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
         if (_gearEvent || !playback.AwaitingPlayback) return;
-        var actor = state.Queue.Actor ?? throw new BattleEffectException("A Gear hit cue has no acting combatant.");
-        state.Displays.Dispatch(state, actor.Slot, playback.Current.Impact, HitBody); Hits++;
+        var actor = ResultActor(state, "A Gear hit cue");
+        var resultPackets = ResultPackets("A hit cue");
+        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody); Hits++;
     }
     /// <summary>800aa7dc(record): the kind byte (800c402f + record*48h) of the first action record from
     /// <paramref name="record"/> on that is not f7h, ffh read as feh. The record number is absolute (the Gear program's 3a
@@ -371,7 +391,9 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
             _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0; _sequenceClosed = false;
-            StartDriver(state);
+            // FE within an existing list continues its driver (800b9658..800b9694), retaining cast variant,
+            // target set and signals; it does not run 800b89fc again.
+            if (playback.Index == 0 || playback.Current.Kind != BattleActionKind.Return) StartDriver(state);
             // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
             DefeatedPoses |= playback.Current.DefeatedMask;
             Begin(state, playback.Current);
@@ -430,11 +452,14 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             // 800b8ebc -> 800b8f24..800b8f44: every final driver end waits for its allocated tasks, not just record fe.
             // The actor's cast pose may cycle before the ability child reaches 8b. Keep the current result record and
             // receipt owned while those effects and hit displays run; only the total object may remain (800bf720).
-            if ((last || playback.Current.Kind == BattleActionKind.Return) && Vm.CountedTasks + state.Displays.Counted(Vm.CountWindow) != 0) return;
+            // A command-phase approach is a press fragment (800b8da4 -> 800bede8), not the full
+            // driver end 800b8ebc; an input attack's ff still has that end barrier.
+            bool pressFragment = state.Queue.Program == BattleProgram.PlayerApproach;
+            if ((last && !pressFragment || playback.Current.Kind == BattleActionKind.Return) && Vm.PendingTasks != 0) return;
             EndDriver();
             // 800bede8: the action's last record closes the driver and its task count.
             // 800b8f64 -> 800be0dc: after the list's count wait the total object ends.
-            if (last) { Vm.CloseTaskCount(); state.Displays.EndTotal(); }
+            if (last) { state.Displays.EndTotal(); Vm.CloseTaskCount(); }
             _driverEnded = true;
         }
         // 800b8f94 -> 800ba4e0 -> 800b136c: the driver's end waits for the Gears, then gives back every Gear's bundle.
@@ -469,9 +494,14 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         _eventRecord = false;
         // 800bed30: the action's first record creates the driver (800c3610) and opens its task count (80059464 = 0,
         // 800591ac = 1).
-        if (state.Queue.Playback.Index == 0) Vm.OpenTaskCount();
+        if (state.Queue.Playback.Index == 0)
+        {
+            Vm.OpenTaskCount();
+            // BED80 initializes 360c before the first record. FE itself continues the preceding consumed row.
+            if (state.Queue.Playback.Current.Kind != BattleActionKind.Return) _resultRow = -1;
+        }
         Camera.RestoreMode = 0; Vm.SignalRaised = false; PreparedVariant = 0;   // 800b8ab0: 800c3df0 = 0
-        var actor = state.Queue.Actor; if (actor == null) return;
+        var actor = DrawingActor(state, state.Queue.Playback.Current);
         DefeatedPoses &= ~(1 << actor.Slot);   // 800b8a74
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
         ReadBodies();
@@ -822,8 +852,10 @@ public sealed partial class BattlePlayback : IBattleEffectHost
 
     private void Begin(BattleState state, in BattleAction action)
     {
-        _lastImpact = action.Impact; _lastAction = true;
-        var actor = state.Queue.Actor ?? throw new InvalidOperationException("A playback action has no acting combatant.");
+        // FE/FF and synthetic preparation steps consume no row; ordinary animation/control records do.
+        // 8b/f8 read (800c360c - 1) from the one canonical result bank, with its original knownness.
+        if (state.Records.TryPlaybackRecord(state.Queue.Playback.Index, out int row)) _resultRow = row;
+        var actor = DrawingActor(state, action);
         if (actor.Mounted && Gears != null && action.Kind == BattleActionKind.PrepareAbility)
         {
             // 800b9eac (the Gear action player's ability record): driver state 9, 800c3df0 = (word >> 9) & 3f and 800d39e4 =

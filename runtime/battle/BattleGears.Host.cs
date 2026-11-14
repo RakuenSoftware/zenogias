@@ -6,10 +6,8 @@ namespace Xeno.Battle;
 /// <summary>The battle's answers to the Gear interpreter (IGearHost battle members), from the one battle state.</summary>
 public sealed partial class BattleGears
 {
-    /// <summary>800bf6f8: 80059464 - (800d2d68 != 0): the tasks the action allocated that are still alive (the effect
-    /// interpreter's count, <see cref="BattleEffectVm.CountedTasks"/>); the hit display's task 800d2d68 is not one of the
-    /// effect interpreter's tasks here, so nothing is subtracted.</summary>
-    public int Pending() => (Effects ?? throw new GearProgramException("Gear 800bf6f8: the effect interpreter's task count (80059464) is not connected.")).CountedTasks;
+    /// <summary>800bf6f8: the shared kernel count 80059464 minus the total object's presence (800d2d68 != 0).</summary>
+    public int Pending() => (Effects ?? throw new GearProgramException("Gear 800bf6f8: the effect interpreter's task count (80059464) is not connected.")).PendingTasks;
     /// <summary>02/03 with +35 -> 800ab1d8: the count closes (80059464 = 800591ac = 0), then 80080c6c(slot): the slot's
     /// action is over; the playback of the acting combatant completes.</summary>
     public void EndAction(int slot) { Effects?.CloseTaskCount(); ActionDone(slot); }

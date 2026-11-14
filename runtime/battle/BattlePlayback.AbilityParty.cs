@@ -72,7 +72,7 @@ public sealed partial class BattlePlayback
             }
             case AbilityPartyStep.Effect:
                 // Driver state 8: 800bf720 equals 80059464, and the effect raised 800c3624.
-                if (!Vm.SignalRaised || Vm.CountedTasks + _encounter.State.Displays.Counted(Vm.CountWindow) != 0) return;
+                if (!Vm.SignalRaised || Vm.PendingTasks != 0) return;
                 FreeBundle();
                 _abilityPartyFrame = Frames; _abilityPartyStep = AbilityPartyStep.Reload;
                 return;

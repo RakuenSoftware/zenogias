@@ -30,6 +30,8 @@ internal static class XenoDomainContracts
             }
             return;
         }
+        KernelTaskCountContracts.Run();
+        PlaybackRecordOwnerContracts.Run();
         FieldVariableAliasContracts.Run();
         foreach (string argument in args.Where(static item => item.StartsWith("--field-entrance-rows=", StringComparison.Ordinal)))
             FieldEntranceSourceContracts.Run(argument[22..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--field-entrance-rows needs --disc-image=PATH."));

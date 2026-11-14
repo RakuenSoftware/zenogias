@@ -90,6 +90,11 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
     /// <summary>The kernel's open task-count window (800591ac; 0 closed): numbers and copies made in it count in 80059464 until
     /// they end (the total object, 800d2d68, is the one 800bf720 allows).</summary>
     public Func<int>? CountWindow;
+    /// <summary>8001cc18 / 8001ce04: allocation and free change the one kernel counter, even across a reset.</summary>
+    public Action<int>? CountChange;
+    private int _totalCountWindow;
+    private int AllocateCount() { int window = CountWindow?.Invoke() ?? 0; if (window != 0) CountChange?.Invoke(1); return window; }
+    private void FreeCount(int window) { if (window != 0) CountChange?.Invoke(-1); }
     /// <summary>The kernel update list's next place (<see cref="Xeno.Battle.BattleEffectVm.NextSerial"/>): the numbers, the total and
     /// its copies are objects of the list the effect tasks are in (8001d1d8 -> 8001cc18). Null: the display's own count.</summary>
     public Func<long>? Serial;
@@ -115,7 +120,8 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
         if ((uint)slot >= BattleState.SlotCount || (uint)kind > 11 || (uint)amount >= 65535) return false;
         if (driver) MakeTotal();
         ref var popup = ref _popups[slot]; long serial = checked(popup.Serial + 1);
-        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = NextOrder(), X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true, CountWindow = CountWindow?.Invoke() ?? 0 };
+        if (popup.Active) FreeCount(popup.CountWindow);
+        popup = new() { Kind = kind, Amount = amount, Serial = serial, Order = NextOrder(), X = body.X, Y = body.Y, Z = body.Z, Side = body.Side, Red = 0x80, Green = 0x80, Blue = 0x80, Code = 0x2d, Timer = 8, Stage = HitStage.Drift, Active = true, CountWindow = AllocateCount() };
         switch (kind)
         {
             case 2: popup.Red = popup.Blue = 0; popup.Code = 0x2c; break;
@@ -129,18 +135,22 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
     public bool Cancel(int slot, long serial)
     {
         if ((uint)slot >= BattleState.SlotCount || !_popups[slot].Active || _popups[slot].Serial != serial) return false;
-        _popups[slot].Active = false; ActiveMask &= (ushort)~(1 << slot); return true;
+        FreeCount(_popups[slot].CountWindow); _popups[slot].Active = false; ActiveMask &= (ushort)~(1 << slot); return true;
     }
 
     /// <summary>800bde58: the total object (800d30ec) joins the lists with nothing built, 800d3680 = -1.</summary>
     private void MakeTotal()
     {
         if (TotalShown || Suppressed) return;
-        TotalShown = true; TotalOrder = NextOrder(); TotalBuilt = false; TotalLast = -1;
+        _totalCountWindow = AllocateCount(); TotalShown = true; TotalOrder = NextOrder(); TotalBuilt = false; TotalLast = -1;
     }
 
     /// <summary>800be0dc -> 800bdcf8: the total object leaves the lists (800d2d68 = 0).</summary>
-    public void EndTotal() => TotalShown = false;
+    public void EndTotal()
+    {
+        if (!TotalShown) return;
+        FreeCount(_totalCountWindow); _totalCountWindow = 0; TotalShown = false;
+    }
 
     /// <summary>800bd2e4: the current record's results in slot order (800bd1fc: a slot with a kind, an amount other than ffffh
     /// and a sprite record; a type-7 packet hides the attacker's own number from then on), each first setting the shown total
@@ -174,7 +184,7 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
         int r = Random?.Invoke() ?? throw new InvalidOperationException("The total's drifting copy draws the kernel random (8003fa38), which the hit display was not given.");
         int step = -((r & 3) - 2) * 8; if (step == 0) step = 6;
         var colour = TotalColourOf(TotalKind);
-        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = NextOrder(), Active = true, CountWindow = CountWindow?.Invoke() ?? 0 });
+        _copies.Add(new() { Value = TotalValue, Life = 0x20, Step = step, Scale = 0x2000, Red = colour.Red, Green = colour.Green, Blue = colour.Blue, Order = NextOrder(), Active = true, CountWindow = AllocateCount() });
         TotalBuilt = true; TotalBuiltValue = TotalValue; TotalColour = colour;
     }
 
@@ -229,7 +239,7 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
                 if (--popup.Timer < 0) popup.Active = false;
                 break;
         }
-        if (!popup.Active) ActiveMask &= (ushort)~(1 << slot);
+        if (!popup.Active) { FreeCount(popup.CountWindow); ActiveMask &= (ushort)~(1 << slot); }
     }
 
     /// <summary>800be11c: angle + step, scale + 330h, colours - 4; the copy ends after 20h frames.</summary>
@@ -238,7 +248,7 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
         var copy = _copies[i];
         copy.Angle = unchecked((ushort)(copy.Angle + copy.Step)); copy.Scale += 0x330;
         copy.Red = Clamp(copy.Red - 4); copy.Green = Clamp(copy.Green - 4); copy.Blue = Clamp(copy.Blue - 4);
-        if (--copy.Life == 0) copy.Active = false;
+        if (--copy.Life == 0) { copy.Active = false; FreeCount(copy.CountWindow); }
         _copies[i] = copy;
     }
 

@@ -14,12 +14,34 @@ namespace Xeno.Combat;
 /// </summary>
 public sealed partial class BattleActionRecords
 {
+    // Scalar correspondence to the emitted retail rows; rebuilt with each managed sequence, never a second result bank.
+    private int[] _playbackRows = [];
+    public bool TryPlaybackRecord(int step, out int record)
+    {
+        record = (uint)step < (uint)_playbackRows.Length ? _playbackRows[step] : -1;
+        return record >= 0;
+    }
+    public DamagePackets ResultPackets(int record, string reader)
+    {
+        DamagePackets packets = default;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            int type = Type(record, slot, reader);
+            packets[slot] = new DamagePacket { Type = type == 0xff ? -1 : type,
+                Amount = Read16((uint)(Base + record * Size + Amounts + 2 * slot), reader),
+                Total = Read16((uint)(Base + record * Size + Accumulated + 2 * slot), reader),
+                TotalKind = Read8((uint)(Base + record * Size + AccumulatedTypes + slot), reader) };
+        }
+        return packets;
+    }
+
 
     /// <summary>The records the sequence <paramref name="plan"/> of <paramref name="actor"/> (program
     /// <paramref name="program"/>) builds as it is calculated, at the builders' retail call sites.</summary>
     public void Build(BattleState battle, BattleParticipant actor, BattleProgram program, TurnKind turn, ReadOnlySpan<BattleAction> plan)
     {
         _battle = battle; int slot = actor.Slot;
+        _playbackRows = new int[plan.Length]; Array.Fill(_playbackRows, -1);
         if (slot >= 3)
         {
             if (program is BattleProgram.Turn or BattleProgram.EndTurn) EnemyPlan(actor, plan);
@@ -40,6 +62,7 @@ public sealed partial class BattleActionRecords
                     else { ResetKinds(0xff, slot, action.TargetMask != 0 ? action.TargetMask & 0xffff : Bit(target)); _targetChosen = true; }
                 return;
             case BattleProgram.PlayerAttack:
+                int approachAt = _index;
                 if (turn == TurnKind.Automatic) ApproachRecord(slot, actor.Character.Id, target);        // 80080e60..80080f4c
                 else if (!_approachBuilt)
                 {
@@ -48,13 +71,15 @@ public sealed partial class BattleActionRecords
                     if (!_targetChosen) { ResetKinds(0xff, slot, Bit(target)); _targetChosen = true; }
                     _approachBuilt = true; ApproachRecord(slot, actor.Character.Id, target);   // 800819a4 (+2e9)
                 }
+                if (!_indexKnown || _index == approachAt) approachAt = -1;
                 for (int i = 0; i < plan.Length; i++)
                 {
                     ref readonly var action = ref plan[i];
                     if (action.Owner != 0) { Forget($"reaction rows outside an attack input (slot {slot})"); return; }
                     switch (action.Kind)
                     {
-                        case BattleActionKind.Approach or BattleActionKind.Relocate: break;   // moves only (80087edc / 800881b8)
+                        case BattleActionKind.Approach: if (approachAt >= 0) _playbackRows[i] = approachAt; break;
+                        case BattleActionKind.Relocate: break;   // moves only (80087edc / 800881b8)
                         case BattleActionKind.Attack:
                         {
                             // 80087af0 for both bodies (on foot 80081f98 / 80080fec, mounted 80083f00): the reaction's rows
@@ -63,7 +88,9 @@ public sealed partial class BattleActionRecords
                             while (at + 1 < plan.Length && plan[at + 1].Owner != 0) at++;
                             var rows = plan.Slice(i + 1, at - i);
                             var impact = action.Impact;
-                            AttackInput(slot, target, Flagged(target), action.DamageRecord, impact, false, rows);
+                            int resultAt = _indexKnown ? _index + (Flagged(target) ? 1 : 0) : -1;
+                            AttackInput(slot, target, Flagged(target), action.DamageRecord, impact, false, rows, i + 1);
+                            if (_indexKnown) _playbackRows[i] = resultAt;
                             i = at; break;
                         }
                         case BattleActionKind.Return: Return(slot); break;
@@ -75,33 +102,41 @@ public sealed partial class BattleActionRecords
             case BattleProgram.PlayerTechnique:
                 // 8008add0 (on foot 80082fd4 / 80081750, mounted Special Options 800837a0, the automatic Ether 80081088): its
                 // record and the return 80080b64. A cast pose is drawn from the record, it builds none.
-                foreach (ref readonly var action in plan)
+                for (int i = 0; i < plan.Length; i++)
+                {
+                    ref readonly var action = ref plan[i];
                     switch (action.Kind)
                     {
                         case BattleActionKind.CastPrepare or BattleActionKind.Return: break;
                         case BattleActionKind.Attack:
                         {
                             int mask = action.TargetMask & 0xffff;
-                            AbilityInput(slot, mask, FlaggedEnemies(mask), action.DamageRecord, action.Impact, false); break;
+                            AbilityInput(slot, mask, FlaggedEnemies(mask), action.DamageRecord, action.Impact, false);
+                            if (_indexKnown) _playbackRows[i] = _index - 1; break;
                         }
                         default: Forget($"a {action.Kind} in the technique sequence of slot {slot}"); return;
                     }
+                }
                 return;
             case BattleProgram.PlayerItem:
                 // 8008b908 (80082c00 / 80081368 / 80082314 / 80083390 after the item list): kind f5h, +3a the word 800d2c98,
                 // which the item calculation (80098c6c) sets to c2h only under 800d2c9eh bit 15 and otherwise leaves from the
                 // last calculation: not modelled, so +3a is written unknown.
-                foreach (ref readonly var action in plan)
+                for (int i = 0; i < plan.Length; i++)
+                {
+                    ref readonly var action = ref plan[i];
                     switch (action.Kind)
                     {
                         case BattleActionKind.Return: break;
                         case BattleActionKind.Item:
                         {
                             int mask = action.TargetMask & 0xffff;
-                            ItemInput(slot, mask, FlaggedEnemies(mask), Unwritten, action.Impact, false); break;
+                            ItemInput(slot, mask, FlaggedEnemies(mask), Unwritten, action.Impact, false);
+                            if (_indexKnown) _playbackRows[i] = _index - 1; break;
                         }
                         default: Forget($"a {action.Kind} in the item sequence of slot {slot}"); return;
                     }
+                }
                 return;
             case BattleProgram.PlayerReturn:
                 foreach (ref readonly var action in plan)
@@ -156,7 +191,7 @@ public sealed partial class BattleActionRecords
     /// +16 the mask 800d2c94, kind the record number 800d2c98, +3a untouched) and the index past it; the reaction's rows
     /// (80079ab0 -> 800793f0, only for a target from slot 3 on); then the commit 80085c88 of the attack record.
     /// <paramref name="totals"/>: run 80085454's accumulators here (the rules have run them otherwise).</summary>
-    public void AttackInput(int slot, int target, bool flagged, int record, ReadOnlySpan<DamagePacket> packets, bool totals, ReadOnlySpan<BattleAction> rows = default)
+    public void AttackInput(int slot, int target, bool flagged, int record, ReadOnlySpan<DamagePacket> packets, bool totals, ReadOnlySpan<BattleAction> rows = default, int playbackBase = -1)
     {
         Clear();
         if (!_indexKnown) return;
@@ -164,9 +199,12 @@ public sealed partial class BattleActionRecords
         _calculated = record & 0xffff;
         int at = _index;
         Record(_calculated & 0xff, slot, Bit(target), Untouched);
-        foreach (ref readonly var row in rows)
+        for (int i = 0; i < rows.Length; i++)
         {
+            ref readonly var row = ref rows[i]; int before = _index;
             EnemyRow(row.Owner - 1, in row);
+            if (playbackBase >= 0 && _indexKnown && _index > before) _playbackRows[playbackBase + i] =
+                row.Kind is BattleActionKind.Attack or BattleActionKind.PrepareAbility ? _index - 1 : before;
             if (!_indexKnown) return;
         }
         CommitAt(at, packets, totals);
@@ -237,11 +275,15 @@ public sealed partial class BattleActionRecords
     {
         SetIndex(0); Clear();   // 80079790's 80085350 runs as the plan is calculated (CalculatePlan)
         Set(_index, Actor, actor.Slot);
-        foreach (ref readonly var action in plan)
+        for (int i = 0; i < plan.Length; i++)
         {
+            ref readonly var action = ref plan[i];
             if (action.Kind == BattleActionKind.Return) continue;   // the encounter's own return entry (80079674 below)
             if (action.Owner != 0) { Forget($"reaction rows in the plan of enemy slot {actor.Slot}"); return; }
+            int before = _index;
             EnemyRow(actor.Slot, in action);
+            if (_indexKnown && _index > before) _playbackRows[i] =
+                action.Kind is BattleActionKind.Attack or BattleActionKind.PrepareAbility ? _index - 1 : before;
             if (!_indexKnown) return;
         }
         if (actor.Mounted) Record(0x1b, actor.Slot, Untouched, Untouched);

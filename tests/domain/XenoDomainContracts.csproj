@@ -27,6 +27,8 @@
     <Compile Include="MemoryCardContracts.cs" />
     <Compile Include="RecordSaveContracts.cs" />
     <Compile Include="BattleCounterContracts.cs" />
+    <Compile Include="KernelTaskCountContracts.cs" />
+    <Compile Include="PlaybackRecordOwnerContracts.cs" />
     <Compile Include="TurnKindContracts.cs" />
     <Compile Include="WorldMapMenuContracts.cs" />
     <Compile Include="MenuCatalogSource.cs" />
