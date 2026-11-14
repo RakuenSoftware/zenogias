@@ -183,6 +183,9 @@ public sealed partial class RouteBattlePlayer
             _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return;
         }
         if (actor.Mounted) { _log($"turn {who}: gear page abilities={actor.Character.Abilities0:x4}/{actor.Character.Abilities1:x4}/{actor.Character.Abilities2:x4}/{actor.Character.Abilities3:x4} level={actor.AttackLevel}/{actor.MaxAttackLevel} latched={state.GearTurnLevel} step={state.GearStep} tier={state.GearTier}"); return; }
+        Span<int> physicalPlan = stackalloc int[7];
+        var (bestRow, length) = PlanFootAttack(encounter, actor, state.RemainingAp, physicalPlan);
+        _footEther.PreparePhysicalPlan(actor.Slot, actor.Character, actor.Character.Abilities0, state.RemainingAp, physicalPlan[..length]);
         if (_footEther.EtherTurn(actor.Slot) && (actor.CommandTable & 0x20) == 0)
         {
             int reserve = 0, cheapest = int.MaxValue;
@@ -196,15 +199,22 @@ public sealed partial class RouteBattlePlayer
                     RouteFootEtherPolicy.OpponentOnly(damage.Descriptor) && encounter.TechniqueDealsEtherDamage(ability) &&
                     RouteFootEtherPolicy.Affordable(actor.Character.Ep, damage.Cost, reserve) && _footEther.Allowed(actor.Slot, ability) &&
                     (best < 0 || damage.Cost < techniques[best]!.Value.Cost)) best = ability;
-            if (best >= 0)
+            if (best >= 0 && ((techniques[best]!.Value.Descriptor & 7) != 0 || _footEther.TryOffense(actor.Slot, state.SelectedTarget, best)))
             {
                 _intent = Intent.OffensiveEther; _wantIndex = best; Ethers++;
                 _footEther.Arm(actor.Slot, best, techniques[best]!.Value.Record);
                 _log($"turn {who}: offensive ether #{best} reserve={reserve}"); return;
             }
         }
+        foreach (int cost in physicalPlan[..length]) _plan.Add(cost);
+        if (bestRow >= 0) Deathblows++;
+        _log($"turn {who}: attack {(bestRow >= 0 ? $"deathblow row {bestRow} " : "")}inputs {string.Join(" ", _plan)}");
+    }
+
+    private static (int Row,int Length) PlanFootAttack(BattleEncounter encounter, BattleParticipant actor, int ap, Span<int> plan)
+    {
         // The strongest learned Deathblow the AP allows: its inputs, then the 3-AP input with at least 3 AP left.
-        int ap = state.RemainingAp, bestCost = -1, bestRow = -1; Span<byte> codes = stackalloc byte[FootDeathblowPatterns.Width];
+        int bestCost = -1, bestRow = -1, count = 0; Span<byte> codes = stackalloc byte[FootDeathblowPatterns.Width];
         if (encounter.FootPatterns is { } patterns)
             for (int row = 0; row < 7; row++)
             {
@@ -216,17 +226,17 @@ public sealed partial class RouteBattlePlayer
         if (bestRow >= 0)
         {
             int length = encounter.FootPatterns!.Inputs(bestRow, codes);
-            for (int k = 0; k < length; k++) _plan.Add(Cost(codes[k]));
-            _plan.Add(3); Deathblows++;
+            for (int k = 0; k < length; k++) plan[count++] = Cost(codes[k]);
+            plan[count++] = 3;
         }
         else
         {
             // A combo spending the AP: 1- and 2-AP inputs first, then the 3-AP input when 3 are left.
             int left = ap;
-            while (left > 3) { int c = left - 3 >= 2 ? 2 : 1; _plan.Add(c); left -= c; }
-            if (left == 3) _plan.Add(3); else if (left > 0) _plan.Add(left);
+            while (left > 3) { int c = left - 3 >= 2 ? 2 : 1; plan[count++] = c; left -= c; }
+            if (left == 3) plan[count++] = 3; else if (left > 0) plan[count++] = left;
         }
-        _log($"turn {who}: attack {(bestRow >= 0 ? $"deathblow row {bestRow} " : "")}inputs {string.Join(" ", _plan)}");
+        return (bestRow,count);
     }
 
     private static int Cost(byte code) => code switch { 2 => 1, 3 => 2, _ => 3 };

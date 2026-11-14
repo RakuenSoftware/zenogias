@@ -63,7 +63,60 @@ internal static class FootEtherPolicyContracts
         world.EndBattle();
         fight = BattleEncounter.FromDisc(world,disc,135,2); policy.Observe(fight);
         Check(policy.Allowed(0,0) && !policy.EtherTurn(0), "Policy leaked between encounters.");
+        ComparisonFeedback(fight, Check);
         world.EndBattle();
         Console.WriteLine($"XENO_FOOT_ETHER_POLICY checks={checks} failed=0");
     }
+    private static void ComparisonFeedback(BattleEncounter fight, Action<bool,string> check)
+    {
+        long request=10;
+        RouteFootEtherPolicy Fresh()
+        {
+            var result=new RouteFootEtherPolicy();result.Observe(fight);
+            result.PreparePhysicalPlan(0,fight.State[0].Character,0xe000,5,new[]{1,1,3});return result;
+        }
+        void Action(RouteFootEtherPolicy feedback,BattleProgram program,int amount,int mask=8,bool returns=true,bool reaction=false,int popupTarget=3,int secondAmount=-1)
+        {
+            feedback.EtherTurn(0);
+            var plan=new List<BattleAction>{new(BattleActionKind.Attack,DamageRecord:22,TargetMask:mask)};
+            if(reaction)plan.Add(new(BattleActionKind.Animation){Owner=4});
+            if(returns)plan.Add(new(BattleActionKind.Return));
+            var q=fight.State.Queue;q.Playback.Begin(ref plan);q.Playback.Advance();q.Actor=fight.State[0];q.Program=program;q.Running=q.Requested=++request;
+            if(program==BattleProgram.PlayerTechnique)feedback.Arm(0,0,22);
+            feedback.Observe(fight);
+            // A cue may arrive on Return; repeated serial observations must not sum/recount one episode.
+            if(returns){q.Playback.Acknowledge(q.Playback.Requested);q.Playback.Advance();feedback.Observe(fight);}
+            fight.State.Displays.Begin(popupTarget,0,amount,default,driver:false);feedback.Observe(fight);
+            if(secondAmount>=0){fight.State.Displays.Begin(popupTarget,0,secondAmount,default,driver:false);feedback.Observe(fight);}
+            for(int i=0;i<8;i++)feedback.Observe(fight);
+            q.Completed=request;feedback.Observe(fight);
+            while(q.Playback.Phase==Wol.Engine.Combat.SequencePhase.Playing){q.Playback.Acknowledge(q.Playback.Requested);q.Playback.Advance();}
+        }
+        var policy=Fresh();Action(policy,BattleProgram.PlayerAttack,95);Action(policy,BattleProgram.PlayerTechnique,1);
+        check(policy.TryOffense(0,3,0),"Repeated popup observation fabricated two samples");
+        Action(policy,BattleProgram.PlayerAttack,90);Action(policy,BattleProgram.PlayerTechnique,1);
+        check(!policy.TryOffense(0,3,0)&&policy.TryOffense(0,4,0),"Completed visible samples did not scope physical preference to target");
+        policy.EtherTurn(0);policy.EtherTurn(0);check(!policy.TryOffense(0,3,0),"Dominated Ether retried before four opportunities");
+        policy.EtherTurn(0);policy.EtherTurn(0);check(policy.TryOffense(0,3,0),"Four-opportunity retrial missing");
+        policy.PreparePhysicalPlan(0,fight.State[0].Character,0xe000,4,new[]{1,3});check(policy.TryOffense(0,3,0),"Changed AP/plan reused physical evidence");
+        foreach(var mode in new[]{0,1,2})
+        {
+            policy=Fresh();
+            Action(policy,BattleProgram.PlayerAttack,500,returns:mode!=0,reaction:mode==1,popupTarget:mode==2?4:3);
+            Action(policy,BattleProgram.PlayerTechnique,1);
+            Action(policy,BattleProgram.PlayerAttack,500,returns:mode!=0,reaction:mode==1,popupTarget:mode==2?4:3);
+            Action(policy,BattleProgram.PlayerTechnique,1);
+            check(policy.TryOffense(0,3,0),"Prelude/reaction/unrelated popup became physical evidence");
+        }
+        policy=Fresh();Action(policy,BattleProgram.PlayerAttack,60,secondAmount:60);Action(policy,BattleProgram.PlayerTechnique,50);
+        Action(policy,BattleProgram.PlayerAttack,60,secondAmount:60);Action(policy,BattleProgram.PlayerTechnique,50);
+        check(policy.TryOffense(0,3,0),"Repeated physical cues were summed instead of taking one episode maximum");
+        policy=Fresh();Action(policy,BattleProgram.PlayerAttack,100);Action(policy,BattleProgram.PlayerTechnique,40,secondAmount:40);
+        Action(policy,BattleProgram.PlayerAttack,100);Action(policy,BattleProgram.PlayerTechnique,40,secondAmount:40);
+        check(!policy.TryOffense(0,3,0),"Repeated Ether cues were summed instead of taking one episode maximum");
+        policy=Fresh();Action(policy,BattleProgram.PlayerAttack,95);Action(policy,BattleProgram.PlayerTechnique,1,mask:24);
+        Action(policy,BattleProgram.PlayerAttack,95);Action(policy,BattleProgram.PlayerTechnique,1,mask:24);
+        check(policy.TryOffense(0,3,0),"Multi-target Ether was compared as a single-target cast");
+    }
+
 }

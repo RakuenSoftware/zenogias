@@ -30,6 +30,7 @@ internal static class XenoDomainContracts
             }
             return;
         }
+        FootDamageComparisonContracts.Run();
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();
         FieldVariableAliasContracts.Run();
