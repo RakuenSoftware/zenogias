@@ -618,7 +618,8 @@ public partial class ValidateDiscOpening : Node
                     bool scheduledMovement = step != SaveStep && step != PassStep && step != CameraStep;
                     movementOwnsInput = RouteDialogueReadPause.MovementOwnsInput(loop.DiscField.Host.DialogueWindows,
                         scheduledMovement, !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
-                        loop.DiscField.State.Control.PlayerHold == 0, interaction.Started || interaction.WaitingForPrevious);
+                        loop.DiscField.State.Control.PlayerHold == 0, interaction.Started || interaction.WaitingForPrevious ||
+                        route[routeIndex].Talk && step < int.MinValue + 256);
                 }
                 // Timed movement is continuous through a noncontrolling popup and its close. Ordinary
                 // navigation still keeps the post-close drain before a later interaction can press Circle.

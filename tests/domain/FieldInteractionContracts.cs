@@ -23,11 +23,15 @@ internal static class FieldInteractionContracts
   host.Control.PlayerHold=-1;slot.Reset();Check(!Observe(),"FE54 director handoff completed early");host.Control.PlayerHold=0;
   var window=host.DialogueWindows.Windows[0];window.Owner=1;window.Closing=0;Check(!Observe(),"owned window completed early");window.Closing=-1;window.Owner=255;
   Check(!Observe(menu:true),"menu handoff completed early");Check(Observe(),"nativeTalk did not complete after release");
+  receipt.Reset();slot.Script=2;slot.Priority=3;Check(!Observe(),"delegating Talk ended early");slot.Reset();
+  window.Owner=0;window.Closing=0;Check(!Observe()&&receipt.Started,"delegated window released admitted interaction");
+  window.Closing=-1;Check(Observe(),"delegated window close did not complete interaction");
   Check(!Observe(point:1)&&!receipt.Started,"next point inherited receipt");
   slot.Script=3;slot.Priority=4;Check(!Observe(point:1,contact:true)&&receipt.Started,"nativeContact slot not latched");slot.Reset();Check(Observe(point:1,contact:true),"contact teleport did not complete");
   receipt.Reset();slot.Script=3;slot.Priority=4;Check(!Observe()&&!receipt.Started,"ambient contact completed a talk goal");slot.Reset();
   receipt.Reset();slot.Script=2;slot.Priority=7;Check(!Observe()&&!receipt.Started,"ordinary main priority became an interaction");slot.Reset();
-  window.Owner=0;window.Closing=0;Check(!Observe()&&!receipt.Started,"different actor's window completed point");window.Owner=1;Check(!Observe()&&receipt.Started,"owned window-only start not latched");window.Closing=-1;Check(Observe(),"window-only receipt did not finish");
+  window.Owner=0;window.Closing=0;Check(!Observe()&&!receipt.Started,"different actor's window completed point");window.Owner=1;Check(!Observe()&&receipt.Started,"owned window-only start not latched");window.Closing=-1;Check(!Observe()&&!receipt.Started,"closed window-only episode admitted or blocked a new Talk");
+  slot.Script=2;slot.Priority=3;Check(!Observe(),"fresh Talk completed while running");slot.Reset();Check(Observe(),"fresh Talk after stale window did not finish");
   receipt.Reset();Check(!Observe()&&!receipt.Started,"reset inherited state");
   receipt.Reset();slot.Script=2;slot.Priority=3;receipt.AfterMenu(vm,1,false);
   Check(!Observe(point:2)&&receipt.WaitingForPrevious&&!receipt.Started,"menu tail became the next same-owner talk");slot.Reset();
