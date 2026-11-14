@@ -37,6 +37,8 @@
     <Compile Include="../RouteBattlePlayer.Input.cs" />
     <Compile Include="InputJournalContracts.cs" />
     <Compile Include="../RouteFieldTrigger.cs" />
+    <Compile Include="../RouteFieldAvoidance.cs" />
+    <Compile Include="FieldActorAvoidanceContracts.cs" />
     <Compile Include="../battlevm/FieldReach.cs" />
     <Compile Include="FieldTriggerNavigationContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />

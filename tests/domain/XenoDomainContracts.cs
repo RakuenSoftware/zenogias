@@ -11,6 +11,7 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        if (args.Contains("--field-actor-avoidance")) FieldActorAvoidanceContracts.Run();
         if (args.Contains("--field-trigger-navigation")) FieldTriggerNavigationContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..]);
         if (args.Contains("--input-journal-contracts")) InputJournalContracts.Run();
         if (args.Contains("--battle-end-animation-contracts")) BattleEndAnimationContracts.Run(args.FirstOrDefault(static item=>item.StartsWith("--disc-image=",StringComparison.Ordinal))?[13..]??throw new ArgumentException("--battle-end-animation-contracts needs --disc-image=PATH."));
