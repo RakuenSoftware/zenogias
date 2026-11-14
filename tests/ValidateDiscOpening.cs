@@ -55,6 +55,7 @@ public partial class ValidateDiscOpening : Node
             // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>();
+            var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Optional Cross on distant ordinary humanoid field approaches; precision steps still walk.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1;
@@ -604,6 +605,7 @@ public partial class ValidateDiscOpening : Node
                         { choiceWindow = candidate; break; }
                 if (choiceWindow != null && answers.Count > 0)
                 {
+                    answerReadPause.Observe(choiceWindow);
                     if (held != null) { Press(held, false); held = null; }
                     confirmAge = 0;
                     // Suppress general text advancement while the foreground choice is opening.
@@ -622,6 +624,21 @@ public partial class ValidateDiscOpening : Node
                     await Tap(loop, "ui_accept");
                     answers.Dequeue();
                     continue;
+                }
+                if (answers.Count > 0 && IsInstanceValid(loop.DiscField))
+                {
+                    FieldDialogueWindow? foreground = null;
+                    foreach (var candidate in loop.DiscField!.Host.DialogueWindows.Windows)
+                        if (candidate.Closing == 0 && candidate.Age == 0) { foreground = candidate; break; }
+                    int reading = answerReadPause.Observe(foreground);
+                    if (reading != 0)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        confirmAge = 0;
+                        await Step(loop, reading == 2 ? Math.Max(2, loop.DiscField!.FrameVblanks) * 2 : 1);
+                        continue;
+                    }
                 }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
                 string? want = null; bool plannedPad = false;
