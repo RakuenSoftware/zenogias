@@ -87,8 +87,7 @@ public sealed partial class XenoFieldHost
         _spriteSetups[actor] = (bank, placement, setup.ClutBank != 0);
         task.Initialize();
         // 800245d8: animation n from the primary set (+48), ~n from the alternate (+4c: fe 4b binds the actor's file there).
-        int member = placement.Member;
-        task.Animations = animation => animation >= 0 ? (bank.Data, animation < bank.AnimationCount ? bank.AnimationHeader(animation) : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} is outside its set (field bank member {member}, {bank.AnimationCount} animations)."))
+        task.Animations = animation => animation >= 0 ? (bank.Data, bank.AnimationHeader(animation))
             : task.Alternate is { } alternate ? (alternate.Data, alternate.AnimationHeader(~animation))
             : throw new BattleEffectException($"Field actor {actor}: sprite animation {animation} names the alternate set (+4c), and no file is bound to the object (fe 4a / fe 4b).");
         task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
