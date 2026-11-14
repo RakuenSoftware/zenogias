@@ -1,26 +1,124 @@
-using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
+using Godot;
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading.Tasks;
+
 namespace Xeno.Tests;
-// Isolated method/view contract only: source p70/allowed-Defeat return context; original entry0, scripts and normal pad motion thereafter.
-public partial class FieldSpriteLayerViewContracts:Node
+
+/// <summary>
+/// Isolated view contract for the original two-pass swimming draw (80076118). The native allowed-defeat return context
+/// is constructed before loading the field; this is not a played defeat or a chronological campaign qualification.
+/// </summary>
+public partial class FieldSpriteLayerViewContracts : Node
 {
- TitleLoop loop=null!;DiscFieldView v=null!;string? held;int tick;int arrival=5;bool captured;string output="";
- async Task Step(string? want=null){if(held!=want){if(held!=null)RouteBattlePlayer.PressInput(held,false);if(want!=null)RouteBattlePlayer.PressInput(want,true);held=want;}loop._PhysicsProcess(1.0/60);await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);tick++;if(!captured && v!=null && v.Host.Actor(4).Animation is 0xffde or 0xffdf){var packets=v.Host.SpritePacketsDrawn.Where(x=>x.Actor==4).ToArray();if(packets.Any(x=>x.Packet.Subgroup==3)&&packets.Any(x=>x.Packet.Subgroup==4)){captured=true;var w=v.Host.Actor(4);foreach(var x in packets){int c=x.Packet.Subgroup==4?0:3;uint expected=(uint)(w.Colours[c]|w.Colours[c+1]<<8|w.Colours[c+2]<<16);if((x.Packet.Colour&0xffffff)!=expected)throw new Exception("Native layer tint differs");}if(packets.Any(x=>x.Packet.Subgroup is not(3 or 4)))throw new Exception("Hidden subgroup was drawn");if(packets.Where(x=>x.Packet.Subgroup==3).Select(x=>x.Entry).Distinct().Single()==packets.Where(x=>x.Packet.Subgroup==4).Select(x=>x.Entry).Distinct().Single())throw new Exception("Two layer depths collapsed");GD.Print($"LAYERS130_OBSERVED tick={tick} animation={w.Animation:x4} colours={string.Join(',',w.Colours)} packets={packets.Length}");foreach(var x in packets)GD.Print($"LAYERS130_PACKET entry={x.Entry} group={x.Packet.Subgroup} xy={x.Packet.X0},{x.Packet.Y0}:{x.Packet.X1},{x.Packet.Y1} colour={x.Packet.Colour:x8}");await ToSignal(RenderingServer.Singleton,RenderingServer.SignalName.FramePostDraw);using var image=GetViewport().GetTexture().GetImage();image.SavePng(output+"-swim.png");}}if(loop.Failure!="")throw new Exception(loop.Failure);if(loop.MainMenu.IsOpen && want==null){RouteBattlePlayer.PressInput("ui_cancel",tick%12<4);} if(loop.DiscBattleRequest!=null||GodotObject.IsInstanceValid(loop.DiscBattle))throw new Exception("Unexpected battle; stop isolated movement probe");}
- void Trace(string label){int a=v.Host.ControlledActor;v.Host.TryActorPosition(a,out var p);var b=v.Host.Actor(a);var e=v.Interpreter.Entities[a];var t=v.Host.SpriteTask(a);GD.Print($"WATER130 {label} tick={tick} actor={a} at={p.X>>16},{p.Y>>16},{p.Z>>16} layer={v.Host.ActorLayer(a)} tris=[{string.Join(',',b.Triangles)}] mat={b.Material:x} f0={e.Flags0:x} f4={e.Flags4:x} animation={(short)b.Animation} walk={(short)b.WalkAnimation} alternate={t?.Alternate?.Data.Length} flag869={(v.Interpreter.Get(0x86)&0x200)!=0} AE={v.Interpreter.Get(0xae)} result={v.Interpreter.Get(0x46)} frame_vblanks={v.FrameVblanks} view={v.Host.Camera.ViewHeading:x} hold={v.Host.PlayerControlHeld}");}
- async Task Move(int gx,int gz,bool nav,int budget){var ways=new Dictionary<string,(double X,double Z)>();double bestDistance=double.MaxValue;int stuck=0;for(int n=0;n<budget;n++){
- if(captured)return;int a=v.Host.ControlledActor;v.Host.TryActorPosition(a,out var p);double dx=gx-p.X/65536.0,dz=gz-p.Z/65536.0,d=Math.Sqrt(dx*dx+dz*dz);if(d<arrival){await Step();Trace($"goal{gx},{gz}");return;}
- if(d<bestDistance-1){bestDistance=d;stuck=0;}else stuck++;
- var w=v.Host.DialogueWindows.Windows.FirstOrDefault(w=>w.Closing==0);if(w!=null||v.Host.PlayerControlHeld){await Step(w?.Text.Stopped!=0&&n%12<4?"ui_accept":null);continue;}
- if(nav&&ValidateDiscOpening.NavigateAim(v.Host.Walkmesh,v.Host,v.Interpreter,p,gx,gz,-1,out _)is{}aim){dx=aim.X-p.X/65536.0;dz=aim.Z-p.Z/65536.0;}
- if(stuck>=240&&stuck%240<40){int side=stuck/240%2==1?1:-1;(dx,dz)=(-dz*side+dx*.2,dx*side+dz*.2);}
- ValidateDiscOpening.CameraWays(v,ways);string want=ways.OrderByDescending(k=>(k.Value.X*dx+k.Value.Z*dz)/Math.Sqrt(k.Value.X*k.Value.X+k.Value.Z*k.Value.Z)).First().Key;
- if(nav)want=RouteFieldAvoidance.Alternative(v.Host,v.Interpreter,v.Host.Walkmesh,p,ways,want,dx,dz,41,out _)??want;
- if(n%240==0)Trace($"moving{gx},{gz}");await Step(want);
- }throw new Exception($"Movement budget at{gx},{gz}");}
- public override async void _Ready(){await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);GetTree().CurrentScene=null;int status=1;try{
- var args=OS.GetCmdlineUserArgs();output=args.First(x=>x.StartsWith("--output="))[9..];arrival=int.Parse(args.FirstOrDefault(x=>x.StartsWith("--arrival="))?[10..]??"5");string card=args.First(a=>a.StartsWith("--world-card="))[13..];byte[] before=File.ReadAllBytes(card);loop=GetNode<TitleLoop>("/root/TitleLoop");loop.SetPhysicsProcess(false);loop.Campaign=TitleLoop.ReadCard(before,DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));loop.Campaign.LeaveParty(0);loop.Campaign.LeaveParty(2);loop.Campaign.JoinParty(3);loop.Campaign.Variables.Write(0,70);loop.Campaign.Variables.Write(0xae,1);loop.Campaign.ResultByte=3;loop.Campaign.Variables.Write(0x84,loop.Campaign.Variables.Read(0x84,false)|0x2000);loop.Campaign.Variables.Write(0x88,loop.Campaign.Variables.Read(0x88,false)&~2);loop.ChangeField(130,0);
- for(int i=0;i<1200&&(!GodotObject.IsInstanceValid(loop.DiscField)||loop.DiscField!.Host.SceneData==null);i++)await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);v=loop.DiscField??throw new Exception("No130");for(int i=0;i<600;i++)await Step();Trace("entry0");
- await Move(53,7279,true,240); if(!captured)throw new Exception("No layered swimming frame");
- if(!before.SequenceEqual(File.ReadAllBytes(card)))throw new Exception("Source card changed");
- GD.Print($"FIELD_SPRITE_LAYER_CONTRACTS_PASS source_entry0=1 ordinary_walk=1 source_card_unchanged={before.SequenceEqual(File.ReadAllBytes(card))} constructed_analysis_only=1");status=0;
- }catch(Exception e){GD.PrintErr("FIELD_SPRITE_LAYER_ERROR "+e);}if(held!=null)RouteBattlePlayer.PressInput(held,false);GetTree().Quit(status);}
+    private TitleLoop _loop = null!;
+    private DiscFieldView _view = null!;
+    private string? _held;
+    private int _tick;
+
+    private async Task Step(string? action = null)
+    {
+        if (_held != action)
+        {
+            if (_held != null) RouteBattlePlayer.PressInput(_held, false);
+            if (action != null) RouteBattlePlayer.PressInput(action, true);
+            _held = action;
+        }
+        _loop._PhysicsProcess(1.0 / 60);
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        _tick++;
+        if (_loop.Failure != "") throw new InvalidOperationException(_loop.Failure);
+        // The original return scene may open its ordinary menu; decline through its normal pad input.
+        if (_loop.MainMenu.IsOpen && action == null) RouteBattlePlayer.PressInput("ui_cancel", _tick % 12 < 4);
+        if (_loop.DiscBattleRequest != null || GodotObject.IsInstanceValid(_loop.DiscBattle))
+            throw new InvalidOperationException("Unexpected battle in the bounded drawing contract.");
+    }
+
+    private bool HasBothLayers()
+    {
+        if (_view.Host.Actor(4).Animation is not (0xffde or 0xffdf)) return false;
+        var packets = _view.Host.SpritePacketsDrawn.Where(p => p.Actor == 4).ToArray();
+        return packets.Any(p => p.Packet.Subgroup == 3) && packets.Any(p => p.Packet.Subgroup == 4);
+    }
+
+    private void CheckLayers()
+    {
+        var actor = _view.Host.Actor(4);
+        var packets = _view.Host.SpritePacketsDrawn.Where(p => p.Actor == 4).ToArray();
+        foreach (var draw in packets)
+        {
+            if (draw.Packet.Subgroup is not (3 or 4)) throw new InvalidOperationException("A hidden subgroup was drawn.");
+            int colour = draw.Packet.Subgroup == 4 ? 0 : 3;
+            uint expected = (uint)(actor.Colours[colour] | actor.Colours[colour + 1] << 8 | actor.Colours[colour + 2] << 16);
+            if ((draw.Packet.Colour & 0xffffff) != expected) throw new InvalidOperationException("A native layer tint differs.");
+            GD.Print($"FIELD_SPRITE_LAYER_PACKET entry={draw.Entry} group={draw.Packet.Subgroup} colour={draw.Packet.Colour:x8}");
+        }
+        int upper = packets.Where(p => p.Packet.Subgroup == 4).Select(p => p.Entry).Distinct().Single();
+        int lower = packets.Where(p => p.Packet.Subgroup == 3).Select(p => p.Entry).Distinct().Single();
+        if (upper == lower) throw new InvalidOperationException("The two layer depths collapsed.");
+        GD.Print($"FIELD_SPRITE_LAYER_OBSERVED tick={_tick} animation={actor.Animation:x4} upper={upper} lower={lower}");
+    }
+
+    public override async void _Ready()
+    {
+        await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+        GetTree().CurrentScene = null;
+        int status = 1;
+        try
+        {
+            string[] args = OS.GetCmdlineUserArgs();
+            string card = args.Single(a => a.StartsWith("--world-card="))[13..];
+            string output = args.Single(a => a.StartsWith("--output="))[9..];
+            byte[] before = File.ReadAllBytes(card);
+            _loop = GetNode<TitleLoop>("/root/TitleLoop");
+            _loop.SetPhysicsProcess(false);
+            _loop.Campaign = TitleLoop.ReadCard(before, DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+            // Source130 entry0's allowed-defeat branch. These are explicit fixture inputs, never a live route mutation.
+            _loop.Campaign.LeaveParty(0);
+            _loop.Campaign.LeaveParty(2);
+            _loop.Campaign.JoinParty(3);
+            _loop.Campaign.Variables.Write(0, 70);
+            _loop.Campaign.Variables.Write(0xae, 1);
+            _loop.Campaign.ResultByte = 3;
+            _loop.Campaign.Variables.Write(0x84, _loop.Campaign.Variables.Read(0x84, false) | 0x2000);
+            _loop.Campaign.Variables.Write(0x88, _loop.Campaign.Variables.Read(0x88, false) & ~2);
+            _loop.ChangeField(130, 0);
+            for (int frame = 0; frame < 1200 && (!GodotObject.IsInstanceValid(_loop.DiscField) || _loop.DiscField!.Host.SceneData == null); frame++)
+                await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+            _view = _loop.DiscField ?? throw new InvalidOperationException("Field130 did not load.");
+            for (int frame = 0; frame < 600; frame++) await Step();
+
+            // Only the initial ordinary walk is needed to enter the original swimming animation; no full connector tour.
+            var ways = new Dictionary<string, (double X, double Z)>();
+            for (int frame = 0; frame < 240 && !HasBothLayers(); frame++)
+            {
+                var host = _view.Host;
+                var position = host.ActorPosition(host.ControlledActor);
+                var aim = ValidateDiscOpening.NavigateAim(host.Walkmesh, host, _view.Interpreter, position, 53, 7279, -1, out _);
+                double dx = (aim?.X ?? 53) - position.X / 65536.0;
+                double dz = (aim?.Z ?? 7279) - position.Z / 65536.0;
+                ValidateDiscOpening.CameraWays(_view, ways);
+                string action = ways.OrderByDescending(w => (w.Value.X * dx + w.Value.Z * dz) /
+                    Math.Sqrt(w.Value.X * w.Value.X + w.Value.Z * w.Value.Z)).First().Key;
+                await Step(action);
+            }
+            if (!HasBothLayers()) throw new InvalidOperationException("No two-layer swimming frame within the initial walk.");
+            CheckLayers();
+            await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
+            using (var image = GetViewport().GetTexture().GetImage())
+                if (image.SavePng(output + "-swim.png") != Error.Ok) throw new InvalidOperationException("Cannot save the layer capture.");
+            if (!before.SequenceEqual(File.ReadAllBytes(card))) throw new InvalidOperationException("The source card changed.");
+            GD.Print("FIELD_SPRITE_LAYER_CONTRACTS_PASS groups=2 tints=2 depths=2 source_card_unchanged=1 constructed_analysis_only=1");
+            status = 0;
+        }
+        catch (Exception error) { GD.PrintErr("FIELD_SPRITE_LAYER_ERROR " + error); }
+        finally
+        {
+            if (_held != null) RouteBattlePlayer.PressInput(_held, false);
+            RouteBattlePlayer.PressInput("ui_cancel", false);
+        }
+        GetTree().Quit(status);
+    }
 }
