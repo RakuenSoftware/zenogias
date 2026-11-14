@@ -606,11 +606,27 @@ public partial class ValidateDiscOpening : Node
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     continue;
                 }
+                // A native label can be open while the player is still free to walk. Do not turn a
+                // scheduled movement into an early Circle on an intermediate doorway label.
+                bool scheduledPad = false, movementOwnsInput = false;
+                if (IsInstanceValid(loop.DiscField) && routeIndex < route.Count &&
+                    route[routeIndex].Field == loop.DiscField!.FieldId && inputWaitPoint != routeIndex)
+                {
+                    int step = route[routeIndex].X;
+                    scheduledPad = step == PadStep;
+                    bool scheduledMovement = step != SaveStep && step != PassStep && step != CameraStep;
+                    movementOwnsInput = RouteDialogueReadPause.MovementOwnsInput(loop.DiscField.Host.DialogueWindows,
+                        scheduledMovement, !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
+                        loop.DiscField.State.Control.PlayerHold == 0, interaction.Started || interaction.WaitingForPrevious);
+                }
+                // Timed movement is continuous through a noncontrolling popup and its close. Ordinary
+                // navigation still keeps the post-close drain before a later interaction can press Circle.
+                bool movementReadsWindow = movementOwnsInput && (window || scheduledPad);
                 // A window closes after the scripts/ActorFrame pass. Give its caller neutral native frames
                 // to consume that close before ambient Circle can retire and re-open the same Talk in one pass.
                 // This also applies after the last queued answer and to ordinary non-choice dialogue.
                 if (IsInstanceValid(loop.DiscField) && answerReadPause.ObserveClosed(
-                    loop.DiscField!.Host.DialogueWindows, loop.DiscField.Host.DialogueFrames))
+                    loop.DiscField!.Host.DialogueWindows, loop.DiscField.Host.DialogueFrames) && !movementReadsWindow)
                 {
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
@@ -647,7 +663,7 @@ public partial class ValidateDiscOpening : Node
                     answers.Dequeue();
                     continue;
                 }
-                if (answers.Count > 0 && IsInstanceValid(loop.DiscField))
+                if (answers.Count > 0 && !movementReadsWindow && IsInstanceValid(loop.DiscField))
                 {
                     FieldDialogueWindow? foreground = null;
                     foreach (var candidate in loop.DiscField!.Host.DialogueWindows.Windows)
@@ -667,7 +683,7 @@ public partial class ValidateDiscOpening : Node
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
                 // schedule, the schedule's direction is held instead.
                 bool onMap = !IsInstanceValid(loop.DiscField) && IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null;
-                bool control = !window && !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
+                bool control = (!window || movementOwnsInput) && !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
                     (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
                 if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
@@ -675,7 +691,7 @@ public partial class ValidateDiscOpening : Node
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
                 // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
                 // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
-                if (control && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
+                if (control && !window && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
                     long before = leader.Hp; string used = await MenuHeal(loop, leader);
@@ -895,6 +911,9 @@ public partial class ValidateDiscOpening : Node
                                         string landed = await Hop(loop, view, hopHeading, hopHolds.TryGetValue(routeIndex, out int hopHold) ? hopHold : -1, hopPressFrames.TryGetValue(routeIndex, out int hopPressFrame) ? hopPressFrame : 4);
                                         GD.Print($"DISC_OPENING route hop field={field} point={routeIndex} heading={hopHeading:x} {landed}");
                                     }
+                                    // Confirm a native doorway label only after entering the intended quad,
+                                    // never merely because a different label opened along its approach.
+                                    if (quad >= 0 && inQuad && window && movementOwnsInput) want = "ui_accept";
                                     routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; }
                             }
                             else if ((quad >= 0 || boxTalk && navigate) && navQuadGoal == null) { want = null; }

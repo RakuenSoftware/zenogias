@@ -35,8 +35,8 @@ public sealed partial class XenoFieldHost
             var words = Actor(actor); int form = words.SpriteDrawMode & 3;
             if (words.Animation is 0xffde or 0xffdf)
             {
-                // 80076118..800761d4: the two-layer draw (the sprite twice, +3d efh with the first triple, f7h with the second).
-                Report($"layers{actor}", $"layers actor={actor} animation={words.Animation:x4} reason=\"the two-layer draw of animations ffde / ffdf (80076118) is not presented\"");
+                // DrawSpritePieces owns both native passes (80076118..800761d4), including their separate tints
+                // and ordering-table entries. Applying one whole-sprite look here would discard that distinction.
                 continue;
             }
             if (!cued)
