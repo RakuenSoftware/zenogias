@@ -19,7 +19,6 @@ public partial class DiscBattleView
     public BattleCamera Camera => Playback.Camera;
     private readonly BattleCameraSubject[] _cameraSubjects = new BattleCameraSubject[BattleState.SlotCount];
     private int _framedMask = int.MinValue;
-    private bool _endFramed;
 
     /// <summary>The battle start's
     /// framing 80071230: 800bc404(800d39dc), the combatants 80072538 counts in (filled, not dead (status 7c &amp; c000),
@@ -48,24 +47,14 @@ public partial class DiscBattleView
     }
 
     /// <summary>One battle tick of the camera. The player's command phase frames the acting member and the selected targets
-    /// (800bc404 from the command routines, <see cref="BattleControls.CameraMask"/>); a won battle frames every combatant
-    /// and an escape none (800b8588 / 800b85f4, before the party's end poses). 800bbab8 runs once per vertical blank: here
+    /// (800bc404 from the command routines, <see cref="BattleControls.CameraMask"/>). Battle-end framing is selected after
+    /// the closing event in Close (800b8588 / 800b85f4); OP21 leaves the event's camera alone. 800bbab8 runs once per vertical blank: here
     /// for the frame's last blank (the catch-up passes before it in <see cref="CatchUpCamera"/>), and the drawn eye and
     /// target become the engine camera.</summary>
     private void AdvanceCamera()
     {
         var state = Encounter.State;
-        if (state.Cycle.Stage == TurnStage.Finished)
-        {
-            if (!_endFramed && state.Phase is BattlePhase.Victory or BattlePhase.Escaped)
-            {
-                _endFramed = true; int mask = 0;
-                if (state.Phase == BattlePhase.Victory && !state.Rewards.SilentResult)
-                    for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot].Filled && !state[slot].Hidden && Field.Actors.ContainsKey(state[slot].ActorId)) mask |= 1 << slot;
-                FrameCamera(mask);
-            }
-        }
-        else if (Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask) FrameCamera(state.Controls.CameraMask);
+        if (state.Cycle.Stage != TurnStage.Finished && Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask) FrameCamera(state.Controls.CameraMask);
         ReadCameraSubjects(); Playback.UpdateCamera();
         ShowCamera();
     }
