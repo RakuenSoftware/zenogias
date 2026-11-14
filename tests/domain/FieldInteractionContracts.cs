@@ -18,6 +18,19 @@ internal static class FieldInteractionContracts
   receipt.Reset();slot.Script=2;slot.Priority=7;Check(!Observe()&&!receipt.Started,"ordinary main priority became an interaction");slot.Reset();
   window.Owner=0;window.Closing=0;Check(!Observe()&&!receipt.Started,"different actor's window completed point");window.Owner=1;Check(!Observe()&&receipt.Started,"owned window-only start not latched");window.Closing=-1;Check(Observe(),"window-only receipt did not finish");
   receipt.Reset();Check(!Observe()&&!receipt.Started,"reset inherited state");
+  receipt.Reset();slot.Script=2;slot.Priority=3;receipt.AfterMenu(vm,1,false);
+  Check(!Observe(point:2)&&receipt.WaitingForPrevious&&!receipt.Started,"menu tail became the next same-owner talk");slot.Reset();
+  window.Owner=1;window.Closing=0;Check(!Observe(point:2)&&receipt.WaitingForPrevious,"old post-menu window became a new interaction");window.Closing=-1;
+  Check(!Observe(point:2)&&!receipt.WaitingForPrevious&&!receipt.Started,"old menu completion retired a new point");
+  slot.Script=2;slot.Priority=3;Check(!Observe(point:2)&&receipt.Started,"fresh same-owner talk was not armed");slot.Reset();Check(Observe(point:2),"fresh same-owner talk did not finish");
+  // Original instruction handlers: a locked scene may wait for Circle without a window. The route must keep its
+  // ordinary ambient scene confirm while withholding fresh Talk attempts until the native slot has ended.
+  byte[] waitFile=new byte[0x84+128+12];BitConverter.GetBytes(2).CopyTo(waitFile,0x80);
+  new byte[]{0,0xfe,0x54,0x31,0x20,0,3,0,0xfe,0x53,0}.CopyTo(waitFile,0x84+128);
+  var waitHost=new UnboundFieldHost();waitHost.Control.Running=-1;waitHost.Control.Ready=-1;var waitVm=new FieldInterpreter(new FieldScript(waitFile),new FieldVariableBank(new ScriptVariables(),new ScriptVariables()),waitHost);
+  waitVm.Select(1);waitVm.Entity.CurrentSlot=0;waitVm.Entity.Current.Script=2;waitVm.Entity.Current.Priority=3;waitVm.Entity.Pc=1;waitVm.SlotEnded=true;
+  var waitReceipt=new RouteFieldInteraction();waitVm.Run(8);Check(waitHost.PlayerControlHeld&&!waitReceipt.Observe(waitVm,0,1,false)&&waitReceipt.Started,"native FE54/31 wait was not retained");
+  waitHost.Buttons=0x20;waitVm.Run(8);Check(!waitHost.PlayerControlHeld&&waitReceipt.Observe(waitVm,0,1,false),"ordinary Circle did not finish native31/FE53/00 interaction");
   Console.WriteLine("FIELD_INTERACTION_CONTRACT_PASS talk_contact_slots=1 owned_window=1 hold_menu=1 point_reset=1 no_pc_story_flags=1");
  }
  static void Check(bool ok,string message){if(!ok)throw new Exception(message);}

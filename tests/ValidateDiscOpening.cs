@@ -586,6 +586,10 @@ public partial class ValidateDiscOpening : Node
                     if (menuTalkPoint == routeIndex && ReferenceEquals(menuField, loop.DiscField))
                     {
                         GD.Print($"DISC_OPENING route reached field={loop.FieldId} point={routeIndex} menu_interaction=complete tick={tick}");
+                        if (route[routeIndex].X < int.MinValue + 256 && routeIndex + 1 < route.Count &&
+                            route[routeIndex + 1].Field == route[routeIndex].Field && route[routeIndex + 1].Talk &&
+                            route[routeIndex + 1].X == route[routeIndex].X)
+                            interaction.AfterMenu(menuField!.Interpreter, route[routeIndex].X - int.MinValue, contacts.Contains(routeIndex));
                         routeIndex++;
                     }
                     await Capture("disc-menu-closed"); learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
@@ -671,7 +675,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 if (control && routeIndex < route.Count && inputWaitPoint != routeIndex && route[routeIndex].X != PassStep)
                 {
-                    if (interaction.Started) { want = null; jumpWant = false; goto RouteInputChosen; }
+                    if (interaction.Started || interaction.WaitingForPrevious) { want = null; jumpWant = false; goto RouteInputChosen; }
                     // The scene the player walks: a disc field (the controlled actor), or the world map (field 0x400: the party's
                     // map position, 4096 to a unit, the world-map owner's).
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
@@ -881,7 +885,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (!plannedPad && (!interaction.Started || window) && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                else if (!plannedPad && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (untilDiscChange == 0 && endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
