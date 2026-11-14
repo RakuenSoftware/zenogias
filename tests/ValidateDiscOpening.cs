@@ -141,6 +141,8 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
                         // goals, not hand-walked points).
                         if (parts[1] == "nav") { route.Add((int.Parse(parts[0]), NavStep, 0, false)); continue; }
+                        // FIELD:direct steers subsequent field points directly until FIELD:nav resumes mesh navigation.
+                        if (parts[1] == "direct") { route.Add((int.Parse(parts[0]), DirectStep, 0, false)); continue; }
                         // FIELD:cam:N turns the field camera as a player does with L1 / R1: N presses of field_camera_right (N > 0)
                         // or of field_camera_left (N < 0), one octant each, before walking on (the footage's player turns it).
                         if (parts[1] == "cam") { route.Add((int.Parse(parts[0]), CameraStep, int.Parse(parts[2]), false)); continue; }
@@ -629,7 +631,11 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING route camera field={field} turns={turns} tick={tick} heading={view?.State.Camera.Heading}");
                         routeIndex++; learnField = -1; continue;
                     }
-                    if (route[routeIndex].Field == field && route[routeIndex].X == NavStep) { navigate = true; routeIndex++; GD.Print($"DISC_OPENING route navigation on field={field} tick={tick}"); continue; }
+                    if (route[routeIndex].Field == field && route[routeIndex].X is NavStep or DirectStep)
+                    {
+                        navigate = route[routeIndex].X == NavStep; NavJump = false; navAim = null; navTick = 0;
+                        routeIndex++; GD.Print($"DISC_OPENING route navigation {(navigate ? "on" : "off")} field={field} tick={tick}"); continue;
+                    }
                     if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)
                     {
                         // The section ends here. In a field the talk to the save point before this step should have raised
@@ -811,7 +817,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
