@@ -30,10 +30,29 @@ public partial class XenoSoundPlayer : Node
 
     public override void _Ready()
     {
-        _player = new AudioStreamPlayer { Bus = Bus, Stream = new AudioStreamGenerator { MixRate = XenoSoundDriver.SampleRate, BufferLength = Latency } };
-        AddChild(_player); _player.Play();
+        if (_player == null)
+        {
+            _player = new AudioStreamPlayer { Bus = Bus, Stream = new AudioStreamGenerator { MixRate = XenoSoundDriver.SampleRate, BufferLength = Latency } };
+            AddChild(_player);
+        }
+        StartPlayback();
+    }
+
+    private void StartPlayback()
+    {
+        if (_playback != null || _player == null) return;
+        _player.Play();
         _playback = (AudioStreamGeneratorPlayback)_player.GetStreamPlayback();
         Fill();
+    }
+
+    public override void _ExitTree()
+    {
+        _player?.Stop();
+        _playback?.Dispose();
+        _playback = null;
+        // Re-entry must reacquire playback after the retained child has entered the tree.
+        RequestReady();
     }
 
     public override void _Process(double delta) => Fill();
