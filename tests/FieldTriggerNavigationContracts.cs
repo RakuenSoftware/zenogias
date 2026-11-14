@@ -46,6 +46,36 @@ public partial class FieldTriggerNavigationContracts : Node
                     GD.Print("FIELD_TRIGGER_ASTAR_PASS material_mutation=1 free_layer=1 disconnected_rejected=1");
                 }
             }
+            foreach (var boxCase in new[] {
+                (Field:79, Target:34, X:-239, Z:-323, BX:-817, BY:0, BZ:-950, Width:20, Depth:60, Height:60),
+                (Field:79, Target:33, X:-789, Z:443, BX:88, BY:0, BZ:732, Width:20, Depth:60, Height:60),
+                (Field:75, Target:19, X:537, Z:-150, BX:537, BY:145, BZ:-353, Width:240, Depth:140, Height:180) })
+            {
+                var archive = FieldArchive.Load(disc, boxCase.Field); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var host = new UnboundFieldHost { ControlledActor = 0 };
+                int triangle = mesh.Layers[0].Surface(boxCase.X, boxCase.Z, out int y);
+                host.Positions[0] = new(boxCase.X << 16, y << 16, boxCase.Z << 16);
+                host.Actor(0).Height = 96; host.Actor(0).Triangles[0] = (short)triangle;
+                host.Positions[boxCase.Target] = new(boxCase.BX << 16, boxCase.BY << 16, boxCase.BZ << 16);
+                var box = host.Actor(boxCase.Target); box.Width = (ushort)boxCase.Width; box.Depth = (ushort)boxCase.Depth; box.Height = (ushort)boxCase.Height;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var goal, boxCase.Target);
+                if (goal is not { } chosen || aim == null) throw new Exception($"No reachable native{boxCase.Field} box{boxCase.Target} approach.");
+                var candidates = RouteFieldTalk.Candidates(mesh.Layers, host, boxCase.Target);
+                var selected = candidates.First(p => p.Value == chosen); int layer = selected.Key >> 16, goalTri = selected.Key & 0xffff;
+                int goalY = mesh.Layers[layer].Height(goalTri, chosen.X, chosen.Z);
+                if (!RouteFieldTalk.BoxReached(host, boxCase.Target, new(chosen.X << 16, goalY << 16, chosen.Z << 16))) throw new Exception("Selected approach is outside native Box Talk volume.");
+                if (boxCase.Field == 79 && (chosen.X == boxCase.BX && chosen.Z == boxCase.BZ || goalY < -60)) throw new Exception("Door approach still uses void centre or wrong deck.");
+                GD.Print($"FIELD_BOX_ASTAR_PASS field={boxCase.Field} actor={boxCase.Target} start=({boxCase.X},{y},{boxCase.Z}) goal=({chosen.X},{goalY},{chosen.Z}) aim={aim}");
+                vm.Entities[0].Flags4 |= 7;
+                ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var excluded, boxCase.Target);
+                if (excluded != null) throw new Exception("Movement-class-excluded box floor still reported reachable.");
+                vm.Entities[0].Flags4 &= ~7u;
+                Array.Fill(mesh.Materials, 0x800000u);
+                ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var blocked, boxCase.Target);
+                if (blocked != null) throw new Exception("Closed box approach still reported reachable.");
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }

@@ -11,7 +11,7 @@ internal static class RouteFieldTrigger
 {
     internal enum HeightMode { Unknown, Planar, Height, Mixed }
     internal readonly record struct Goal(int X, int Z, bool Height);
-    private readonly record struct Point(double X, double Z);
+    internal readonly record struct Point(double X, double Z);
     private static FieldScript? _script;
     private static Dictionary<int, HeightMode> _modes = new();
 
@@ -136,7 +136,7 @@ internal static class RouteFieldTrigger
         return reached;
     }
 
-    private static List<Point> Clip(List<Point> polygon, Func<Point, double> side)
+    internal static List<Point> Clip(List<Point> polygon, Func<Point, double> side)
     {
         var result = new List<Point>();
         if (polygon.Count == 0) return result;

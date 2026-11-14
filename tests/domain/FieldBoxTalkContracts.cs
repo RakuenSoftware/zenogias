@@ -1,4 +1,4 @@
-using System;using System.Linq;using Xeno.Field;
+using System;using System.Linq;using Xeno.Field;using Xeno.Disc;
 namespace Xeno.Tests.Domain;
 internal static class FieldBoxTalkContracts
 {
@@ -13,6 +13,12 @@ internal static class FieldBoxTalkContracts
  // Packed native geometry has a one-unit skew when the signed low coordinate crosses zero.
  host.Positions[1]=default;host.Actor(1).Width=1;host.Actor(1).Depth=1;host.Actor(1).Height=20;
  Check(17,0,0,false);Check(17,0,-1,true);Check(-17,0,-1,false);Check(-17,0,0,true);
+ // A door outside the floor still has a reachable Talk interior; a different height must not become a goal.
+ WalkmeshLayer Floor(short y)=>new(){Vertices=[0,y,0,0,y,100,100,y,100,100,y,0],Triangles=[new(0,1,2,-1,-1,1,0,0,0),new(0,2,3,0,-1,-1,0,0,0)]};
+ host.Positions[1]=new(110<<16,0,50<<16);host.Actor(1).Width=10;host.Actor(1).Depth=10;host.Actor(1).Height=20;
+ var floors=new[]{Floor(-104),Floor(0),Floor(0)};var goals=RouteFieldTalk.Candidates(floors,host,1);
+ if(goals.Count==0||goals.Keys.Any(n=>n>>16!=1)||goals.Values.Any(g=>g.X>=110||!RouteFieldTalk.BoxReached(host,1,new(g.X<<16,0,g.Z<<16))))throw new Exception("Box approach missed floor interior or admitted wrong height/camera layer");
+ host.Positions[1]=new(500<<16,0,50<<16);if(RouteFieldTalk.Candidates(floors,host,1).Count!=0)throw new Exception("Box without grounded interior received approach");
  Console.WriteLine($"FIELD_BOX_TALK checks={checks} original_talkcontact=matched failed=0");
  }
 }
