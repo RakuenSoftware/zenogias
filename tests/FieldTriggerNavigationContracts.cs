@@ -48,6 +48,7 @@ public partial class FieldTriggerNavigationContracts : Node
             }
             foreach (var boxCase in new[] {
                 (Field:79, Target:34, X:-239, Z:-323, BX:-817, BY:0, BZ:-950, Width:20, Depth:60, Height:60),
+                (Field:79, Target:33, X:-789, Z:443, BX:88, BY:0, BZ:732, Width:20, Depth:60, Height:60),
                 (Field:75, Target:19, X:537, Z:-150, BX:537, BY:145, BZ:-353, Width:240, Depth:140, Height:180) })
             {
                 var archive = FieldArchive.Load(disc, boxCase.Field); var mesh = new FieldWalkmesh(archive.Walkmesh);
@@ -65,7 +66,7 @@ public partial class FieldTriggerNavigationContracts : Node
                 var selected = candidates.First(p => p.Value == chosen); int layer = selected.Key >> 16, goalTri = selected.Key & 0xffff;
                 int goalY = mesh.Layers[layer].Height(goalTri, chosen.X, chosen.Z);
                 if (!RouteFieldTalk.BoxReached(host, boxCase.Target, new(chosen.X << 16, goalY << 16, chosen.Z << 16))) throw new Exception("Selected approach is outside native Box Talk volume.");
-                if (boxCase.Field == 79 && (chosen.X == boxCase.BX && chosen.Z == boxCase.BZ || goalY < -60)) throw new Exception("Hangar approach still uses void centre or wrong deck.");
+                if (boxCase.Field == 79 && (chosen.X == boxCase.BX && chosen.Z == boxCase.BZ || goalY < -60)) throw new Exception("Door approach still uses void centre or wrong deck.");
                 GD.Print($"FIELD_BOX_ASTAR_PASS field={boxCase.Field} actor={boxCase.Target} start=({boxCase.X},{y},{boxCase.Z}) goal=({chosen.X},{goalY},{chosen.Z}) aim={aim}");
                 vm.Entities[0].Flags4 |= 7;
                 ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var excluded, boxCase.Target);
