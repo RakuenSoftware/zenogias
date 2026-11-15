@@ -86,9 +86,9 @@ public partial class NativeNisanStairContracts : Node
                                 double dx = _aim.Value.X - me.X / 65536.0, dz = _aim.Value.Z - me.Z / 65536.0;
                                 double distance = Math.Sqrt(Math.Pow(goal.Item1 - me.X / 65536.0, 2) + Math.Pow(goal.Item2 - me.Z / 65536.0, 2));
                                 if (distance < _bestDistance - 1) { _bestDistance = distance; _stuck = 0; } else _stuck++;
-                                if (_stuck >= 240 && _stuck % 240 < 40) { int side = (_stuck / 240) % 2 == 1 ? 1 : -1; (dx, dz) = (-dz * side + dx * 0.2, dx * side + dz * 0.2); }
-                                want = ValidateDiscOpening.AimButton(_ways, dx, dz); _obstacle = -1;
-                                if (want != null) want = RouteFieldAvoidance.Alternative(host, vm, host.Walkmesh, me, _ways, want, dx, dz, 17, out _obstacle) ?? want;
+                                want = ValidateDiscOpening.NavigationDirection(host.Walkmesh, host, vm, me, _ways, dx, dz, _stuck, 17); _obstacle = -1;
+                                if (ValidateDiscOpening.NavWait)
+                                    throw new Exception($"Explicit native selected-pad WAIT: {ValidateDiscOpening.NavigationNote}");
                             }
                         }
                     }

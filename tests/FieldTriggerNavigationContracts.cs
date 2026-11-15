@@ -239,6 +239,36 @@ public partial class FieldTriggerNavigationContracts : Node
                 catch (Exception error) { currentGoalFailures++; GD.PrintErr($"FIELD_CURRENT_GOAL_FAIL actor={fixture.Actor} " + error); }
             }
             if (currentGoalFailures != 0) throw new Exception($"Current-goal native fixtures failed: {currentGoalFailures}.");
+            // Actual175 portal60/658 is tangent to the six-unit stride. Its next triangle is an uncontrolled steep slide.
+            {
+                var archive = FieldArchive.Load(disc, 175); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var host = new UnboundFieldHost { ControlledActor = 0, TriggerBlock = archive.Triggers, Atan2 = arctangent.Atan2 };
+                host.Positions[0] = new(-853 << 16, 324 << 16, -862 << 16);
+                var words = host.Actor(0); words.Triangles[0] = 60; words.Ground = words.WalkHeight = 324;
+                words.Height = 96; words.Radius = 16; words.Carrier = 0xff; words.ModelSpeed = 6 << 16;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x24230; vm.Entities[0].Flags4 = 0x04000400; vm.Entities[0].ObjectFlags = 0x240;
+                var ways = new System.Collections.Generic.Dictionary<string, (double X, double Z)>();
+                string[] names = ["ui_up", "ui_up+ui_right", "ui_right", "ui_right+ui_down", "ui_down", "ui_down+ui_left", "ui_left", "ui_left+ui_up"];
+                // Declared complete octant set; the continuous fixture uses the real camera's pad table.
+                for (int n = 0; n < 8; n++) ways[names[n]] = (10 * Math.Cos(n * Math.PI / 4), -10 * Math.Sin(n * Math.PI / 4));
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 1392, 1315, 0, out var goal);
+                if (aim is not { } tangent || tangent != (-857d, -862d) || goal == null) throw new Exception("Original175 tangent portal counterexample changed.");
+                var chosen = ValidateDiscOpening.NavigationDirection(mesh, host, vm, host.Positions[0], ways,
+                    tangent.X + 853, tangent.Z + 862, 240);
+                if (chosen != null || !ValidateDiscOpening.NavWait) throw new Exception("Uncontrolled steep portal entry was issued as an ordinary walking pad.");
+                GD.Print("FIELD_PORTAL_PAD_PASS field=175 tangent=1 finite_stride=6 uncontrolled_steep_wait=1");
+                aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 1392, 1315, 0, out _);
+                words.Motion40 = new(1, 0, 0);
+                chosen = ValidateDiscOpening.NavigationDirection(mesh, host, vm, host.Positions[0], ways, aim!.Value.X + 853, aim.Value.Z + 862, 0);
+                if (chosen != null || !ValidateDiscOpening.NavWait) throw new Exception("Unknown portal pad motion bypassed WAIT.");
+                words.Motion40 = default;
+                ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], -857, -862, -1, out _);
+                chosen = ValidateDiscOpening.NavigationDirection(mesh, host, vm, host.Positions[0], ways, -4, 0, 240);
+                if (chosen != ValidateDiscOpening.AimButton(ways, -4, 0) || ValidateDiscOpening.NavWait)
+                    throw new Exception("A blocked steep sideways proposal displaced the admitted preferred direction.");
+                GD.Print("FIELD_PORTAL_PAD_PASS unknown_motion_wait=1 blind_sideways_rejected=1 preferred_preserved=1");
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }

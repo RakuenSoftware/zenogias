@@ -993,18 +993,19 @@ public partial class ValidateDiscOpening : Node
                             else if ((quad >= 0 || boxTalk && navigate) && navQuadGoal == null) { want = null; }
                             else
                             {
-                                // Held against something for 4 s (an actor standing in the way), the player steps aside for a
-                                // moment, one side then the other on later stalls, before heading for the point again.
-                                double aimX = aimDx, aimZ = aimDz;
-                                if (!facingActor && stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
-                                want = AimButton(learned, aimX, aimZ) ?? want;
-                                if (navigate && view != null && want != null && !facingActor &&
+                                want = AimButton(learned, aimDx, aimDz) ?? want;
+                                if (navigate && view != null && !facingActor &&
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) && !NavJump)
                                 {
                                     int targetActor = actorTarget ? route[routeIndex].X - int.MinValue : -1;
-                                    string? around = RouteFieldAvoidance.Alternative(view.Host, view.Interpreter, view.Host.Walkmesh, me,
-                                        learned, want, aimX, aimZ, targetActor, out int obstacle);
-                                    if (around != null) want = around;
+                                    want = NavigationDirection(view.Host.Walkmesh, view.Host, view.Interpreter, me,
+                                        learned, aimDx, aimDz, stuck, targetActor);
+                                    if (NavWait)
+                                    {
+                                        inputWaitPoint = routeIndex; want = null; jumpWant = false; walking = false;
+                                        GD.Print($"DISC_OPENING route awaiting input field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick} nav {NavNote}");
+                                        await Capture("navigation-wait"); goto RouteInputChosen;
+                                    }
                                 }
                                 // Cross is the original run button (80082bb8). Keep the opted-in stride on a push
                                 // surface: walking may lose ground to its current even beside a navigation portal.
@@ -1207,6 +1208,8 @@ public partial class ValidateDiscOpening : Node
     /// path's triangles. NavWait distinguishes a blocked plan from direct steering; blocked plans pause ordinary input.
     /// </summary>
     private static string NavNote = "";
+    private readonly record struct NavigationPortal(Xeno.Field.IFieldHost Host, int Actor, int From, int To, (double X, double Z) Point, (double X, double Z) Into);
+    private static NavigationPortal? _navPortal;
     /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
     private static bool NavJump;
     internal static bool NavWait { get; private set; }
@@ -1226,7 +1229,7 @@ public partial class ValidateDiscOpening : Node
     internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
         int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
-        NavNote = "no walkmesh"; NavJump = NavWait = false; resolvedQuad = null;
+        NavNote = "no walkmesh"; NavJump = NavWait = false; _navPortal = null; resolvedQuad = null;
         (double X, double Z)? Wait(string reason) { NavWait = true; NavNote += " " + reason; return null; }
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return Wait("no navigation surface");
@@ -1461,6 +1464,7 @@ public partial class ValidateDiscOpening : Node
         // The points: each shared edge's midpoint on the actor's layer; a change of layer ends them with the centre of the
         // triangle it starts from; the goal when it is reached first.
         var points = new List<(double X, double Z)>(); var onPath = new HashSet<int>(); bool changes = false;
+        NavigationPortal? firstPortal = null;
         // Layer changes under the actor (it already stands where the other surface meets its feet): the path goes on from
         // the last of them, on that layer.
         int first = 0;
@@ -1490,6 +1494,7 @@ public partial class ValidateDiscOpening : Node
             {
                 // Do not smooth past a recovered turn until native movement crosses its shared edge.
                 points.Add(portal); onPath.Add(path[k + 1]); changes = true;
+                if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], portal, (portalCenter.X, portalCenter.Z)); }
                 NavNote += $" portal={path[k] >> 16}:{path[k] & 0xffff}->{path[k + 1] & 0xffff}";
                 break;
             }
@@ -1497,6 +1502,7 @@ public partial class ValidateDiscOpening : Node
             (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : (w.C, w.A);
             var pa = Vertex(l, a); var pb = Vertex(l, b);
             points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
+            if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], points[^1], (portalCenter.X, portalCenter.Z)); }
         }
         if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
         NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
@@ -1535,12 +1541,104 @@ public partial class ValidateDiscOpening : Node
             double ox = -dz / length * 12, oz = dx / length * 12;
             return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
         }
-        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
-        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { _navPortal = k == 0 ? firstPortal : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { _navPortal = k == 0 ? firstPortal : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
         if (Crossing(actorStart, x, z, (into.X, into.Z), me.Y >> 16))
         { NavNote += $" centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
         return AlignOrWait();
+    }
+
+    /// <summary>Ordinary steering after the graph query. A portal is a crossing, not a point to oscillate around;
+    /// a stuck detour must pass the native finite-step query before it can replace the preferred direction.</summary>
+    internal static string? NavigationDirection(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host,
+        Xeno.Field.FieldInterpreter vm, Fixed3 position, IReadOnlyDictionary<string, (double X, double Z)> ways,
+        double aimX, double aimZ, int stuck, int targetActor = -1)
+    {
+        string? selected = AimButton(ways, aimX, aimZ);
+        if (selected == null || mesh == null) return selected;
+        int actor = host.ControlledActor, layer = host.ActorLayer(actor); var entity = vm.Entities[actor]; var words = host.Actor(actor);
+        if ((uint)layer >= (uint)mesh.Layers.Length - 1 || (entity.Flags0 & 0x41800) != 0 || words.Carrier != 0xff) return selected;
+        uint flags = entity.Flags0;
+        for (int slot = 1; slot <= 2; slot++) { int member = host.PartyActor(slot); if (member != 0xff && (uint)member < (uint)vm.Entities.Length) flags |= vm.Entities[member].Flags0 & 0x600; }
+        var surface = vm.WalkSurface ?? new Xeno.Field.FieldWalkSurface(mesh, host.Ratan2);
+        bool StepFor(string button, out Fixed3 step, out int heading)
+        {
+            step = default; heading = 0;
+            if (!ways.TryGetValue(button, out var way) || words.Motion40 != default || (words.Material & 0x42c000) != 0) return false;
+            // Invert CameraWays' integer heading, then project 80081f80's velocity without its model writes.
+            heading = (int)Math.Round(Math.Atan2(-way.Z, way.X) * 2048 / Math.PI) & 0xfff;
+            int rate;
+            if ((entity.ObjectFlags & 0x40) == 0) rate = 0x40000;
+            else if ((entity.Flags4 & 0x2000) != 0) { if ((entity.Flags4 & 0x20000) != 0) return false; rate = 0x80000; }
+            else if ((entity.Flags4 & 0x80000) != 0) rate = 0x40000;
+            else
+            {
+                if (words.ModelRate == 0) return false;
+                int speed = (words.ModelSpeed >> 4 << 8) / words.ModelRate;
+                int x = unchecked((Xeno.Battling.BattlingMath.Cos(heading) >> 2) * speed) >> 6;
+                int z = unchecked(-((Xeno.Battling.BattlingMath.Sin(heading) >> 2) * speed)) >> 6;
+                step = new(x & ~0xfff, 0, z & ~0xfff); return true;
+            }
+            if (words.AnimationSpeed == 0) return false;
+            int stride = ((rate / words.AnimationSpeed) >> 8) << 5;
+            step = new(unchecked((Xeno.Battling.BattlingMath.Cos(heading) * stride >> 12) * words.ScaleX) & ~0xfff, 0,
+                unchecked((-(Xeno.Battling.BattlingMath.Sin(heading) * stride) >> 12) * words.ScaleZ) & ~0xfff);
+            return true;
+        }
+        bool Admitted(string button, bool stable, out int next)
+        {
+            next = -1;
+            if (!StepFor(button, out var step, out int heading)) return false;
+            if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
+            var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
+                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Triangles = (short[])words.Triangles.Clone() };
+            if (surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended) != 0 ||
+                surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _) != 0) return false;
+            next = layer << 16 | (ushort)triangle;
+            uint material = surface.MaterialOf(layer, triangle);
+            // 80082620 adds a down-slope motion and sets the stand bit: a grounded pad does not control a steep surface.
+            return !stable || host.PartyActorsSuspended || (entity.Flags4 & (1u << (layer + 3))) != 0 || (material & 0x400000) == 0;
+        }
+        if (_navPortal is { } portal && ReferenceEquals(portal.Host, host) && portal.Actor == actor && portal.From >> 16 == layer)
+        {
+            int current = words.Triangles[layer];
+            if (current != (portal.From & 0xffff) && current != (portal.To & 0xffff))
+            { NavNote += " portal ownership advanced; pause until the next graph query"; return null; }
+            if (!StepFor(selected, out var strideStep, out _))
+            { NavWait = true; NavNote += " portal pad motion is not known; WAIT"; return null; }
+            double px = portal.Point.X - position.X / 65536.0, pz = portal.Point.Z - position.Z / 65536.0;
+            double length2 = (double)strideStep.X * strideStep.X + (double)strideStep.Z * strideStep.Z;
+            bool across = words.Triangles[layer] == (portal.To & 0xffff);
+            if (length2 > 0 && (across || (px * px + pz * pz) * 65536 * 65536 <= length2))
+            {
+                string? continuation = null; double score = double.MinValue;
+                double dx = portal.Into.X - position.X / 65536.0, dz = portal.Into.Z - position.Z / 65536.0;
+                foreach (var pair in ways)
+                {
+                    double length = Math.Sqrt(pair.Value.X * pair.Value.X + pair.Value.Z * pair.Value.Z);
+                    if (length == 0) continue;
+                    double dot = (pair.Value.X * dx + pair.Value.Z * dz) / length;
+                    if (dot <= 0 || dot <= score || !Admitted(pair.Key, true, out int next) || next != portal.To) continue;
+                    continuation = pair.Key; score = dot;
+                }
+                if (continuation == null)
+                {
+                    if (across) { NavNote += " portal crossed; pause until the next graph query"; return null; }
+                    NavWait = true; NavNote += " portal has no admitted controlled pad continuation; WAIT"; return null;
+                }
+                NavNote += $" portal-continuation={continuation}"; return continuation;
+            }
+        }
+        if (stuck >= 240 && stuck % 240 < 40)
+        {
+            int side = (stuck / 240) % 2 == 1 ? 1 : -1;
+            string? detour = AimButton(ways, -aimZ * side + aimX * 0.2, aimX * side + aimZ * 0.2);
+            if (detour != null && Admitted(detour, true, out _)) { selected = detour; NavNote += $" admitted-detour={detour}"; }
+        }
+        string? around = RouteFieldAvoidance.Alternative(host, vm, mesh, position, ways, selected, aimX, aimZ, targetActor, out _);
+        if (around != null && Admitted(around, true, out _)) { selected = around; NavNote += $" admitted-avoidance={around}"; }
+        return selected;
     }
 
     internal static string? AimButton(IReadOnlyDictionary<string, (double X, double Z)> ways, double aimX, double aimZ)
