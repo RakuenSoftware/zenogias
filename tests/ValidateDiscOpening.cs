@@ -58,6 +58,7 @@ public partial class ValidateDiscOpening : Node
             var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
             int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
+            var equipmentPlan = new List<(int Character, int Row, int Item)>();
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
@@ -98,6 +99,14 @@ public partial class ValidateDiscOpening : Node
                     var plan=arg[13..].Split(':');
                     if(plan.Length!=2 || !int.TryParse(plan[0],out armorPilot) || !int.TryParse(plan[1],out armorTarget) || armorPilot is <0 or >10 || armorTarget is <1 or >149)
                         throw new ArgumentException("--gear-armor=PILOT:ARMOR requires pilot0..10 and armor1..149.");
+                }
+                else if (arg.StartsWith("--foot-equip=", StringComparison.Ordinal))
+                {
+                    var plan = arg[13..].Split(':');
+                    if (plan.Length != 3 || !int.TryParse(plan[0], out int character) || !int.TryParse(plan[1], out int row) || !int.TryParse(plan[2], out int item) ||
+                        character is < 0 or > 10 || row is < 0 or > 3 || item is < 1 or > 199 || row == 0 && item >= 100)
+                        throw new ArgumentException("--foot-equip=CHARACTER:ROW:ITEM requires character0..10, row0..3, and a listed weapon1..99 or accessory1..199.");
+                    equipmentPlan.Add((character, row, item));
                 }
                 else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal))
                 {
@@ -506,7 +515,7 @@ public partial class ValidateDiscOpening : Node
                     }
                     var before = new byte[]?[TitleLoop.SaveSlots];
                     for (int slot = 0; slot < before.Length; slot++) before[slot] = loop.CardFile(slot);
-                    var (written, result) = await MenuSave(loop, saveSlot - 1);
+                    var (written, result) = await MenuSave(loop, saveSlot - 1, equipmentPlan);
                     if (written < 0 || loop.CardFile(written) is not { } saved || before[written] is { } previous && previous.AsSpan().SequenceEqual(saved))
                         throw new InvalidOperationException($"Route save {saves + 1} failed in field {loop.FieldId}: {result} (menu status \"{loop.MainMenu.Status}\")");
                     for (int slot = 0; slot < before.Length; slot++)
@@ -1083,7 +1092,7 @@ public partial class ValidateDiscOpening : Node
     /// while the fe 99 word or the world map offers it), confirm; on the blocks down to the requested existing file or the
     /// first free one, confirm, Left (Yes) on the question, confirm; "Finished" closes by itself; then cancel out of the menu.
     /// </summary>
-    private async System.Threading.Tasks.Task<(int Slot, string Result)> MenuSave(TitleLoop loop, int requestedSlot)
+    private async System.Threading.Tasks.Task<(int Slot, string Result)> MenuSave(TitleLoop loop, int requestedSlot, IReadOnlyList<(int Character, int Row, int Item)> equipment)
     {
         var menu = loop.MainMenu; string outcome = ""; int written = -1;
         var occupied = new List<int>();
@@ -1099,6 +1108,37 @@ public partial class ValidateDiscOpening : Node
             position = occupied.Count;
         }
         for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        if (equipment.Count > 0)
+        {
+            for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Equip; tap++) await Tap(loop, "ui_up");
+            await Tap(loop, "ui_accept");
+            for (int frame = 0; frame < 120 && menu.Equip == null; frame++) await Step(loop);
+            if (menu.Equip is not { } screen) throw new InvalidOperationException("The requested equipment screen did not open.");
+            foreach (var plan in equipment)
+            {
+                for (int tap = 0; tap < MainMenuState.PartySlots && screen.Character.Id != plan.Character; tap++) await Tap(loop, "ui_page_down");
+                if (screen.Character.Id != plan.Character) throw new InvalidOperationException($"Character {plan.Character} is not listed in Equip.");
+                if (screen.Page != 0) await Tap(loop, "ui_left");
+                for (int tap = 0; tap < CharacterEquipRules.Rows && screen.Row != plan.Row; tap++) await Tap(loop, "ui_down");
+                if (screen.Page != 0 || screen.Row != plan.Row) throw new InvalidOperationException("The requested equipment row could not be selected.");
+                int previous = screen.Equipped(plan.Row);
+                if (previous != plan.Item)
+                {
+                    await Tap(loop, "ui_accept");
+                    if (!screen.ListOpen) throw new InvalidOperationException("The equipment candidate list did not open.");
+                    int index = -1;
+                    for (int candidate = 0; candidate < screen.Count; candidate++) if (screen.Candidate(candidate) == plan.Item) { index = candidate; break; }
+                    if (index < 0) throw new InvalidOperationException($"Item {plan.Item} is not an owned, eligible Equip candidate for character {plan.Character}, row {plan.Row}.");
+                    for (int tap = 0; tap < CharacterEquipRules.Listed && screen.Top + screen.Cursor != index; tap++) await Tap(loop, screen.Top + screen.Cursor < index ? "ui_down" : "ui_up");
+                    if (screen.Top + screen.Cursor != index) throw new InvalidOperationException("The requested equipment candidate could not be selected.");
+                    await Tap(loop, "ui_accept");
+                    if (screen.ListOpen || screen.Equipped(plan.Row) != plan.Item) throw new InvalidOperationException("Equip did not commit the requested item through its normal confirm.");
+                }
+                GD.Print($"DISC_OPENING menu_equip character={plan.Character} row={plan.Row} item={previous}->{screen.Equipped(plan.Row)} weapon_power={screen.Character.PowerTrait0} attack={screen.Shown.Attack} defence={screen.Shown.Defence}");
+            }
+            await Tap(loop, "ui_cancel");
+            if (menu.Equip != null || !menu.IsOpen) throw new InvalidOperationException("Equip did not return to the open save-point menu.");
+        }
         for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.File; tap++) await Tap(loop, "ui_up");
         await Tap(loop, "ui_accept");
         for (int frame = 0; frame < 120 && menu.FileScreen == null; frame++) await Step(loop);
