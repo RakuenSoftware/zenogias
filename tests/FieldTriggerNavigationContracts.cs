@@ -190,6 +190,55 @@ public partial class FieldTriggerNavigationContracts : Node
                     throw new Exception("Original95 selected gallery segment is not natively admitted.");
                 GD.Print($"FIELD_PORTAL_ASTAR_PASS field=95 start=1:53 goal={goal} aim={chosen} native_probes=1");
             }
+            int currentGoalFailures = 0;
+            foreach (var fixture in new[] {
+                (Actor:39, Layer:0, Triangle:402, X:267, Y:0, Z:-1289, TX:0, TZ:-1440, ForwardZ:0),
+                (Actor:42, Layer:1, Triangle:171, X:-513, Y:-776, Z:-847, TX:-575, TZ:-753, ForwardZ:-36) })
+            {
+                try
+                {
+                    var archive = FieldArchive.Load(disc, 95); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                    var host = new UnboundFieldHost { ControlledActor = 0, Atan2 = arctangent.Atan2 };
+                    host.Positions[0] = new(fixture.X << 16, fixture.Y << 16, fixture.Z << 16); host.Layers[0] = fixture.Layer;
+                    var actor = host.Actor(0); actor.Triangles[fixture.Layer] = (short)fixture.Triangle; actor.Radius = 16; actor.Height = 96;
+                    host.Positions[fixture.Actor] = new(fixture.TX << 16, fixture.Y << 16, fixture.TZ << 16);
+                    var target = host.Actor(fixture.Actor); target.Radius = 16; target.Height = 96; target.ForwardZ = (short)fixture.ForwardZ;
+                    var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                    vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
+                    var candidates = RouteFieldTalk.Candidates(mesh.Layers, host, fixture.Actor, true);
+                    int node = fixture.Layer << 16 | fixture.Triangle;
+                    if (!candidates.TryGetValue(node, out var rejected)) throw new Exception("Observed current-triangle Talk candidate missing.");
+                    var body = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Layer = fixture.Layer, Position = host.Positions[0] };
+                    body.Triangles[fixture.Layer] = (short)fixture.Triangle;
+                    var surface = new FieldWalkSurface(mesh, host.Ratan2);
+                    int Check((double X, double Z) point)
+                    {
+                        var step = new Fixed3((int)(point.X * 65536) - body.Position.X, 0, (int)(point.Z * 65536) - body.Position.Z);
+                        return surface.CheckStep(body, step, -(short)host.Ratan2(step.Z, step.X) & 0xfff, true, false);
+                    }
+                    if (Check((rejected.X, rejected.Z)) == 0) throw new Exception("Observed rejected current-goal ray is now admitted.");
+                    var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], fixture.TX, fixture.TZ + fixture.ForwardZ, -1, out var goal, roundTarget: fixture.Actor);
+                    if (aim is not { } chosen || goal == null || goal == rejected || ValidateDiscOpening.NavWait)
+                        throw new Exception("Rejected current-goal candidate prevented a search for other native interiors.");
+                    var selected = candidates.First(p => p.Value == goal.Value);
+                    int selectedLayer = selected.Key >> 16, triangle = selected.Key & 0xffff;
+                    int y = mesh.Layers[selectedLayer].Height(triangle, goal.Value.X, goal.Value.Z);
+                    if (!RouteFieldTalk.RoundReached(host, fixture.Actor, new(goal.Value.X << 16, y << 16, goal.Value.Z << 16), 2) || Check(chosen) != 0)
+                        throw new Exception("Replacement goal or first walking segment is not natively admitted.");
+                    GD.Print($"FIELD_CURRENT_GOAL_PASS field=95 actor={fixture.Actor} start={node} rejected={rejected} selected={goal} aim={chosen}");
+                    if (fixture.Actor == 39)
+                    {
+                        host.Positions[0] = new(goal.Value.X << 16, y << 16, goal.Value.Z << 16); host.Layers[0] = selectedLayer;
+                        actor.Triangles[selectedLayer] = (short)triangle;
+                        var direct = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], fixture.TX, fixture.TZ, -1, out var preserved, roundTarget: fixture.Actor);
+                        if (preserved != goal || direct != ((double)goal.Value.X, (double)goal.Value.Z) || ValidateDiscOpening.NavWait)
+                            throw new Exception("An admitted current-goal interior was not preserved.");
+                        GD.Print("FIELD_CURRENT_GOAL_PASS admitted_current_preserved=1");
+                    }
+                }
+                catch (Exception error) { currentGoalFailures++; GD.PrintErr($"FIELD_CURRENT_GOAL_FAIL actor={fixture.Actor} " + error); }
+            }
+            if (currentGoalFailures != 0) throw new Exception($"Current-goal native fixtures failed: {currentGoalFailures}.");
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }

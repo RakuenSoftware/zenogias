@@ -1340,9 +1340,15 @@ public partial class ValidateDiscOpening : Node
         if (goals.Contains(start))
         {
             if (approachTarget >= 0 && Blocked(start)) return Wait("blocked actor approach");
-            if (quadGoals != null) resolvedQuad = quadGoals[start];
-            var end = resolvedQuad is { } goal ? ((double)goal.X, (double)goal.Z) : ((double)gx, (double)gz);
-            return Crossing(actorStart, x, z, end, me.Y >> 16) ? end : AlignOrWait();
+            RouteFieldTrigger.Goal? currentGoal = quadGoals != null ? quadGoals[start] : null;
+            var end = currentGoal is { } goal ? ((double)goal.X, (double)goal.Z) : ((double)gx, (double)gz);
+            if (Crossing(actorStart, x, z, end, me.Y >> 16)) { resolvedQuad = currentGoal; return end; }
+            // Being inside a goal triangle does not prove that its chosen interior is reachable from the actual feet.
+            // Search the other native interiors instead of repeatedly aligning to this triangle's centre.
+            if (quadGoals == null || quadGoals.Count == 1) { resolvedQuad = currentGoal; return AlignOrWait(); }
+            quadGoals.Remove(start); goals.Remove(start);
+            if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
+            NavNote += " rejected-current-goal";
         }
         // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
         // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
