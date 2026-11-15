@@ -181,6 +181,9 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--item-cases=", StringComparison.Ordinal))) ItemContracts.Run(argument[13..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--marker-cases=", StringComparison.Ordinal))) TargetMarkerContracts.Run(argument[15..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--dialogue-number-cases=", StringComparison.Ordinal))) Xeno.Tests.DialogueNumberContracts.Run(argument[24..]);
+        foreach(string argument in args.Where(static item=>item.StartsWith("--field-sprite-page-native=",StringComparison.Ordinal)))
+            FieldSpritePageContracts.Native(MenuCatalogSource.Image ?? throw new ArgumentException("--field-sprite-page-native needs --disc-image=<disc1.bin>."),argument[27..]);
+        FieldSpritePageContracts.Run();
         WorldMapTravelContracts.Run();
         StatusRecordContracts.Run();
         Xeno.Tests.TextReplacementContracts.Run();

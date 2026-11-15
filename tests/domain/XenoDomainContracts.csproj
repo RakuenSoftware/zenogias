@@ -168,6 +168,7 @@
     <Compile Include="FootItemInputContracts.cs" />
     <Compile Include="FootApAdmissionContracts.cs" />
     <Compile Include="FootComboInputContracts.cs" />
+    <Compile Include="FieldSpritePageContracts.cs" />
     <Compile Include="FootRevivalPolicyContracts.cs" />
     <Compile Include="FootHealingPolicyContracts.cs" />
     <Compile Include="../RouteFootStatusPolicy.cs" />
