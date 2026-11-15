@@ -31,7 +31,7 @@ public sealed partial class XenogearsCombatRules
         int factor=4+((aAccuracy&0x2000)!=0?1:0)-((a.Status7c&0x200)!=0?1:0);
         if(!ether && !attacker.Mounted && (aAccuracy&0x400)!=0)
         {
-            int divisor=unchecked((int)a.MaxHp)/10;
+            int divisor=unchecked((int)a.CombatMaxHp)/10;
             if(divisor==0){error="Integer division by zero.";return false;}
             factor+=10-unchecked((int)a.Hp)/divisor;
         }
@@ -271,8 +271,8 @@ public sealed partial class XenogearsCombatRules
     {
         hp=ep=fuel=0;if((a.Status7c&0x8000)!=0)return false;
         var g=a.Gear;bool any=false;int tank=unchecked((ushort)g.MaxFuel);
-        if((a.Status7c&0x800)!=0){hp=unchecked((ushort)a.MaxHp)/20;any=true;}
-        if((a.Status80&0x200)!=0 || (g.Status7c&0x200)!=0){ep=unchecked((ushort)a.MaxEp)/20;any=true;}
+        if((a.Status7c&0x800)!=0){hp=unchecked((ushort)a.CombatMaxHp)/20;any=true;}
+        if((a.Status80&0x200)!=0 || (g.Status7c&0x200)!=0){ep=unchecked((ushort)a.CombatMaxEp)/20;any=true;}
         if((g.Status7c&0x80)!=0){fuel=tank/50;any=true;}
         if((g.Status80&0x8000)!=0){fuel+=tank/50;any=true;}
         return any;
@@ -329,7 +329,7 @@ public sealed partial class XenogearsCombatRules
         {
             if((t.Status82&0x40)==0)t.Status80=(t.Status80|0x40)&0xffff;
             int recovery=aGear.Status84|aGear.Status86;ref var self=ref battle.Damage[attacker.Slot];
-            if((recovery&0x4000)!=0){self.Type=3;self.Amount=unchecked((ushort)(unchecked((ushort)a.MaxEp)/10))*2;}
+            if((recovery&0x4000)!=0){self.Type=3;self.Amount=unchecked((ushort)(unchecked((ushort)a.CombatMaxEp)/10))*2;}
             if((recovery&0x1000)!=0){self.Type=2;self.Amount=unchecked((uint)aGear.MaxHp)/10*2;}
         }
         if((arguments.Element&0x20)!=0 && (t.Status82&0x80)==0)t.Status80=(t.Status80|0x80)&0xffff;

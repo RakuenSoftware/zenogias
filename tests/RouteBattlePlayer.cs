@@ -173,7 +173,7 @@ public sealed partial class RouteBattlePlayer
             for (int ability = 0; ability < list.Length; ability++) if (list[ability] is { } t) shown.Add($"{ability}:cost{t.Cost}/desc{t.Descriptor:x}/{(encounter.TechniqueAvailable(ability) ? "usable" : "not")}");
             _log($"ethers slot={actor.Slot} character={actor.Character.Id} learned=0x{(actor.Mounted ? actor.Character.Abilities3 : actor.Character.Abilities1):x4} deathblows=0x{actor.Character.Abilities0:x4} {string.Join(" ", shown)}");
         }
-        string who = $"slot={actor.Slot} hp={actor.Hp}/{actor.MaxHp} ep={actor.Character.Ep}/{actor.Character.MaxEp} ap={state.RemainingAp}{(actor.Mounted ? $" fuel={actor.Character.Gear.Fuel}" : "")}";
+        string who = $"slot={actor.Slot} hp={actor.Hp}/{actor.MaxHp} ep={actor.Character.Ep}/{actor.Character.CombatMaxEp} ap={state.RemainingAp}{(actor.Mounted ? $" fuel={actor.Character.Gear.Fuel}" : "")}";
         // The member to heal: the lowest HP share under 40%.
         int low = -1; double share = Math.Max(0.4, EscapeShare);
         for (int slot = 0; slot < 3; slot++)

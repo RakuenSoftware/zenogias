@@ -45,7 +45,7 @@ public static class EntityRecordFields
             (0x5f, 1) => c.CombatEvade,
             (0x60, 1) => c.SpecialAccuracy,
             (0x4c, 2) => c.Hp,
-            (0x4e, 2) => c.MaxHp,
+            (0x4e, 2) => c.CombatMaxHp,
             (0x34, 2) => c.Status34,
             (0x36, 2) => c.Status36,
             (0x38, 2) => c.Status38,
@@ -95,7 +95,7 @@ public static class EntityRecordFields
             case (0x5f, 1): c.CombatEvade = value; break;
             case (0x60, 1): c.SpecialAccuracy = value; break;
             case (0x4c, 2): c.Hp = value; break;
-            case (0x4e, 2): c.MaxHp = value; break;
+            case (0x4e, 2): c.CombatMaxHp = value; break;
             case (0x34, 2): c.Status34 = value; break;
             case (0x36, 2): c.Status36 = value; break;
             case (0x38, 2): c.Status38 = value; break;

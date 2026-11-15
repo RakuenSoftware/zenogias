@@ -25,7 +25,7 @@ public sealed partial class XenogearsCombatRules
         entity.Status7c = 0; entity.Status84 = 0; entity.Status88 = 0; entity.Status8c = 0; entity.Status80 &= 0x2000;
         if (entity.CommandLoadout == 7)
         {
-            long hp = (entity.Hp & 0xffff) * 50, maximum = (entity.MaxHp & 0xffff) * 50;
+            long hp = (entity.Hp & 0xffff) * 50, maximum = (entity.CombatMaxHp & 0xffff) * 50;
             // 8009b14c: only a maximum above 99999 caps both; otherwise the HP is taken uncapped.
             if (maximum > 99999) { entity.Gear.Hp = Math.Min(99999, hp); entity.Gear.MaxHp = 99999; }
             else { entity.Gear.Hp = hp; entity.Gear.MaxHp = maximum; }

@@ -167,8 +167,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     foreach (var member in world.Roster.Active) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
                     foreach (var member in world.Roster.Inactive) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
                     if (gear is null) return new(false, "The scaled Result Gear record has no holder.");
-                    gear.MaxHp = 200L * actor.MaxHp; gear.EngineOutput = (actor.CombatAttack / 5 + 1) & 255;
-                    gear.Armour = gear.EtherDefence = (int)((10 * actor.MaxHp) & 0xffff);
+                    gear.MaxHp = 200L * actor.CombatMaxHp; gear.EngineOutput = (actor.CombatAttack / 5 + 1) & 255;
+                    gear.Armour = gear.EtherDefence = (int)((10 * actor.CombatMaxHp) & 0xffff);
                 }
             }
             foreach (int slot in battle.Cycle.Party)
@@ -953,7 +953,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 // Retail800957d8: clear the five active pilot status banks;
                 // its amount uses the pilot maximum even for a mounted target.
                 t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
-                packet.Type=2;packet.Amount=unchecked((ushort)t.MaxHp)*arguments.Power/10;
+                packet.Type=2;packet.Amount=unchecked((ushort)t.CombatMaxHp)*arguments.Power/10;
                 battle.RecoveryMask|=1<<target.Slot;
             }
             else if(arguments.Operation==CombatOperation.GearFrameRepair)
@@ -1000,13 +1000,13 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     {
                         case 0:packet.Amount=target.Mounted?(long)(unchecked((uint)t.Gear.Hp)/(uint)arguments.Power):unchecked((ushort)t.Hp)/arguments.Power;break;
                         case 1:packet.Amount=unchecked((uint)((target.Mounted?(uint)t.Gear.Hp:(ushort)t.Hp)-1u));break;
-                        case 2:packet.Amount=attacker.Mounted?unchecked((uint)a.Gear.MaxHp-(uint)a.Gear.Hp):unchecked((uint)((ushort)a.MaxHp-(ushort)a.Hp));break;
+                        case 2:packet.Amount=attacker.Mounted?unchecked((uint)a.Gear.MaxHp-(uint)a.Gear.Hp):unchecked((uint)((ushort)a.CombatMaxHp-(ushort)a.Hp));break;
                         case 3:packet.Amount=unchecked((ushort)t.Ep)*10;break;
                         case 4:packet.Amount=1;break;
                         case 5:packet.Amount=unchecked((ushort)t.Hp);break;
                         case 6:
-                            packet.Amount=target.Mounted?unchecked((uint)t.Gear.MaxHp):unchecked((ushort)t.MaxHp);
-                            if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.MaxHp=Math.Min(t.MaxHp,9999);
+                            packet.Amount=target.Mounted?unchecked((uint)t.Gear.MaxHp):unchecked((ushort)t.CombatMaxHp);
+                            if(target.Mounted)t.Gear.MaxHp=Math.Min(t.Gear.MaxHp,9999);else t.CombatMaxHp=Math.Min(t.CombatMaxHp,9999);
                             break;
                         default:
                             if(target.Mounted)packet.Type=6;else{t.Status7c|=1;t.Status80|=1;}
@@ -1111,7 +1111,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 else
                 {
                     var owner = mode is 0 or 2 ? a : t;
-                    amount = unchecked((uint)((mode is 2 or 3 ? owner.MaxEp : owner.MaxHp) * arguments.Power)) / 20;
+                    amount = unchecked((uint)((mode is 2 or 3 ? owner.CombatMaxEp : owner.CombatMaxHp) * arguments.Power)) / 20;
                 }
                 amount &= 0xffff;
                 self.Type = mode is 2 or 3 ? 3 : 2; self.Amount = amount;
@@ -1203,12 +1203,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 actor.Ep = unchecked((ushort)Math.Max(0, unchecked((short)actor.Ep) - unchecked((short)amount)));
             else if (kind == 2)
             {
-                if (!mounted || healBase) actor.Hp = Math.Min(unchecked((ushort)(actor.Hp + amount)), actor.MaxHp);
+                if (!mounted || healBase) actor.Hp = Math.Min(unchecked((ushort)(actor.Hp + amount)), actor.CombatMaxHp);
                 else actor.Gear.Hp = Math.Min(unchecked((uint)(actor.Gear.Hp + amount)), actor.Gear.MaxHp);
                 hpChanged = true;
             }
             else if (kind == 3 && (!mounted || healBase))
-                actor.Ep = Math.Min(unchecked((ushort)(actor.Ep + amount)), actor.MaxEp);
+                actor.Ep = Math.Min(unchecked((ushort)(actor.Ep + amount)), actor.CombatMaxEp);
             else if (kind == 10) { actor.Gear.Fuel = unchecked((ushort)Math.Max(0, actor.Gear.Fuel - amount)); hpChanged = true; }
             else if (kind == 11) { actor.Gear.Fuel = Math.Min(unchecked((ushort)(actor.Gear.Fuel + amount)), actor.Gear.MaxFuel); hpChanged = true; }
             if (hpChanged) battle.HpChanged[slot] = true;

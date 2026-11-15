@@ -154,12 +154,28 @@ public sealed partial class CharacterState(int id)
 
     internal void BeginEncounter(bool foldCombatBonuses = false)
     {
-        if (!InEncounter) _foldCombatBonuses = foldCombatBonuses;
+        if (!InEncounter)
+        {
+            _foldCombatBonuses = foldCombatBonuses;
+            if (foldCombatBonuses)
+            {
+                // The original adds the same maximum-based grant to current resources in-place.
+                // It is retained on return (clamped to the saved maximum), rather than subtracted.
+                Hp = Math.Min(999L, unchecked((ushort)(Hp + unchecked((ushort)MaxHp) * unchecked((byte)Bonus30) / 20)));
+                Ep = Math.Min(99L, unchecked((ushort)(Ep + unchecked((ushort)MaxEp) * unchecked((byte)Bonus31) / 20)));
+            }
+        }
         InEncounter = Gear.InEncounter = true;
     }
     internal void EndEncounter()
     {
+        if (InEncounter && _foldCombatBonuses)
+        {
+            // 8009bef0 / 801e296c retain current resources, bounded by persistent maxima.
+            Hp = Math.Min(Hp, MaxHp); Ep = Math.Min(Ep, MaxEp);
+        }
         InEncounter = false;Gear.EndEncounter();
+        _combatMaxHpDelta = _combatMaxEpDelta = 0;
         _foldCombatBonuses = false;
         _combatAttackDelta = _combatDefenceDelta = _combatAgilityDelta = _combatEtherDelta =
             _combatEtherDefenceDelta = _combatHitDelta = _combatEvadeDelta = 0;

@@ -20,6 +20,8 @@
     <Compile Include="../../runtime/field/*.cs" />
     <Compile Include="../../runtime/CharacterState.Disc.cs" />
     <Compile Include="../../runtime/CharacterState.Combat.cs" />
+    <Compile Include="../../runtime/CharacterState.CombatResources.cs" />
+    <Compile Include="FootResourceAdmissionContracts.cs" />
     <Compile Include="../../runtime/XenoFieldState.cs" />
     <Compile Include="../../runtime/DiscMenuCatalogs.cs" />
     <Compile Include="DiscMenuContracts.cs" />

@@ -157,7 +157,7 @@ public sealed partial class BattleEncounter
                 for (int slot=1;slot<3;slot++)
                 {
                     var guest=State[slot];if (!guest.Guest) throw new InvalidOperationException("A guest Gear slot lost its guest.");var actor=guest.Character;
-                    actor.Hp=record.GetProperty("hp").GetInt64();actor.MaxHp=record.GetProperty("max_hp").GetInt64();
+                    actor.Hp=record.GetProperty("hp").GetInt64();actor.CombatMaxHp=record.GetProperty("max_hp").GetInt64();
                     actor.CombatHit=record.GetProperty("hit").GetInt32();actor.CombatEvade=record.GetProperty("evade").GetInt32();
                     actor.CommandsEnabled=record.GetProperty("commands_enabled").GetInt32();guest.MaxAttackLevel=record.GetProperty("max_attack_level").GetInt32();
                 }

@@ -30,7 +30,7 @@ public sealed class BattleParticipant
     /// <summary>Change the encounter body alone. Boarding during a battle goes through <see cref="BattleState.SetMounted"/>.</summary>
     public void SetBody(bool mounted) { if (!Filled) throw new InvalidOperationException("An empty encounter slot has no body."); _mounted=mounted; }
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
-    public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
+    public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.CombatMaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,FootRow,CurrentTarget = -1;
     /// <summary>[800c3eac] + slot*40h + 1ch..3ah: the slot's command table, sixteen halfwords, entry i the constant 800c3234[i]
