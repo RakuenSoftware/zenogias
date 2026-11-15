@@ -76,14 +76,15 @@ public partial class FieldTriggerNavigationContracts : Node
                 ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var blocked, boxCase.Target);
                 if (blocked != null) throw new Exception("Closed box approach still reported reachable.");
             }
-            // Original93's stair landing: the path goes around the steep inner face and later descends it.
-            // Smoothing that path used to cross the same face uphill before taking the stairs.
+            // Original93's two observed stair shortcuts, including the rise hidden by the old centroid tolerance.
+            foreach (var (triangle, x, z, forbidden) in new[] { (57, -500, 925, 173), (59, -566, 901, 169) })
             {
                 var archive = FieldArchive.Load(disc, 93); var mesh = new FieldWalkmesh(archive.Walkmesh);
-                var layer = mesh.Layers[0]; var landing = layer.Triangles[57]; var steep = layer.Triangles[landing.CA];
-                if (!steep.Steep || landing.CA != 173) throw new Exception("Original93 stair fixture changed.");
+                var layer = mesh.Layers[0]; var landing = layer.Triangles[triangle]; var steep = layer.Triangles[landing.CA];
+                if (!steep.Steep || landing.CA != forbidden) throw new Exception("Original93 stair fixture changed.");
                 var host = new UnboundFieldHost { ControlledActor = 0 };
-                host.Positions[0] = new(-500 << 16, -193 << 16, 925 << 16); host.Actor(0).Triangles[0] = 57; host.Actor(0).Height = 96;
+                int y = layer.Height(triangle, x, z);
+                host.Positions[0] = new(x << 16, y << 16, z << 16); host.Actor(0).Triangles[0] = (short)triangle; host.Actor(0).Height = 96;
                 host.Positions[17] = new(0, 0, 1981 << 16); host.Actor(17).Height = 250;
                 var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
                 vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
@@ -94,9 +95,14 @@ public partial class FieldTriggerNavigationContracts : Node
                     int a = landing.C * 3, b = landing.A * 3; var vertices = layer.Vertices;
                     return (vertices[b] - vertices[a]) * (z - vertices[a + 2]) - (vertices[b + 2] - vertices[a + 2]) * (x - vertices[a]);
                 }
-                if ((Side(-500, 925) >= 0) != (Side(chosen.X, chosen.Z) >= 0))
+                if ((Side(x, z) >= 0) != (Side(chosen.X, chosen.Z) >= 0))
                     throw new Exception("Original93 stair lookahead still cuts uphill across its steep inner face.");
-                GD.Print($"FIELD_STAIR_ASTAR_PASS field=93 start=57 steep=173 aim={chosen} goal={goal} no_uphill_shortcut=1");
+                var input = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Position = host.Positions[0] };
+                input.Triangles[0] = (short)triangle;
+                var step = new Fixed3((int)(chosen.X * 65536) - input.Position.X, 0, (int)(chosen.Z * 65536) - input.Position.Z);
+                if (new FieldWalkSurface(mesh, host.Ratan2).CheckCrossing(input, step, true, false) != 0)
+                    throw new Exception("Original93 selected aim needs native wall sliding.");
+                GD.Print($"FIELD_STAIR_ASTAR_PASS field=93 start={triangle} steep={forbidden} aim={chosen} goal={goal} native_crossing=1");
             }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }

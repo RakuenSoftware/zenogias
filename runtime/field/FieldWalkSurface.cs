@@ -163,6 +163,18 @@ public sealed class FieldWalkSurface
         return 0;
     }
 
+    /// <summary>
+    /// Read-only admission through the existing native crossing routine, before wall sliding: 0 reaches the requested
+    /// point and -1 meets a blocked crossing or its 32-crossing limit. The input body and step are unchanged.
+    /// Grounded crossings use 8007bef4's final-point plane/feet test; airborne crossings use 8007c694.
+    /// A successful <see cref="Step"/> can instead have slid along a wall and does not imply this admission succeeded.
+    /// </summary>
+    public int CheckCrossing(Body body, Fixed3 step, bool ground, bool suspended)
+    {
+        var edge = default(Edge);
+        return Walk(step, body, suspended, ground, false, ref edge, out _, out _);
+    }
+
     /// <summary>8007b6c4(direction, edge, &amp;vector): the step slides along the wall edge. The angle between the walk direction
     /// (0xc00 - direction) and the edge's (-ratan2(dz, dx)) within 0x80 of a right angle stops it; otherwise the step keeps
     /// its x/z length (80099a4c of the step &gt;&gt; 12) along the edge's VectorNormal, pointing the way the walk goes.</summary>

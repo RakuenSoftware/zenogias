@@ -1290,9 +1290,27 @@ public partial class ValidateDiscOpening : Node
         NavNote = $"layer={layer}/{mesh.Layers.Length} start={start & 0xffff} goals={goals.Count}";
         if (quad >= 0) NavNote += $" quad={quad} height={mode} interiors={quadGoals!.Count}";
         if (approachTarget >= 0) NavNote += $" {(roundTarget >= 0 ? "round" : "box")}={approachTarget} interiors={quadGoals!.Count}";
-        var body = interpreter.Entities[controlled]; uint classes = (body.Flags0 >> 8) & 7;
+        var body = interpreter.Entities[controlled]; uint walkFlags = body.Flags0;
+        for (int slot = 1; slot <= 2; slot++)
+        {
+            int member = host.PartyActor(slot);
+            if (member != 0xff && (uint)member < (uint)interpreter.Entities.Length) walkFlags |= interpreter.Entities[member].Flags0 & 0x600;
+        }
+        uint classes = (walkFlags >> 8) & 7;
         uint Word(int node) { int index = Tri(node).Material; return index < mesh.Materials.Length ? mesh.Materials[index] : 0x800000; }
-        bool Free(int l) => ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
+        bool Free(int l) => host.PartyActorsSuspended || ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
+        var surface = interpreter.WalkSurface ?? new Xeno.Field.FieldWalkSurface(mesh, host.Ratan2);
+        var crossingBody = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags, Flags4 = body.Flags4 };
+        bool ground = (walkFlags & 0x41800) == 0 && host.Actor(controlled).Carrier == 0xff;
+        bool Crossing(int from, double fx, double fz, (double X, double Z) to, int? feet = null)
+        {
+            int l = from >> 16, sx = (int)(fx * 65536), sz = (int)(fz * 65536);
+            crossingBody.Layer = l; crossingBody.Triangles[l] = (short)from;
+            int y = feet ?? mesh.Layers[l].Height(from & 0xffff, sx >> 16, sz >> 16);
+            crossingBody.Position = new(sx, y << 16, sz);
+            var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
+            return surface.CheckCrossing(crossingBody, step, ground, host.PartyActorsSuspended) == 0;
+        }
         bool Blocked(int node)
         {
             // Native Commit masks movement-class layers even when their material checks are free.
@@ -1314,7 +1332,6 @@ public partial class ValidateDiscOpening : Node
             if (approachTarget >= 0 && resolvedQuad is { } goal) return (goal.X, goal.Z);
             return null;
         }
-        bool Steep(int from, int to) => !Free(to >> 16) && (Word(to) & 0x400000) != 0 && Centroid(to).Y < Centroid(from).Y - 10;
         // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
         // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
         // above its feet in the air (a jump, 0x80). 0 free, 1 a jump (up to 48 units), -1 not taken.
@@ -1322,7 +1339,11 @@ public partial class ValidateDiscOpening : Node
         // own ":j" steps, found with the retail jump oracle: route8-work/tools/jumpexplore.py).
         int Climb(int from, int to)
         {
-            if (from >> 16 == to >> 16) return Steep(from, to) ? -1 : 0;
+            if (from >> 16 == to >> 16)
+            {
+                var a = Centroid(from); var b = Centroid(to);
+                return Crossing(from, (int)a.X, (int)a.Z, ((int)b.X, (int)b.Z)) ? 0 : -1;
+            }
             double rise = Centroid(from).Y - Centroid(to).Y;
             return rise <= 2 || (Word(from) & 4) != 0 ? 0 : -1;
         }
@@ -1374,7 +1395,6 @@ public partial class ValidateDiscOpening : Node
         path.Reverse();
         // The points: each shared edge's midpoint on the actor's layer; a change of layer ends them with the centre of the
         // triangle it starts from; the goal when it is reached first.
-        for (int k = 0; k + 1 < path.Count && k < 3; k++) if (path[k] >> 16 == path[k + 1] >> 16 && Steep(path[k], path[k + 1])) NavJump = true;
         var points = new List<(double X, double Z)>(); var onPath = new HashSet<int>(); bool changes = false;
         // Layer changes under the actor (it already stands where the other surface meets its feet): the path goes on from
         // the last of them, on that layer.
@@ -1411,7 +1431,13 @@ public partial class ValidateDiscOpening : Node
         bool Line(double fx, double fz, (double X, double Z) to)
         {
             int t = start, previous = -1;
-            if (!Inside(t, fx, fz)) { t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Climb(start, n) >= 0 && Inside(n, fx, fz)) t = n; if (t < 0) return false; }
+            if (!Inside(t, fx, fz))
+            {
+                if (!Crossing(start, x, z, (fx, fz), me.Y >> 16)) return false;
+                t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n;
+                if (t < 0) return false;
+            }
+            if (!Crossing(t, fx, fz, to, fx == x && fz == z ? me.Y >> 16 : null)) return false;
             for (int steps = 0; steps < 256; steps++)
             {
                 if (Inside(t, to.X, to.Z)) return true;
@@ -1425,7 +1451,7 @@ public partial class ValidateDiscOpening : Node
                     double d3 = (to.X - fx) * (p.Z - fz) - (to.Z - fz) * (p.X - fx), d4 = (to.X - fx) * (q.Z - fz) - (to.Z - fz) * (q.X - fx);
                     if ((d1 >= 0) != (d2 >= 0) && (d3 >= 0) != (d4 >= 0)) { next = node; break; }
                 }
-                if (next < 0 || !onPath.Contains(next) || Climb(t, next) < 0) return false;
+                if (next < 0 || !onPath.Contains(next)) return false;
                 previous = t; t = next;
             }
             return false;
