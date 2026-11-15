@@ -35,6 +35,8 @@ internal static class XenoDomainContracts
         if(args.Contains("--foot-guard-policy"))FootGuardPolicyContracts.Run(args.FirstOrDefault(static a=>a.StartsWith("--disc-image="))?[13..]??throw new ArgumentException("--foot-guard-policy needs --disc-image"));
         if(args.Contains("--foot-stat-admission"))FootStatAdmissionContracts.Run();
         if(args.Contains("--foot-resource-admission"))FootResourceAdmissionContracts.Run();
+        foreach(string arg in args.Where(static a=>a.StartsWith("--ramsus-damage-export=")))
+            RamsusDamageParity.Export(arg[23..],args.First(a=>a.StartsWith("--damage-card="))[14..],args.First(a=>a.StartsWith("--disc-image="))[13..]);
         FootDamageComparisonContracts.Run();
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();
