@@ -119,6 +119,7 @@
     <Compile Include="../../runtime/combat/BattleState.cs" />
     <Compile Include="../../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="../../runtime/combat/FootDeathblows.cs" />
+    <Compile Include="../../runtime/combat/BattleCombo.cs" />
     <Compile Include="../../runtime/combat/BattleControls.cs" />
     <Compile Include="../../runtime/combat/BattleItems.cs" />
     <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
@@ -163,6 +164,7 @@
     <Compile Include="../RouteTargetNavigation.cs" />
     <Compile Include="FootItemInputContracts.cs" />
     <Compile Include="FootApAdmissionContracts.cs" />
+    <Compile Include="FootComboInputContracts.cs" />
     <Compile Include="FootRevivalPolicyContracts.cs" />
     <Compile Include="FootHealingPolicyContracts.cs" />
     <Compile Include="../RouteFootStatusPolicy.cs" />

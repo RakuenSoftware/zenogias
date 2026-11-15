@@ -252,7 +252,9 @@ public sealed partial class BattleEncounter
                                 {
                                     var entry=footDeathblows[row];int entryRecord=entry.GetProperty("record").GetInt32(),entryAnimation=entry.GetProperty("animation").GetInt32();bool installed=entry.GetProperty("installed").GetBoolean();
                                     if(entryRecord!=7+row || entryAnimation!=7+row || installed && (entryRecord>=profile.GetProperty("records").GetArrayLength() || profile.GetProperty("records")[entryRecord].ValueKind==JsonValueKind.Null))throw new ArgumentException("Invalid original on-foot Deathblow definition.");
-                                    table[row]=new(entryRecord,entryAnimation,installed);
+                                    int comboCost=entry.TryGetProperty("combo_cost",out var cost)?cost.GetInt32():-1;
+                                    if(comboCost is < -1 or > 255)throw new ArgumentException("Invalid original Combo cost.");
+                                    table[row]=new(entryRecord,entryAnimation,installed,comboCost);
                                 }
                                 _footDeathblows[slot]=table;
                             }

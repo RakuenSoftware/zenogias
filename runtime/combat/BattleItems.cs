@@ -8,7 +8,7 @@ public readonly record struct BattleItem(int Descriptor,int Factor,int Flags,int
 
 /// <summary>Selector identities and calculation results; quantities belong only to InventoryState.</summary>
 public enum BattleSelectionStage : byte { Idle,List,Targeting,Committed }
-public enum BattleSelectionKind : byte { Items,Techniques,SpecialOptions }
+public enum BattleSelectionKind : byte { Items,Techniques,SpecialOptions,Combo }
 
 /// <summary>The current player's one list and target cursor, shared by Items and Chi/Ether.</summary>
 public sealed class BattleSelection

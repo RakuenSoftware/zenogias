@@ -205,7 +205,7 @@ public static class BattleEncounterSource
             // On-foot Deathblow rows 0..6 are records 7..13 (80087af0 queues chain-1 for chain row+8); the queued action and
             // drawing number is the same index. A row whose record has no modelled handler is not installed.
             w.WriteStartArray("foot_deathblows");
-            for (int row = 0; row < 7; row++) { w.WriteStartObject(); w.WriteNumber("row", row); w.WriteNumber("record", 7 + row); w.WriteNumber("animation", 7 + row); w.WriteBoolean("installed", 7 + row < count && decoded[7 + row] != null); w.WriteEndObject(); }
+            for (int row = 0; row < 7; row++) { w.WriteStartObject(); w.WriteNumber("row", row); w.WriteNumber("record", 7 + row); w.WriteNumber("animation", 7 + row); w.WriteNumber("combo_cost", Byte(7 + row, 0x17)); w.WriteBoolean("installed", 7 + row < count && decoded[7 + row] != null); w.WriteEndObject(); }
             w.WriteEndArray();
         }
         // Gear inputs: step 0 costs nothing (action_points -1), record = input, fuel +24h; on foot the basic chain names the

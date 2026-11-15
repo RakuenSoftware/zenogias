@@ -25,6 +25,7 @@ public sealed class BattleControls
     public bool ItemCommand => Menu is 2 or 0x11 or 0x16;
     public bool GuardCommand => Menu is 3 or 0x12;
     public bool TechniqueCommand => Menu is 4 or 0x13;
+    public bool ComboCommand => Menu==7;
     public bool EscapeCommand => Menu is 9 or 0x17;
     /// <summary>Page 0ah, the Gear (80080888 -> 80082820).</summary>
     public bool GearCommand => Menu==0xa;

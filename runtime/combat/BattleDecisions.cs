@@ -49,7 +49,7 @@ public sealed partial class AttackProfile
     public int[] StatusEtherCastBonuses { get; init; } = [];
 }
 
-public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique }
+public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique, PlayerCombo }
 
 public sealed class BattleActionQueue
 {

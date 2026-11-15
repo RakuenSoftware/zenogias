@@ -71,7 +71,7 @@ public sealed partial class BattleEncounter
                     // Player AP choices own the remaining turn. Completing an animation does not end it.
                     if (cycle.Stage==TurnStage.Active && cycle.Slot<3)
                     {
-                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || InputEndsTurn(State[cycle.Slot]))) cycle.Completed=cycle.Requested;
+                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique or BattleProgram.PlayerCombo || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || InputEndsTurn(State[cycle.Slot]))) cycle.Completed=cycle.Requested;
                         return result;
                     }
                     break;

@@ -46,6 +46,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleCombo.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleControls.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleItems.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDamageDisplays.cs" />

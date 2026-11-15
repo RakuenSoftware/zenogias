@@ -13,6 +13,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
     /// </summary>
     public static void CommandPhaseReturned(XenoWorld world, BattleState battle)
     {
+        battle.Combo=false; // 80080ac0: the completed command phase releases the Combo animation flag.
         if (battle.Controls.CommandCounts) world.BattleCounter = (world.BattleCounter + 1) & 0xffff;
     }
 

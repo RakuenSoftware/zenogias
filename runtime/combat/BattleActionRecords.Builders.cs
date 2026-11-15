@@ -7,8 +7,8 @@ namespace Xeno.Combat;
 /// end-of-turn programs: index 0, 80085350, 80085388, the rows of 800793f0, the end 80079674); the target choice 800879a8
 /// (80087a38 / 80081d90 / 80080dc0); the command phase's approach record 800819a4 (once per phase, +2e9) and the automatic
 /// turn's copy (80080e60); the attack input 80087af0 of both bodies with the reaction's rows (80079ab0 -> 800793f0); the
-/// ability input 8008add0 (Ether, Special Options, the automatic Ether); the item input 8008b908; the Combo 8008c4a8 (no
-/// command calls it in the C# yet); the return 80080b64. Builders that are not traced make the records unknown
+/// ability input 8008add0 (Ether, Special Options, the automatic Ether); the item input 8008b908; the Combo 8008c4a8;
+/// the return 80080b64. Builders that are not traced make the records unknown
 /// (<see cref="Forget"/>). The follow-up pass 80072324 (8007237c) builds nothing reachable: its clear at its caller's s2 ends
 /// retail first (XenogearsCombatRules).
 /// </summary>
@@ -99,6 +99,23 @@ public sealed partial class BattleActionRecords
                     if (!_indexKnown) return;
                 }
                 return;
+            case BattleProgram.PlayerCombo:
+            {
+                // 8008c4a8: one record per selected Deathblow, no approach record, no 80087af0 reaction call.
+                var inputs=new int[battle.ComboSelection.Count];var packets=new DamagePacket[inputs.Length][];
+                int count=0,record=_index+(battle.ComboSelection.TargetFlagged?1:0);
+                for(int i=0;i<plan.Length;i++)
+                {
+                    ref readonly var action=ref plan[i];
+                    if(action.Kind is BattleActionKind.Relocate or BattleActionKind.Return)continue;
+                    if(action.Kind!=BattleActionKind.Attack || action.Owner!=0 || count>=inputs.Length || action.DamageRecord!=7+battle.ComboSelection.Queued[count])
+                    {Forget($"an unselected action in the Combo of slot {slot}");return;}
+                    inputs[count]=action.DamageRecord-7;var impact=action.Impact;ReadOnlySpan<DamagePacket> values=impact;packets[count++]=values.ToArray();
+                    _playbackRows[i]=record++;
+                }
+                if(count!=inputs.Length){Forget($"an incomplete Combo of slot {slot}");return;}
+                ComboInput(slot,target,battle.ComboSelection.TargetFlagged,inputs,packets,false);return;
+            }
             case BattleProgram.PlayerTechnique:
                 // 8008add0 (on foot 80082fd4 / 80081750, mounted Special Options 800837a0, the automatic Ether 80081088): its
                 // record and the return 80080b64. A cast pose is drawn from the record, it builds none.
