@@ -104,6 +104,7 @@ internal static class FootComboInputContracts
                 }
             }
             Check(state.Queue.Completed==state.Queue.Requested && attacks==4,"The four selected attacks did not complete one owned queue.");
+            Check(!state.Combo,"Combo flag outlived the native command epilogue into its condition notice.");
             for(int i=0;i<4;i++)Check(state.Records.KindOf(i,"Combo contract")==7,"Combo did not build its native selected record kinds.");
             Check(state.Records.KindOf(4,"Combo contract")==0xfe,"Combo did not append its native return record.");
             Check(state.Cycle.Completed==state.Cycle.Requested && actor.ApStock==1,"Combo completion did not end the command or changed the bank.");
