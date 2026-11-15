@@ -60,6 +60,7 @@
     <Compile Include="FieldTriggerNavigationContracts.cs" />
     <Compile Include="FieldCrossingAdmissionContracts.cs" />
     <Compile Include="FieldVariableAliasContracts.cs" />
+    <Compile Include="FieldCallStackContracts.cs" />
     <Compile Include="FieldPartySpriteBankContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Shop.cs" />

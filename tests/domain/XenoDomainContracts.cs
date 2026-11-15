@@ -42,6 +42,10 @@ internal static class XenoDomainContracts
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();
         FieldVariableAliasContracts.Run();
+        FieldCallStackContracts.Run();
+        const string callStackNative = "--field-call-stack-native=";
+        foreach (string argument in args.Where(static item => item.StartsWith(callStackNative, StringComparison.Ordinal)))
+            FieldCallStackContracts.Native(argument[callStackNative.Length..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--field-call-stack-native needs --disc-image=PATH."));
         foreach (string argument in args.Where(static item => item.StartsWith("--field-entrance-rows=", StringComparison.Ordinal)))
             FieldEntranceSourceContracts.Run(argument[22..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--field-entrance-rows needs --disc-image=PATH."));
         if (args.Contains("--surface-observer")) SurfaceObservationContracts.Run();

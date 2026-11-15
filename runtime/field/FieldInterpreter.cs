@@ -19,6 +19,9 @@ public sealed partial class FieldInterpreter
     /// <summary>Runs cut at <see cref="RunawayLimit"/> (retail's "EVENTLOOP ERROR" prints), and the last one's actor and PC.</summary>
     public int Runaways { get; private set; }
     public (int Actor, int Pc) LastRunaway { get; private set; }
+    /// <summary>05/06 at their native four-deep limit (800a1870): the actor yields without changing its call state.</summary>
+    public long CallStackOverflows { get; private set; }
+    public (int Actor, int Pc) LastCallStackOverflow { get; private set; }
     /// <summary>Budget of a synchronous run (field start 800a2f30, 800a2400): 0xffff.</summary>
     public const int Unlimited = 0xffff;
 
