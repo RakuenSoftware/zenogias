@@ -90,6 +90,17 @@ public sealed partial class RouteBattlePlayer
         _footStatus.Observe(encounter,presentedAction);
         _footEther.Observe(encounter);
         int known=_gearFeedback.ZeroTargets;_gearFeedback.Observe(encounter);if(known!=_gearFeedback.ZeroTargets)_log($"Gear basic zero observed targets=0x{_gearFeedback.ZeroTargets:x}");
+        // A command's animation can finish between host input samples. Confirm taps while it plays can
+        // remain held across that boundary and swallow the next deliberate strong-input edge.
+        // Release only the player's transport here; retain the accepted-input receipt and plan progress.
+        var cycle = encounter.State.Cycle;
+        if (!encounter.PlayerCanAct && encounter.State.Script is not { CombatActive: false } &&
+            encounter.State.Phase == BattlePhase.Player && cycle.Stage == TurnStage.Active &&
+            cycle.Kind == TurnKind.Command && cycle.Slot is >= 0 and < 3 && cycle.Requested != cycle.Completed)
+        {
+            _button = null; _hold = _rest = _tapAge = 0;
+            return null;
+        }
         if (_hold > 0) { _hold--; return _button; }
         if (_rest > 0) { _rest--; return null; }
         if (!encounter.PlayerCanAct) { _tapAge++; return _tapAge % 12 < Tap ? "ui_accept" : null; }
@@ -145,7 +156,7 @@ public sealed partial class RouteBattlePlayer
     public static int Mask(string action) => action switch { "ui_accept" => 0x20, "ui_cancel" => 0x40, "field_jump" => 0x80, "battle_medium" => 0x10, "ui_up" => 0x1000, "ui_right" => 0x2000, "ui_down" => 0x4000, "ui_left" => 0x8000, _ => throw new ArgumentException("No pad bit for " + action) };
     private static string Action(int mask) => mask switch { 0x20 => "ui_accept", 0x40 => "ui_cancel", 0x80 => "field_jump", 0x10 => "battle_medium", 0x1000 => "ui_up", 0x2000 => "ui_right", 0x4000 => "ui_down", 0x8000 => "ui_left", _ => throw new ArgumentException($"No action for pad 0x{mask:x}") };
 
-    private string Press(string button) { _button = button; _hold = 1; _rest = 3; return button; }
+    private string Press(string button) { _button = button; _hold = Tap - 1; _rest = 3; return button; }
 
     /// <summary>What the last press did: a ring move (learned), or an attack input the battle took or refused.</summary>
     private void Observe(BattleEncounter encounter)
