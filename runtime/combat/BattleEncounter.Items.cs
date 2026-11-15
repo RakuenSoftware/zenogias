@@ -80,7 +80,7 @@ public sealed partial class BattleEncounter
         var items=State.Items;var selection=State.Selection;var controls=State.Controls;int actor=State.Cycle.Slot;
         int direction=(pressed&0x2000)!=0?0:(pressed&0x4000)!=0?1:(pressed&0x8000)!=0?2:(pressed&0x1000)!=0?3:-1;
         bool cancel=(pressed&0x40)!=0 && (pressed&0xf020)==0,confirm=(pressed&0x20)!=0 && (pressed&0xf000)==0;
-        if(selection.Kind==BattleSelectionKind.Combo)return ComboSelectionButtons(direction,confirm,cancel,(pressed&0x90)!=0);
+        if(selection.Kind==BattleSelectionKind.Combo)return ComboSelectionButtons(direction,confirm,cancel,(pressed&0x90)!=0 && (pressed&0x60)==0);
         if (selection.Stage==BattleSelectionStage.List)
         {
             if(selection.Kind==BattleSelectionKind.SpecialOptions)return SpecialOptionListButtons(direction,confirm,cancel);

@@ -82,7 +82,12 @@ internal static class FootComboInputContracts
             Check(state.Selection.Cursor==6 && !Tap(fight,0x4000) && state.Selection.Cursor==6,"Down6 incorrectly clamped to End7.");
             Tap(fight,0x10);Check(state.Selection.Cursor==7,"Triangle did not select native End7.");
             Tap(fight,0x20);Check(state.Selection.Stage==BattleSelectionStage.Idle && actor.ApStock==17,"Empty End did not cancel without a debit.");
-            Open(fight);for(int i=0;i<4;i++)Check(Tap(fight,0x20),"An affordable learned Hagan did not append.");
+            Open(fight);
+            Check(Tap(fight,0xa0) && state.ComboSelection.Count==1 && state.Selection.Cursor==0,"Square overrode the native Circle confirm priority.");
+            Check(Tap(fight,0xc0) && state.ComboSelection.Count==0 && state.Selection.Cursor==0,"Square overrode the native Cross undo priority.");
+            Check(Tap(fight,0x90) && state.Selection.Cursor==7 && state.ComboSelection.Count==0,"Square+Triangle did not select native End.");
+            Tap(fight,0x20);Open(fight);
+            for(int i=0;i<4;i++)Check(Tap(fight,0x20),"An affordable learned Hagan did not append.");
             Check(state.ComboSelection.Count==4 && state.ComboSelection.Budget==1 && actor.ApStock==17,"The local four-row draft changed the bank early.");
             Check(!Tap(fight,0x20),"An unaffordable fifth row appended.");
             Tap(fight,0x80);Tap(fight,0x20);Tap(fight,0x40);
