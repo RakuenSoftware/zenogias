@@ -27,11 +27,16 @@ public sealed partial class RouteBattlePlayer
     private readonly GearPlayer.Feedback _gearFeedback=new();
     private readonly RouteFootEtherPolicy _footEther = new();
     private readonly RouteFootStatusPolicy _footStatus = new();
+    private readonly RouteFootGuardPolicy _footGuard = new();
+    private BattleEncounter? _guardReceiptEncounter;
+    private CharacterState? _guardActor;
+    private long _guardTurn;
+    private int _guardTarget;
     private readonly Dictionary<(int Menu, int Direction), int> _ring = new();
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
-    private enum Intent { Attack, HealItem, HealEther, OffensiveEther, AccuracyEther, Escape }
+    private enum Intent { Attack, HealItem, HealEther, OffensiveEther, AccuracyEther, Guard, Escape }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
@@ -52,6 +57,16 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The button held this frame (null: none).</summary>
     public string? Step(BattleEncounter encounter,BattlePresentedAction presentedAction=default)
     {
+        if(!ReferenceEquals(_guardReceiptEncounter,encounter)){_guardReceiptEncounter=encounter;_guardActor=null;}
+        _footGuard.Observe(encounter,presentedAction);
+        // The ordinary Defend confirm completed this actual own command phase and set its native guard stance.
+        // Navigation, intent and repeated button retries consume no guard budget.
+        if(_guardActor!=null && encounter.State.Cycle.Completed>=_guardTurn)
+        {
+            if((_guardActor.EntityFlags&1)!=0)
+            { _footGuard.GuardAttempted(_guardTarget);_log($"guard committed turn={_guardTurn} target={_guardTarget}"); }
+            _guardActor=null;
+        }
         _footStatus.Observe(encounter,presentedAction);
         _footEther.Observe(encounter);
         int known=_gearFeedback.ZeroTargets;_gearFeedback.Observe(encounter);if(known!=_gearFeedback.ZeroTargets)_log($"Gear basic zero observed targets=0x{_gearFeedback.ZeroTargets:x}");
@@ -84,12 +99,14 @@ public sealed partial class RouteBattlePlayer
             if (selection.Target == _wantTarget || _wantTarget < 0 || ++_targetTries > 8) return Press("ui_accept");
             return Press("ui_right");
         }
-        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
             // A command the battle does not take (a refused escape, an empty list) is given up after a few presses.
             if (++_goalTries > 4) { _log($"command {goal:x} refused: attack"); _intent = Intent.Attack; _goalTries = 0; return null; }
+            if(_intent==Intent.Guard && controls.GuardCommand)
+            { _guardActor=actor.Character;_guardTurn=state.Cycle.Requested;_guardTarget=_wantTarget; }
             return Press("ui_accept");
         }
         if (++_moves > 24) { _log($"command {goal:x} not found on the ring: attack"); _intent = Intent.Attack; _moves = 0; return null; }
@@ -185,6 +202,10 @@ public sealed partial class RouteBattlePlayer
             _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return;
         }
         if (actor.Mounted) { _log($"turn {who}: gear page abilities={actor.Character.Abilities0:x4}/{actor.Character.Abilities1:x4}/{actor.Character.Abilities2:x4}/{actor.Character.Abilities3:x4} level={actor.AttackLevel}/{actor.MaxAttackLevel} latched={state.GearTurnLevel} step={state.GearStep} tier={state.GearTier}"); return; }
+        // A selected enemy's actually presented, completed named nonattacking pose calls for bounded caution.
+        // The native foot Defend command is selected with ordinary ring inputs, before committing any attack.
+        if(!state.FormationCommitted && _footGuard.AvoidPhysical(state.SelectedTarget))
+        { _intent=Intent.Guard;_wantTarget=state.SelectedTarget;_log($"turn {who}: defend against visible stance target={_wantTarget}");return; }
         // An affordable learned accuracy-down Ether is attempted once per selected enemy, across the party.
         // Only actual completed native casts consume the attempt; no enemy stats or success flags are inspected.
         if ((actor.CommandTable & 0x20)==0 && _footStatus.Allowed(state.SelectedTarget))
