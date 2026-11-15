@@ -123,6 +123,13 @@ internal static class FootComboInputContracts
             Tap(fight,0x80);Tap(fight,0x20);
             Check(fight.State.Selection.Stage==BattleSelectionStage.Idle && world.Roster.Get(3).ApStock==0,"Zero-bank empty End did not leave the list normally.");world.EndBattle();
         }
+        {
+            var (world,fight)=Fixture(0x8000,17);var state=fight.State;state.Controls.ItemsEnabled=true;
+            Check(Tap(fight,0x2000) && state.Controls.Menu==7 && Tap(fight,0x4000) && state.Controls.Menu==8,"The secondary native Item page was not reachable through the ring.");
+            Check(Tap(fight,0x20) && state.Selection.Kind==BattleSelectionKind.Items && state.Selection.Stage==BattleSelectionStage.List,"Page8 did not call the ordinary Item selector.");
+            Check(Tap(fight,0x40) && state.Controls.Menu==8 && state.Selection.Stage==BattleSelectionStage.Idle,"Ordinary Item cancel did not restore native page8.");
+            Check(world.Roster.Get(3).ApStock==17 && state.Queue.Requested==state.Queue.Completed,"Opening or cancelling secondary Item spent banked AP or committed a command.");world.EndBattle();
+        }
         Console.WriteLine($"FOOT_COMBO_INPUT checks={checks} native_cases={cases} PASS normal_ring_list_target=true target_cancel_no_debit=true four_record7=true stock17_to1=true no_perturn_refund=true unit_fixture=true");
     }
 }
