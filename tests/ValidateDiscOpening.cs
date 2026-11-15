@@ -1349,13 +1349,38 @@ public partial class ValidateDiscOpening : Node
         // above its feet in the air (a jump, 0x80). 0 free, 1 a jump (up to 48 units), -1 not taken.
         // Walking only: a steep climb or a higher surface is not taken (the retail jumps that join regions are the route's
         // own ":j" steps, found with the retail jump oracle: route8-work/tools/jumpexplore.py).
+        var portalEdges = new Dictionary<(int From, int To), (double X, double Z)>();
+        bool SharedPortal(int from, int to, out (double X, double Z) portal)
+        {
+            portal = default;
+            if (from >> 16 != to >> 16) return false;
+            var w = Tri(from); int next = to & 0xffff, l = from >> 16;
+            (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : w.CA == next ? (w.C, w.A) : (-1, -1);
+            if (a < 0) return false;
+            var p = Vertex(l, a); var q = Vertex(l, b);
+            portal = ((p.X + q.X) / 2, (p.Z + q.Z) / 2);
+            return true;
+        }
         int Climb(int from, int to)
         {
             if (from >> 16 == to >> 16)
             {
                 var a = Centroid(from); var b = Centroid(to);
-                if (from == actorStart) return Crossing(from, x, z, ((int)b.X, (int)b.Z), me.Y >> 16) ? 0 : -1;
-                return Crossing(from, (int)a.X, (int)a.Z, ((int)b.X, (int)b.Z)) ? 0 : -1;
+                double fx = from == actorStart ? x : (int)a.X, fz = from == actorStart ? z : (int)a.Z;
+                int? feet = from == actorStart ? me.Y >> 16 : null;
+                var end = ((double)(int)b.X, (double)(int)b.Z);
+                if (Crossing(from, fx, fz, end, feet)) return 0;
+                // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
+                // reject their shared doorway: keep the turn only when both native-probed legs admit it.
+                if (!SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) return -1;
+                crossingBody.Velocity = new(unchecked((int)(portal.X * 65536) - crossingBody.Position.X), 0,
+                    unchecked((int)(portal.Z * 65536) - crossingBody.Position.Z));
+                if (surface.LayerSurface(crossingBody, from >> 16, host.PartyActorsSuspended,
+                    out _, out _, out short atPortal, out _) != 0 || atPortal != (from & 0xffff) && atPortal != (to & 0xffff)) return -1;
+                int portalNode = (from & unchecked((int)0xffff0000)) | (ushort)atPortal;
+                if (!Crossing(portalNode, portal.X, portal.Z, end)) return -1;
+                portalEdges[(from, to)] = portal;
+                return 0;
             }
             double rise = Centroid(from).Y - Centroid(to).Y;
             return rise <= 2 || (Word(from) & 4) != 0 ? 0 : -1;
@@ -1376,7 +1401,15 @@ public partial class ValidateDiscOpening : Node
             {
                 if (Blocked(n)) continue;
                 int climb = Climb(node, n); if (climb < 0) continue;
-                var cn = Centroid(n); double step = cost[node] + Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z)) + 1 + climb * 60;
+                var cn = Centroid(n);
+                double length = Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z));
+                if (portalEdges.TryGetValue((node, n), out var portal))
+                {
+                    double sx = node == actorStart ? x : (int)c.X, sz = node == actorStart ? z : (int)c.Z;
+                    length = Math.Sqrt((portal.X - sx) * (portal.X - sx) + (portal.Z - sz) * (portal.Z - sz))
+                        + Math.Sqrt((cn.X - portal.X) * (cn.X - portal.X) + (cn.Z - portal.Z) * (cn.Z - portal.Z));
+                }
+                double step = cost[node] + length + 1 + climb * 60;
                 if (cost.TryGetValue(n, out double known) && known <= step) continue;
                 cost[n] = step; from[n] = node;
                 open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
@@ -1432,6 +1465,13 @@ public partial class ValidateDiscOpening : Node
                 var c = Centroid(path[k]); points.Add((c.X, c.Z)); changes = true;
                 // A jump up to the other surface: pressed once the actor is near the triangle it jumps from.
                 if (Climb(path[k], path[k + 1]) == 1 && Math.Sqrt((c.X - x) * (c.X - x) + (c.Z - z) * (c.Z - z)) < 48) NavJump = true;
+                break;
+            }
+            if (portalEdges.TryGetValue((path[k], path[k + 1]), out var portal))
+            {
+                // Do not smooth past a recovered turn until native movement crosses its shared edge.
+                points.Add(portal); onPath.Add(path[k + 1]); changes = true;
+                NavNote += $" portal={path[k] >> 16}:{path[k] & 0xffff}->{path[k + 1] & 0xffff}";
                 break;
             }
             var w = Tri(path[k]); int next = path[k + 1] & 0xffff, l = path[k] >> 16;

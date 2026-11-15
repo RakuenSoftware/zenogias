@@ -115,6 +115,78 @@ public partial class FieldTriggerNavigationContracts : Node
                     if (restored == null || ValidateDiscOpening.NavWait) throw new Exception("A fresh navigation query inherited WAIT.");
                 }
             }
+            // Actual C95's Nisan road exit: same native portal criterion, with the observed body flags and feet.
+            {
+                var archive = FieldArchive.Load(disc, 93); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var host = new UnboundFieldHost { ControlledActor = 0, TriggerBlock = archive.Triggers, Atan2 = arctangent.Atan2 };
+                host.Positions[0] = new(2 << 16, 0, 1950 << 16); host.Actor(0).Triangles[0] = 105; host.Actor(0).Height = 96;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x04024430; vm.Entities[0].Flags4 = 0x04010400;
+                var center = RouteFieldTrigger.Center(archive.Triggers, 3);
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], center.X, center.Z, 3, out var goal);
+                if (aim is not { } chosen || goal == null || ValidateDiscOpening.NavWait)
+                    throw new Exception("Original93 quad3 lost its native portal-connected interior.");
+                int tri = mesh.Layers[0].Surface(goal.Value.X, goal.Value.Z, out int y);
+                if (tri < 0 || !RouteFieldTrigger.Contains(archive.Triggers, 3, goal.Value.X, y, goal.Value.Z, 96, goal.Value.Height))
+                    throw new Exception("Original93 quad3 selected an invalid native interior.");
+                var body = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Position = host.Positions[0] };
+                body.Triangles[0] = 105;
+                var step = new Fixed3((int)(chosen.X * 65536) - body.Position.X, 0, (int)(chosen.Z * 65536) - body.Position.Z);
+                if (new FieldWalkSurface(mesh, host.Ratan2).CheckStep(body, step, -(short)host.Ratan2(step.Z, step.X) & 0xfff, true, false) != 0)
+                    throw new Exception("Original93 quad3 selected a blocked native segment.");
+                GD.Print($"FIELD_PORTAL_ASTAR_PASS field=93 quad=3 start=105 aim={chosen} goal={goal} native_probes=1");
+            }
+            // Original94's adjacent road triangles form a concave bend: their centroid chord hits a wall.
+            // Keep both legs through the authored edge instead of deleting that real adjacency or smoothing it away.
+            {
+                var archive = FieldArchive.Load(disc, 94); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var host = new UnboundFieldHost { ControlledActor = 0, Atan2 = arctangent.Atan2 };
+                host.Positions[0] = new(-68 << 16, -150 << 16, -1429 << 16); host.Actor(0).Triangles[0] = 89;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
+                var surface = new FieldWalkSurface(mesh, host.Ratan2);
+                var body = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Position = host.Positions[0] };
+                body.Triangles[0] = 89;
+                var chord = new Fixed3(67 << 16, 0, -101 << 16);
+                if (surface.CheckStep(body, chord, -(short)host.Ratan2(chord.Z, chord.X) & 0xfff, true, false) != -1)
+                    throw new Exception("Original94 concave centroid counterexample changed.");
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], -1, -1530, -1, out _);
+                if (aim is not { } portal || ValidateDiscOpening.NavWait || portal != (-61.5, -1478.5))
+                    throw new Exception("Original94 route lost its shared portal turn.");
+                var leg = new Fixed3((int)(portal.X * 65536) - body.Position.X, 0, (int)(portal.Z * 65536) - body.Position.Z);
+                if (surface.CheckStep(body, leg, -(short)host.Ratan2(leg.Z, leg.X) & 0xfff, true, false) != 0)
+                    throw new Exception("Original94 portal approach is not natively admitted.");
+                host.Positions[0] = new(-62 << 16, mesh.Layers[0].Height(92, -62, -1479) << 16, -1479 << 16);
+                host.Actor(0).Triangles[0] = 92;
+                var after = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], -1, -1530, -1, out _);
+                if (after != (-1.0, -1530.0) || ValidateDiscOpening.NavWait)
+                    throw new Exception("Original94 direct leg after the portal was changed.");
+                GD.Print($"FIELD_PORTAL_ASTAR_PASS field=94 edge=89->92 rejected_chord=1 aim={portal} after={after}");
+            }
+            // Actual95 upper-gallery pose and Margie's source-authored stage12 location share a walkable component.
+            // The old straight-centroid graph falsely disconnected it at the narrow gallery bends.
+            {
+                var archive = FieldArchive.Load(disc, 95); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var host = new UnboundFieldHost { ControlledActor = 0, Atan2 = arctangent.Atan2 };
+                host.Positions[0] = new(495 << 16, -776 << 16, 493 << 16); host.Layers[0] = 1;
+                host.Actor(0).Triangles[1] = 53; host.Actor(0).Height = 96;
+                host.Positions[14] = new(-70 << 16, -776 << 16, -1353 << 16); host.Actor(14).Radius = 20; host.Actor(14).Height = 500;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], -70, -1353, -1, out var goal, roundTarget: 14);
+                if (aim is not { } chosen || goal == null || ValidateDiscOpening.NavWait)
+                    throw new Exception("Original95 upper-gallery actor approach remained disconnected.");
+                if (mesh.Layers[1].Surface(goal.Value.X, goal.Value.Z, out int floor) < 0)
+                    throw new Exception("Original95 resolved gallery goal has no native upper floor.");
+                var point = new Fixed3(goal.Value.X << 16, floor << 16, goal.Value.Z << 16);
+                if (!RouteFieldTalk.RoundReached(host, 14, point, 2)) throw new Exception("Original95 resolved gallery goal is outside native Talk reach.");
+                var body = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Layer = 1, Position = host.Positions[0] };
+                body.Triangles[1] = 53;
+                var step = new Fixed3((int)(chosen.X * 65536) - body.Position.X, 0, (int)(chosen.Z * 65536) - body.Position.Z);
+                if (new FieldWalkSurface(mesh, host.Ratan2).CheckStep(body, step, -(short)host.Ratan2(step.Z, step.X) & 0xfff, true, false) != 0)
+                    throw new Exception("Original95 selected gallery segment is not natively admitted.");
+                GD.Print($"FIELD_PORTAL_ASTAR_PASS field=95 start=1:53 goal={goal} aim={chosen} native_probes=1");
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }
