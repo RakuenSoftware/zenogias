@@ -40,7 +40,7 @@ public sealed partial class RouteBattlePlayer
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
-    private enum Intent { Attack, HealItem, HealEpItem, ReviveItem, HealEther, OffensiveEther, AccuracyEther, Guard, Escape }
+    private enum Intent { Attack, HealItem, HealEpItem, ReviveItem, HealEther, OffensiveEther, AccuracyEther, Guard, Combo, Escape }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
@@ -71,7 +71,7 @@ public sealed partial class RouteBattlePlayer
             _openingQueue=-1;_openingIdentity=null;
         }
         _footGuard.Observe(encounter,presentedAction);
-        if(_openingQueue<0 && observed.Program==BattleProgram.PlayerAttack && observed.Actor is {Slot:>=0 and <3,Mounted:false} &&
+        if(_openingQueue<0 && (observed.Program is BattleProgram.PlayerAttack or BattleProgram.PlayerCombo) && observed.Actor is {Slot:>=0 and <3,Mounted:false} &&
            observed.Playback.Phase==Wol.Engine.Combat.SequencePhase.Playing && observed.Playback.Current.Kind==BattleActionKind.Attack && observed.Playback.Current.Owner==0)
         {
             int mask=observed.Playback.Current.TargetMask;
@@ -115,6 +115,7 @@ public sealed partial class RouteBattlePlayer
         if (selection.Stage == BattleSelectionStage.List)
         {
             _targetNavigation.Reset();
+            if(selection.Kind==BattleSelectionKind.Combo)return ComboInput(encounter);
             if (_intent is not (Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem or Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
             int index = selection.Scroll * 2 + selection.Cursor, delta = _wantIndex - index;
             if (delta == 0) return Press("ui_accept");
@@ -122,6 +123,12 @@ public sealed partial class RouteBattlePlayer
         }
         if (selection.Stage == BattleSelectionStage.Targeting)
         {
+            if(_intent==Intent.Combo)
+            {
+                int mask=(selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target;
+                if(RouteFootEtherPolicy.ValidTarget(selection.Target,mask) && selection.Target==_wantTarget && mask==(1<<_wantTarget))return Press("ui_accept");
+                return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
+            }
             if (_intent is Intent.OffensiveEther or Intent.AccuracyEther)
             {
                 int mask = (selection.Descriptor & 7) != 0 ? state.AbilityTargets.Mask : 1 << selection.Target;
@@ -144,7 +151,7 @@ public sealed partial class RouteBattlePlayer
             if(selection.Target==_wantTarget || (selection.Descriptor&7)!=0 && (state.AbilityTargets.Mask&~7)==0 && (state.AbilityTargets.Mask&(1<<_wantTarget))!=0)return Press("ui_accept");
             return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
         }
-        int goal = _intent switch { Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Combo => 7, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
@@ -285,6 +292,7 @@ public sealed partial class RouteBattlePlayer
                 _log($"turn {who}: accuracy-down ether #{best} target={_wantTarget} reserve={reserve}");return;
             }
         }
+        if(TryCombo(encounter,actor))return;
         Span<int> physicalPlan = stackalloc int[7];
         var (bestRow, length) = PlanFootAttack(encounter, actor, state.RemainingAp, physicalPlan);
         _footEther.PreparePhysicalPlan(actor.Slot, actor.Character, actor.Character.Abilities0, state.RemainingAp, physicalPlan[..length]);

@@ -161,6 +161,9 @@
     <Compile Include="../RouteFootEtherPolicy.cs" />
     <Compile Include="../RouteFootHealingPolicy.cs" />
     <Compile Include="../RouteFootRevivalPolicy.cs" />
+    <Compile Include="../RouteFootComboPolicy.cs" />
+    <Compile Include="../RouteBattlePlayer.Combo.cs" />
+    <Compile Include="FootComboPolicyContracts.cs" />
     <Compile Include="../RouteTargetNavigation.cs" />
     <Compile Include="FootItemInputContracts.cs" />
     <Compile Include="FootApAdmissionContracts.cs" />

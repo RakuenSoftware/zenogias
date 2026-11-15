@@ -106,6 +106,7 @@ internal static class XenoDomainContracts
         if(args.Contains("--foot-ap-admission"))FootApAdmissionContracts.Run();
         foreach(string argument in args.Where(static item=>item.StartsWith("--foot-combo-input=",StringComparison.Ordinal)))
             FootComboInputContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-combo-input needs --disc-image=<disc1.bin>."),argument[19..]);
+        if (args.Contains("--foot-combo-policy")) FootComboPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-combo-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--foot-item-input")) FootItemInputContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-item-input needs --disc-image=<disc1.bin>."));
         if (args.Contains("--foot-revival-policy")) FootRevivalPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-revival-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--foot-healing-policy")) FootHealingPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-healing-policy needs --disc-image=<disc1.bin>."));
