@@ -488,13 +488,22 @@ public partial class ValidateDiscOpening : Node
                 }
                 // The main menu up on the field or the map: at a save step (or the talk to the save point before it) the
                 // player saves (File / Save); a menu nothing on the route asked for is cancelled out of.
+                int savePoint = routeIndex;
+                while (savePoint < route.Count && route[savePoint].Field == loop.FieldId && route[savePoint].X is NavStep or DirectStep or CameraStep or SpeedStep) savePoint++;
+                bool plannedSave = savePoint < route.Count && route[savePoint].Field == loop.FieldId &&
+                    (route[savePoint].X == SaveStep || savePoint + 1 < route.Count && route[savePoint + 1].Field == loop.FieldId && route[savePoint + 1].X == SaveStep && route[savePoint].X < int.MinValue + 256);
                 if (loop.MainMenu.IsOpen && loop.Failure == "")
                 {
                     if (held != null) { Press(held, false); held = null; }
-                    bool saving = routeIndex < route.Count && route[routeIndex].Field == loop.FieldId && (route[routeIndex].X == SaveStep || routeIndex + 1 < route.Count && route[routeIndex + 1].Field == loop.FieldId && route[routeIndex + 1].X == SaveStep && route[routeIndex].X < int.MinValue + 256);
-                    saving = RouteFieldInteraction.ShouldSaveMenu(saving, loop.MainMenu.State.RequestMode);
+                    bool saving = RouteFieldInteraction.ShouldSaveMenu(savePoint == routeIndex && plannedSave, loop.MainMenu.State.RequestMode);
                     if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
                     if (route[routeIndex].X != SaveStep) routeIndex++;
+                    if (heals && loop.Campaign?.PartyRecord(0) is { } resting && resting.Hp * 10 < resting.MaxHp * 9)
+                    {
+                        long hp = resting.Hp, ep = resting.Ep;
+                        string used = await MenuHeal(loop, resting);
+                        GD.Print($"DISC_OPENING save_menu_heal tick={tick} field={loop.FieldId} {used} hp={hp}->{resting.Hp}/{resting.MaxHp} ep={ep}->{resting.Ep}/{resting.MaxEp}");
+                    }
                     var before = new byte[]?[TitleLoop.SaveSlots];
                     for (int slot = 0; slot < before.Length; slot++) before[slot] = loop.CardFile(slot);
                     var (written, result) = await MenuSave(loop, saveSlot - 1);
@@ -717,7 +726,7 @@ public partial class ValidateDiscOpening : Node
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
                 // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
                 // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
-                if (control && !window && !onMap && heals && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
+                if (control && !window && !onMap && heals && !plannedSave && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
                     long before = leader.Hp; string used = await MenuHeal(loop, leader);
@@ -1042,8 +1051,8 @@ public partial class ValidateDiscOpening : Node
     /// </summary>
     private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader)
     {
-        var menu = loop.MainMenu; string used = "nothing";
-        await Tap(loop, "battle_medium");
+        var menu = loop.MainMenu; string used = "nothing"; bool alreadyOpen = menu.IsOpen;
+        if (!alreadyOpen) await Tap(loop, "battle_medium");
         for (int frame = 0; frame < 120 && !menu.IsOpen; frame++) await Step(loop);
         if (!menu.IsOpen) return "menu did not open";
         for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
@@ -1064,8 +1073,8 @@ public partial class ValidateDiscOpening : Node
                 for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
             }
         }
-        for (int tap = 0; tap < 10 && menu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
-        for (int frame = 0; frame < 120 && menu.IsOpen; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.IsOpen && (!alreadyOpen || menu.Items != null); tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen && !alreadyOpen; frame++) await Step(loop);
         return used;
     }
 
