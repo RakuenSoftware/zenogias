@@ -39,6 +39,8 @@ internal static class FootStatAdmissionContracts
                 Equal(Live(c),row.Expected,row.Name+" native party admission");
                 Equal(Raw(c),row.Base,row.Name+" mutated saved base");
                 Check(c.WeaponId==16 && c.PowerTrait0==0,row.Name+" recalculated weapon without menu");
+                c.Status32=0;
+                Equal(Live(c),row.Expected,row.Name+" transient status write reapplied/removed initial accuracy boost");
                 for(int i=0;i<offsets.Length;i++)
                 {
                     Check(EntityRecordFields.ReadByte(c,offsets[i])==row.Expected[i],row.Name+" AI read missed combat byte");
@@ -46,6 +48,8 @@ internal static class FootStatAdmissionContracts
                     Check(EntityRecordFields.ReadByte(c,offsets[i])==255,row.Name+" AI write was recapped/reboosted");
                 }
                 Equal(Live(c),[255,255,255,255,255,255,255],row.Name+" write did not reach combat owner");
+                c.BeginEncounter(true);
+                Equal(Live(c),[255,255,255,255,255,255,255],row.Name+" repeated seating reset native writes");
                 Equal(Raw(c),row.Base,row.Name+" AI write persisted to base");
                 c.EndEncounter();
                 Equal(Live(c),row.Base,row.Name+" transient stat survived retirement");
