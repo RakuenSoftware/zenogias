@@ -91,6 +91,9 @@ public partial class FieldTriggerNavigationContracts : Node
                 vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
                 var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 0, 1981, -1, out var goal, roundTarget: 17);
                 if (aim is not { } chosen || ValidateDiscOpening.NavWait) throw new Exception("Original93 stair route lost its admitted approach/alignment.");
+                var baseline = triangle == 57 ? (-423.5, 1046.5) : triangle == 59 ? (-481.0, 988.0) : (-640.0, 862.0);
+                if (chosen != baseline || goal is not { X: -4, Z: 1957 })
+                    throw new Exception("Original93 direct graph's reachable Talk fallback was replaced by portal recovery.");
                 double Side(double x, double z)
                 {
                     int a = landing.C * 3, b = landing.A * 3; var vertices = layer.Vertices;

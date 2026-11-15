@@ -1361,6 +1361,7 @@ public partial class ValidateDiscOpening : Node
             portal = ((p.X + q.X) / 2, (p.Z + q.Z) / 2);
             return true;
         }
+        bool recoverPortals = false;
         int Climb(int from, int to)
         {
             if (from >> 16 == to >> 16)
@@ -1372,7 +1373,7 @@ public partial class ValidateDiscOpening : Node
                 if (Crossing(from, fx, fz, end, feet)) return 0;
                 // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
                 // reject their shared doorway: keep the turn only when both native-probed legs admit it.
-                if (!SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) return -1;
+                if (!recoverPortals || !SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) return -1;
                 crossingBody.Velocity = new(unchecked((int)(portal.X * 65536) - crossingBody.Position.X), 0,
                     unchecked((int)(portal.Z * 65536) - crossingBody.Position.Z));
                 if (surface.LayerSurface(crossingBody, from >> 16, host.PartyActorsSuspended,
@@ -1392,27 +1393,39 @@ public partial class ValidateDiscOpening : Node
             if (_navCross.TryGetValue(node, out var cross)) foreach (int other in cross) yield return other;
         }
         var cost = new Dictionary<int, double> { [start] = 0 }; var from = new Dictionary<int, int>(); var open = new PriorityQueue<int, double>();
-        open.Enqueue(start, 0); int reached = -1;
-        while (open.TryDequeue(out int node, out _))
+        int reached = -1;
+        for (int pass = 0; pass < 2; pass++)
         {
-            if (goals.Contains(node)) { reached = node; break; }
-            var c = Centroid(node);
-            foreach (int n in Next(node))
+            open.Enqueue(start, 0);
+            while (open.TryDequeue(out int node, out _))
             {
-                if (Blocked(n)) continue;
-                int climb = Climb(node, n); if (climb < 0) continue;
-                var cn = Centroid(n);
-                double length = Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z));
-                if (portalEdges.TryGetValue((node, n), out var portal))
+                if (goals.Contains(node)) { reached = node; break; }
+                var c = Centroid(node);
+                foreach (int n in Next(node))
                 {
-                    double sx = node == actorStart ? x : (int)c.X, sz = node == actorStart ? z : (int)c.Z;
-                    length = Math.Sqrt((portal.X - sx) * (portal.X - sx) + (portal.Z - sz) * (portal.Z - sz))
-                        + Math.Sqrt((cn.X - portal.X) * (cn.X - portal.X) + (cn.Z - portal.Z) * (cn.Z - portal.Z));
+                    if (Blocked(n)) continue;
+                    int climb = Climb(node, n); if (climb < 0) continue;
+                    var cn = Centroid(n);
+                    double length = Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z));
+                    if (portalEdges.TryGetValue((node, n), out var portal))
+                    {
+                        double sx = node == actorStart ? x : (int)c.X, sz = node == actorStart ? z : (int)c.Z;
+                        length = Math.Sqrt((portal.X - sx) * (portal.X - sx) + (portal.Z - sz) * (portal.Z - sz))
+                            + Math.Sqrt((cn.X - portal.X) * (cn.X - portal.X) + (cn.Z - portal.Z) * (cn.Z - portal.Z));
+                    }
+                    double step = cost[node] + length + 1 + climb * 60;
+                    if (cost.TryGetValue(n, out double known) && known <= step) continue;
+                    cost[n] = step; from[n] = node;
+                    open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
                 }
-                double step = cost[node] + length + 1 + climb * 60;
-                if (cost.TryGetValue(n, out double known) && known <= step) continue;
-                cost[n] = step; from[n] = node;
-                open.Enqueue(n, step + Math.Sqrt((cn.X - gx) * (cn.X - gx) + (cn.Z - gz) * (cn.Z - gz)));
+            }
+            if (reached >= 0 || quadGoals != null && RouteFieldTrigger.ReachableFallback(quadGoals, cost) >= 0) break;
+            // Preserve a route already admitted by the direct graph. Shared portals repair a disconnected goal;
+            // they must not replace a known route with a shorter boundary-sensitive turn.
+            if (pass == 0)
+            {
+                recoverPortals = true;
+                cost.Clear(); cost[start] = 0; from.Clear(); open.Clear();
             }
         }
         NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
