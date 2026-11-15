@@ -32,6 +32,9 @@ public sealed partial class RouteBattlePlayer
     private CharacterState? _guardActor;
     private long _guardTurn;
     private int _guardTarget;
+    private long _openingQueue=-1;
+    private int _openingTarget;
+    private CharacterState? _openingIdentity;
     private readonly Dictionary<(int Menu, int Direction), int> _ring = new();
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
@@ -57,14 +60,31 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The button held this frame (null: none).</summary>
     public string? Step(BattleEncounter encounter,BattlePresentedAction presentedAction=default)
     {
-        if(!ReferenceEquals(_guardReceiptEncounter,encounter)){_guardReceiptEncounter=encounter;_guardActor=null;}
+        if(!ReferenceEquals(_guardReceiptEncounter,encounter))
+        {_guardReceiptEncounter=encounter;_guardActor=null;_openingQueue=-1;_openingIdentity=null;}
+        var observed=encounter.State.Queue;
+        // Retire the preceding physical commitment before a later enemy recovery can open another window.
+        if(_openingQueue>=0 && observed.Completed>=_openingQueue)
+        {
+            if(_openingIdentity!=null)_footGuard.PhysicalCommitted(_openingTarget,_openingIdentity);
+            _openingQueue=-1;_openingIdentity=null;
+        }
         _footGuard.Observe(encounter,presentedAction);
+        if(_openingQueue<0 && observed.Program==BattleProgram.PlayerAttack && observed.Actor is {Slot:>=0 and <3,Mounted:false} &&
+           observed.Playback.Phase==Wol.Engine.Combat.SequencePhase.Playing && observed.Playback.Current.Kind==BattleActionKind.Attack && observed.Playback.Current.Owner==0)
+        {
+            int mask=observed.Playback.Current.TargetMask;
+            if(mask!=0 && (mask&(mask-1))==0)
+                for(int target=3;target<BattleState.SlotCount;target++)
+                    if(mask==(1<<target) && _footGuard.RecoveryOpening(target))
+                    {_openingQueue=observed.Running;_openingTarget=target;_openingIdentity=encounter.State[target].Character;break;}
+        }
         // The ordinary Defend confirm completed this actual own command phase and set its native guard stance.
-        // Navigation, intent and repeated button retries consume no guard budget.
+        // Navigation, intent and repeated button retries never count as completed Defend commands.
         if(_guardActor!=null && encounter.State.Cycle.Completed>=_guardTurn)
         {
             if((_guardActor.EntityFlags&1)!=0)
-            { _footGuard.GuardAttempted(_guardTarget);_log($"guard committed turn={_guardTurn} target={_guardTarget}"); }
+            { _log($"guard committed turn={_guardTurn} target={_guardTarget}"); }
             _guardActor=null;
         }
         _footStatus.Observe(encounter,presentedAction);
@@ -206,9 +226,10 @@ public sealed partial class RouteBattlePlayer
         // The native foot Defend command is selected with ordinary ring inputs, before committing any attack.
         if(!state.FormationCommitted && _footGuard.AvoidPhysical(state.SelectedTarget))
         { _intent=Intent.Guard;_wantTarget=state.SelectedTarget;_log($"turn {who}: defend against visible stance target={_wantTarget}");return; }
+        bool physicalOpening=_footGuard.RecoveryOpening(state.SelectedTarget);
         // An affordable learned accuracy-down Ether is attempted once per selected enemy, across the party.
         // Only actual completed native casts consume the attempt; no enemy stats or success flags are inspected.
-        if ((actor.CommandTable & 0x20)==0 && _footStatus.Allowed(state.SelectedTarget))
+        if (!physicalOpening && (actor.CommandTable & 0x20)==0 && _footStatus.Allowed(state.SelectedTarget))
         {
             int reserve=int.MaxValue,best=-1;var techniques=encounter.Techniques;
             for(int ability=0;ability<techniques.Length;ability++)
@@ -228,7 +249,7 @@ public sealed partial class RouteBattlePlayer
         Span<int> physicalPlan = stackalloc int[7];
         var (bestRow, length) = PlanFootAttack(encounter, actor, state.RemainingAp, physicalPlan);
         _footEther.PreparePhysicalPlan(actor.Slot, actor.Character, actor.Character.Abilities0, state.RemainingAp, physicalPlan[..length]);
-        if (_footEther.EtherTurn(actor.Slot) && (actor.CommandTable & 0x20) == 0)
+        if (!physicalOpening && _footEther.EtherTurn(actor.Slot) && (actor.CommandTable & 0x20) == 0)
         {
             int reserve = 0, cheapest = int.MaxValue;
             var techniques = encounter.Techniques;
@@ -248,6 +269,7 @@ public sealed partial class RouteBattlePlayer
                 _log($"turn {who}: offensive ether #{best} reserve={reserve}"); return;
             }
         }
+        if(physicalOpening)_log($"turn {who}: physical recovery opening target={state.SelectedTarget}");
         foreach (int cost in physicalPlan[..length]) _plan.Add(cost);
         if (bestRow >= 0) Deathblows++;
         _log($"turn {who}: attack {(bestRow >= 0 ? $"deathblow row {bestRow} " : "")}inputs {string.Join(" ", _plan)}");

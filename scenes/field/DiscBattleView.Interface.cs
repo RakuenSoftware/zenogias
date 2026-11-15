@@ -31,11 +31,12 @@ public partial class DiscBattleView
     private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
     private bool _hudOpened;
     private BattlePresentedAction _presentedAction;
+    private BattleEncounter? _presentedEncounter;
     /// <summary>Only the current queue's actually presented labels, poses and effects; never prepared future rows.</summary>
     public BattlePresentedAction PresentedAction
     {
-        get=>_presentedAction.QueueId==Encounter.State.Queue.Running?_presentedAction:default;
-        private set=>_presentedAction=value;
+        get=>ReferenceEquals(_presentedEncounter,Encounter) && _presentedAction.QueueId==Encounter.State.Queue.Running?_presentedAction:default;
+        private set{_presentedEncounter=Encounter;_presentedAction=value;}
     }
     /// <summary>The enemy set's name table (directory 13 file 2 * set from u16 +30h, the table 800c3ddc names).</summary>
     private byte[] _enemyNames = [];
