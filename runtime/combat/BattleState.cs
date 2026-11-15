@@ -79,7 +79,7 @@ public sealed class BattleParticipant
     internal BattleParticipant(Roster<int, CharacterState> roster, int slot,CharacterState? character,bool mounted)
     {
         _roster = roster; _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _character=character;_mounted=mounted;if(character!=null)character.BeginEncounter();
+        _character=character;_mounted=mounted;if(character!=null)character.BeginEncounter(foldCombatBonuses: slot < 3);
     }
     internal BattleParticipant(int slot) { _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture); }
     public void BindParty(int character)
@@ -88,7 +88,7 @@ public sealed class BattleParticipant
         var record = _roster.Get(character);
         var active = _roster.Active;
         for (int index = 0; index < active.Count; index++)
-            if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(); return; }
+            if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(foldCombatBonuses: true); return; }
         throw new InvalidOperationException("An encounter cannot use an inactive party member.");
     }
     /// <summary>A guest Gear of formation flag 10h: an encounter-local record in a party slot that no roster owns
@@ -99,7 +99,7 @@ public sealed class BattleParticipant
         ArgumentNullException.ThrowIfNull(guest);
         if (_roster != null || _character != null || _slot >= 3) throw new InvalidOperationException("A guest Gear needs an empty party slot outside the roster.");
         // 801e4120: every entity of a guest-Gear formation is mounted.
-        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter();
+        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter(foldCombatBonuses: true);
     }
     public void SetEnemy(CharacterState enemy)
     {

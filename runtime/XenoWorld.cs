@@ -152,10 +152,17 @@ public sealed partial class CharacterState(int id)
     public GearState Gear { get; private set; } = new();
     internal void BindGear(GearState gear) => Gear = gear;
 
-    internal void BeginEncounter() { InEncounter = Gear.InEncounter = true; }
+    internal void BeginEncounter(bool foldCombatBonuses = false)
+    {
+        if (!InEncounter) _foldCombatBonuses = foldCombatBonuses;
+        InEncounter = Gear.InEncounter = true;
+    }
     internal void EndEncounter()
     {
         InEncounter = false;Gear.EndEncounter();
+        _foldCombatBonuses = false;
+        _combatAttackDelta = _combatDefenceDelta = _combatAgilityDelta = _combatEtherDelta =
+            _combatEtherDefenceDelta = _combatHitDelta = _combatEvadeDelta = 0;
         // Guard lasts until this actor's next turn, or until the encounter retires.
         // It must never protect a party member during the opening of the next battle.
         EntityFlags &= ~1;

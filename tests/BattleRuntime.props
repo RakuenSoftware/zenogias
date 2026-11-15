@@ -11,6 +11,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/battling/BattlingMath.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/field/*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterState.Disc.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/CharacterState.Combat.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/XenoFieldState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/FieldLaunchState.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/worldmap/*.cs" />
