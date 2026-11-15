@@ -43,6 +43,9 @@ internal static class XenoDomainContracts
         PlaybackRecordOwnerContracts.Run();
         FieldVariableAliasContracts.Run();
         FieldCallStackContracts.Run();
+        FieldSpriteHoldContracts.Run();
+        const string spriteHoldNative = "--field-sprite-hold-native=";
+        foreach (var argument in args.Where(static value => value.StartsWith(spriteHoldNative, StringComparison.Ordinal))) FieldSpriteHoldContracts.Native(argument[spriteHoldNative.Length..]);
         const string callStackNative = "--field-call-stack-native=";
         foreach (string argument in args.Where(static item => item.StartsWith(callStackNative, StringComparison.Ordinal)))
             FieldCallStackContracts.Native(argument[callStackNative.Length..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--field-call-stack-native needs --disc-image=PATH."));

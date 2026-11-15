@@ -61,6 +61,7 @@
     <Compile Include="FieldCrossingAdmissionContracts.cs" />
     <Compile Include="FieldVariableAliasContracts.cs" />
     <Compile Include="FieldCallStackContracts.cs" />
+    <Compile Include="FieldSpriteHoldContracts.cs" />
     <Compile Include="FieldPartySpriteBankContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Shop.cs" />
