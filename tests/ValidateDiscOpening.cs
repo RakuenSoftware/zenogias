@@ -1411,7 +1411,7 @@ public partial class ValidateDiscOpening : Node
         bool Line(double fx, double fz, (double X, double Z) to)
         {
             int t = start, previous = -1;
-            if (!Inside(t, fx, fz)) { t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n; if (t < 0) return false; }
+            if (!Inside(t, fx, fz)) { t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Climb(start, n) >= 0 && Inside(n, fx, fz)) t = n; if (t < 0) return false; }
             for (int steps = 0; steps < 256; steps++)
             {
                 if (Inside(t, to.X, to.Z)) return true;
@@ -1425,7 +1425,7 @@ public partial class ValidateDiscOpening : Node
                     double d3 = (to.X - fx) * (p.Z - fz) - (to.Z - fz) * (p.X - fx), d4 = (to.X - fx) * (q.Z - fz) - (to.Z - fz) * (q.X - fx);
                     if ((d1 >= 0) != (d2 >= 0) && (d3 >= 0) != (d4 >= 0)) { next = node; break; }
                 }
-                if (next < 0 || !onPath.Contains(next)) return false;
+                if (next < 0 || !onPath.Contains(next) || Climb(t, next) < 0) return false;
                 previous = t; t = next;
             }
             return false;

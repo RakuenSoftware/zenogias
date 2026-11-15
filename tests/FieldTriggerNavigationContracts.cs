@@ -76,6 +76,28 @@ public partial class FieldTriggerNavigationContracts : Node
                 ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], boxCase.BX, boxCase.BZ, -1, out var blocked, boxCase.Target);
                 if (blocked != null) throw new Exception("Closed box approach still reported reachable.");
             }
+            // Original93's stair landing: the path goes around the steep inner face and later descends it.
+            // Smoothing that path used to cross the same face uphill before taking the stairs.
+            {
+                var archive = FieldArchive.Load(disc, 93); var mesh = new FieldWalkmesh(archive.Walkmesh);
+                var layer = mesh.Layers[0]; var landing = layer.Triangles[57]; var steep = layer.Triangles[landing.CA];
+                if (!steep.Steep || landing.CA != 173) throw new Exception("Original93 stair fixture changed.");
+                var host = new UnboundFieldHost { ControlledActor = 0 };
+                host.Positions[0] = new(-500 << 16, -193 << 16, 925 << 16); host.Actor(0).Triangles[0] = 57; host.Actor(0).Height = 96;
+                host.Positions[17] = new(0, 0, 1981 << 16); host.Actor(17).Height = 250;
+                var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
+                vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
+                var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 0, 1981, -1, out var goal, roundTarget: 17);
+                if (aim is not { } chosen || goal == null) throw new Exception("Original93 stair route lost its reachable actor approach.");
+                double Side(double x, double z)
+                {
+                    int a = landing.C * 3, b = landing.A * 3; var vertices = layer.Vertices;
+                    return (vertices[b] - vertices[a]) * (z - vertices[a + 2]) - (vertices[b + 2] - vertices[a + 2]) * (x - vertices[a]);
+                }
+                if ((Side(-500, 925) >= 0) != (Side(chosen.X, chosen.Z) >= 0))
+                    throw new Exception("Original93 stair lookahead still cuts uphill across its steep inner face.");
+                GD.Print($"FIELD_STAIR_ASTAR_PASS field=93 start=57 steep=173 aim={chosen} goal={goal} no_uphill_shortcut=1");
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }
