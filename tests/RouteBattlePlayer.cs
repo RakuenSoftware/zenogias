@@ -28,6 +28,7 @@ public sealed partial class RouteBattlePlayer
     private readonly RouteFootEtherPolicy _footEther = new();
     private readonly RouteFootStatusPolicy _footStatus = new();
     private readonly RouteFootGuardPolicy _footGuard = new();
+    private readonly RouteTargetNavigation _targetNavigation=new();
     private BattleEncounter? _guardReceiptEncounter;
     private CharacterState? _guardActor;
     private long _guardTurn;
@@ -113,6 +114,7 @@ public sealed partial class RouteBattlePlayer
         var selection = state.Selection;
         if (selection.Stage == BattleSelectionStage.List)
         {
+            _targetNavigation.Reset();
             if (_intent is not (Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem or Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
             int index = selection.Scroll * 2 + selection.Cursor, delta = _wantIndex - index;
             if (delta == 0) return Press("ui_accept");
@@ -124,25 +126,23 @@ public sealed partial class RouteBattlePlayer
             {
                 int mask = (selection.Descriptor & 7) != 0 ? state.AbilityTargets.Mask : 1 << selection.Target;
                 if (RouteFootEtherPolicy.ValidTarget(selection.Target, mask) && (_intent!=Intent.AccuracyEther || selection.Target==_wantTarget && mask==(1<<_wantTarget))) return Press("ui_accept");
-                if (++_targetTries > 8) { _intent = Intent.Attack; return Press("ui_cancel"); }
-                return Press("ui_right");
+                if (_intent==Intent.OffensiveEther && ++_targetTries > 8) { _intent = Intent.Attack; return Press("ui_cancel"); }
+                return _intent==Intent.AccuracyEther?TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask):Press("ui_right");
             }
             if(_intent==Intent.ReviveItem)
             {
                 int mask=(selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target;
                 if(RouteFootRevivalPolicy.ExactDeadTarget(encounter,_wantTarget,selection.Target,mask))return Press("ui_accept");
-                if(++_targetTries>8){_intent=Intent.Attack;return Press("ui_cancel");}
-                return Press("ui_right");
+                return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
             }
             if(_intent==Intent.HealEpItem)
             {
                 int mask=(selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target;
                 if(RouteFootHealingPolicy.ExactHealerTarget(_wantTarget,selection.Target,mask))return Press("ui_accept");
-                if(++_targetTries>8){_intent=Intent.Attack;return Press("ui_cancel");}
-                return Press("ui_right");
+                return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
             }
-            if (selection.Target == _wantTarget || _wantTarget < 0 || ++_targetTries > 8) return Press("ui_accept");
-            return Press("ui_right");
+            if(selection.Target==_wantTarget || (selection.Descriptor&7)!=0 && (state.AbilityTargets.Mask&~7)==0 && (state.AbilityTargets.Mask&(1<<_wantTarget))!=0)return Press("ui_accept");
+            return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
         }
         int goal = _intent switch { Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
@@ -190,6 +190,7 @@ public sealed partial class RouteBattlePlayer
         var state = encounter.State; var actor = state[state.Cycle.Slot];
         _footEther.Disarm(); _footStatus.Disarm();
         _turn = state.Cycle.Requested; _turnSlot = state.Cycle.Slot; Turns++;
+        _targetNavigation.Reset();
         _plan.Clear(); _planStep = 0; _refusedCosts = 0; _wantIndex = _wantTarget = -1; _listTries = _targetTries = _goalTries = _moves = 0; _intent = Intent.Attack;
         if ((_listed & (1 << actor.Slot)) == 0)
         {
@@ -360,6 +361,14 @@ public sealed partial class RouteBattlePlayer
         }
         _pressedCost = want; _pressedQueue = state.Queue.Requested; _pressedAp = ap; Attacks++;
         return Press(want == 3 ? "ui_accept" : want == 2 ? "battle_medium" : "field_jump");
+    }
+
+    private string TargetInput(int current,int wanted,int mask)
+    {
+        int direction=_targetNavigation.Next(current,wanted,mask);
+        if(direction>=0)return Press(Ring[direction]);
+        _log($"target {wanted} not reachable from cursor {current}: cancel selection");
+        _intent=Intent.Attack;return Press("ui_cancel");
     }
 
     /// <summary>The first direction of a known way from one ring command to another, else an untried direction here.</summary>
