@@ -1,4 +1,4 @@
-"""Original earned26 damage calculation and Ramsus reaction; isolated fixtures, never a campaign.
+"""Original earned-card damage calculation and Ramsus reaction; isolated fixtures, never a campaign.
 Usage: retail_ramsus_damage_cases.py disc1.bin fixture-output-directory
 Export fixtures with XenoDomainContracts --ramsus-damage-export first. All original
 calculation, post-hit and reaction instructions execute without a function/RNG stub.
@@ -9,7 +9,7 @@ sys.path.insert(0,str(Path(__file__).resolve().parent))
 import retail_ai_cases as A
 from unicorn.mips_const import *
 image=sys.argv[1];O=Path(sys.argv[2]);box=A.Sandbox(image)
-card=(O/'earned26-record.raw').read_bytes();tests=json.loads((O/'typed.json').read_text());records={r['record']:bytes.fromhex(r['raw']) for r in json.loads((O/'records.json').read_text())}
+metadata=json.loads((O/'fixture.json').read_text());card=(O/metadata.get('record_file','earned26-record.raw')).read_bytes();tests=json.loads((O/'typed.json').read_text());records={r['record']:bytes.fromhex(r['raw']) for r in json.loads((O/'records.json').read_text())}
 with A.XenogearsDisc(image) as disc: file=disc.file(disc.dirs[13]+90)
 tables=struct.unpack_from('<8H',file);table=tables[1];start=table+struct.unpack_from('<H',file,table+4)[0];limit=min([x for x in tables if x>table]+[len(file)]);reaction=file[start:limit]
 ENT=A.ENT;ATK=0x80100000;out=[]
@@ -39,9 +39,9 @@ for c in tests:
   box.w(0x800d2ca4,raw[32:36]);n(0x800d2caa,c['record'],'B');call(0x80079ab0,4)
  result=dict(record=c['record'],seed=c['seed'],stance=c['stance'],kind=u(A.DAMAGE_TYPE+4,'b'),amount=u(A.DAMAGE+16),finalseed=u(A.SEED),native_before_reaction=calc,
              actor_stats=[u(ENT+x,'B')for x in [0x58,0x59,0x5a,0x5b,0x5c,0x5e,0x5f]],weapon=u(ENT+4,'B'),target_stats=[u(ENT+4*0x170+x,'B')for x in [0x58,0x59,0x5a,0x5b,0x5c,0x5e,0x5f]])
- result['match']=all(result[k]==c[k]for k in ['kind','amount','finalseed']);out.append(result)
+ result['match']=all(result[k]==c[k]for k in ['kind','amount','finalseed']) and result['weapon']==c['actor']['PowerTrait0'];out.append(result)
  if not result['match']:print('MISMATCH',result,'typed',c['kind'],c['amount'],c['finalseed'],flush=True)
-(O/'native.json').write_text(json.dumps(out,indent=2));print('RAMSUS_DAMAGE26_NATIVE',len(out),'matches',sum(x['match']for x in out),'method_only=true')
+(O/'native.json').write_text(json.dumps(out,indent=2));print('RAMSUS_DAMAGE_NATIVE',len(out),'matches',sum(x['match']for x in out),'method_only=true')
 for rec in records:
  for stance in [False,True]:
   rows=[x for x in out if x['record']==rec and x['stance']==stance];print('SUMMARY',rec,stance,[(x['seed'],x['kind'],x['amount'])for x in rows])
