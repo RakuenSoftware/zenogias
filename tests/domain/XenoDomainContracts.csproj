@@ -155,6 +155,8 @@
     <Compile Include="../GearPlayer.cs" />
     <Compile Include="../RouteBattlePlayer.cs" />
     <Compile Include="../RouteFootEtherPolicy.cs" />
+    <Compile Include="../RouteFootStatusPolicy.cs" />
+    <Compile Include="FootStatusPolicyContracts.cs" />
     <Compile Include="../RouteFootDamageComparison.cs" />
     <Compile Include="FootDamageComparisonContracts.cs" />
     <Compile Include="FootEtherPolicyContracts.cs" />

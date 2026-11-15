@@ -31,6 +31,7 @@ internal static class XenoDomainContracts
             return;
         }
         foreach(string arg in args.Where(static a=>a.StartsWith("--status-ether-cases="))) StatusEtherContracts.Run(arg[21..]);
+        if(args.Contains("--foot-status-policy"))FootStatusPolicyContracts.Run(args.FirstOrDefault(static a=>a.StartsWith("--disc-image="))?[13..]??throw new ArgumentException("--foot-status-policy needs --disc-image"));
         FootDamageComparisonContracts.Run();
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();

@@ -26,7 +26,9 @@ public sealed partial class BattleEncounter
     public bool TechniqueDealsEtherDamage(int ability) => TechniqueOperation(ability, damage: true);
     /// <summary>Whether the installed record restores HP, rather than merely allowing a party target.</summary>
     public bool TechniqueRestoresHp(int ability) => TechniqueOperation(ability, damage: false);
-    private bool TechniqueOperation(int ability, bool damage)
+    /// <summary>Supported original Ether status metadata that lowers normal physical accuracy (no target-state reads).</summary>
+    public bool TechniqueLowersPhysicalAccuracy(int ability) => TechniqueOperation(ability, damage: false, accuracy: true);
+    private bool TechniqueOperation(int ability, bool damage, bool accuracy=false)
     {
         if ((uint)ability >= Techniques.Length || Techniques[ability] is not { } technique) return false;
         var actor = State[State.Cycle.Slot];
@@ -40,7 +42,8 @@ public sealed partial class BattleEncounter
                 foreach (var step in commands)
                 {
                     var command = step.Command;
-                    if (!damage && command.Operation == CombatOperation.Healing) return true;
+                    if (!damage && !accuracy && command.Operation == CombatOperation.Healing) return true;
+                    if (accuracy && command.Operation == CombatOperation.Status && (command.AttackFlags & 0x100) != 0 && command.Group == 0 && command.Mask == 0x400) return true;
                     if (damage && command.Operation == CombatOperation.Physical && (command.AttackFlags & 0x100) != 0 &&
                         command.PowerMode == 1 && command.DefenceMode == 1) return true;
                 }

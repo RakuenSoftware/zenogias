@@ -26,11 +26,12 @@ public sealed partial class RouteBattlePlayer
     private readonly Action<string> _log;
     private readonly GearPlayer.Feedback _gearFeedback=new();
     private readonly RouteFootEtherPolicy _footEther = new();
+    private readonly RouteFootStatusPolicy _footStatus = new();
     private readonly Dictionary<(int Menu, int Direction), int> _ring = new();
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
-    private enum Intent { Attack, HealItem, HealEther, OffensiveEther, Escape }
+    private enum Intent { Attack, HealItem, HealEther, OffensiveEther, AccuracyEther, Escape }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
@@ -51,6 +52,7 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The button held this frame (null: none).</summary>
     public string? Step(BattleEncounter encounter)
     {
+        _footStatus.Observe(encounter);
         _footEther.Observe(encounter);
         int known=_gearFeedback.ZeroTargets;_gearFeedback.Observe(encounter);if(known!=_gearFeedback.ZeroTargets)_log($"Gear basic zero observed targets=0x{_gearFeedback.ZeroTargets:x}");
         if (_hold > 0) { _hold--; return _button; }
@@ -65,24 +67,24 @@ public sealed partial class RouteBattlePlayer
         var selection = state.Selection;
         if (selection.Stage == BattleSelectionStage.List)
         {
-            if (_intent is not (Intent.HealItem or Intent.HealEther or Intent.OffensiveEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
+            if (_intent is not (Intent.HealItem or Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
             int index = selection.Scroll * 2 + selection.Cursor, delta = _wantIndex - index;
             if (delta == 0) return Press("ui_accept");
             return Press(delta >= 2 ? "ui_down" : delta == 1 ? "ui_right" : delta <= -2 ? "ui_up" : "ui_left");
         }
         if (selection.Stage == BattleSelectionStage.Targeting)
         {
-            if (_intent == Intent.OffensiveEther)
+            if (_intent is Intent.OffensiveEther or Intent.AccuracyEther)
             {
                 int mask = (selection.Descriptor & 7) != 0 ? state.AbilityTargets.Mask : 1 << selection.Target;
-                if (RouteFootEtherPolicy.ValidTarget(selection.Target, mask)) return Press("ui_accept");
+                if (RouteFootEtherPolicy.ValidTarget(selection.Target, mask) && (_intent!=Intent.AccuracyEther || selection.Target==_wantTarget && mask==(1<<_wantTarget))) return Press("ui_accept");
                 if (++_targetTries > 8) { _intent = Intent.Attack; return Press("ui_cancel"); }
                 return Press("ui_right");
             }
             if (selection.Target == _wantTarget || _wantTarget < 0 || ++_targetTries > 8) return Press("ui_accept");
             return Press("ui_right");
         }
-        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther or Intent.OffensiveEther => 4, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
@@ -124,7 +126,7 @@ public sealed partial class RouteBattlePlayer
     private void Decide(BattleEncounter encounter)
     {
         var state = encounter.State; var actor = state[state.Cycle.Slot];
-        _footEther.Disarm();
+        _footEther.Disarm(); _footStatus.Disarm();
         _turn = state.Cycle.Requested; _turnSlot = state.Cycle.Slot; Turns++;
         _plan.Clear(); _planStep = 0; _refusedCosts = 0; _wantIndex = _wantTarget = -1; _listTries = _targetTries = _goalTries = _moves = 0; _intent = Intent.Attack;
         if ((_listed & (1 << actor.Slot)) == 0)
@@ -183,6 +185,25 @@ public sealed partial class RouteBattlePlayer
             _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return;
         }
         if (actor.Mounted) { _log($"turn {who}: gear page abilities={actor.Character.Abilities0:x4}/{actor.Character.Abilities1:x4}/{actor.Character.Abilities2:x4}/{actor.Character.Abilities3:x4} level={actor.AttackLevel}/{actor.MaxAttackLevel} latched={state.GearTurnLevel} step={state.GearStep} tier={state.GearTier}"); return; }
+        // An affordable learned accuracy-down Ether is attempted once per selected enemy, across the party.
+        // Only actual completed native casts consume the attempt; no enemy stats or success flags are inspected.
+        if ((actor.CommandTable & 0x20)==0 && _footStatus.Allowed(state.SelectedTarget))
+        {
+            int reserve=int.MaxValue,best=-1;var techniques=encounter.Techniques;
+            for(int ability=0;ability<techniques.Length;ability++)
+                if(techniques[ability] is { } t && encounter.TechniqueAvailable(ability) && HealingEther(t) && encounter.TechniqueRestoresHp(ability))reserve=Math.Min(reserve,t.Cost);
+            if(reserve==int.MaxValue)reserve=0;
+            for(int ability=0;ability<techniques.Length;ability++)
+                if(techniques[ability] is { } t && encounter.TechniqueAvailable(ability) && encounter.TechniqueLowersPhysicalAccuracy(ability) &&
+                   (t.Descriptor&7)==0 && RouteFootEtherPolicy.OpponentSelectable(t.Descriptor) && RouteFootEtherPolicy.Affordable(actor.Character.Ep,t.Cost,reserve) &&
+                   (best<0 || t.Cost<techniques[best]!.Value.Cost))best=ability;
+            if(best>=0)
+            {
+                _intent=Intent.AccuracyEther;_wantIndex=best;_wantTarget=state.SelectedTarget;Ethers++;
+                _footStatus.Arm(actor,techniques[best]!.Value.Record,_wantTarget);
+                _log($"turn {who}: accuracy-down ether #{best} target={_wantTarget} reserve={reserve}");return;
+            }
+        }
         Span<int> physicalPlan = stackalloc int[7];
         var (bestRow, length) = PlanFootAttack(encounter, actor, state.RemainingAp, physicalPlan);
         _footEther.PreparePhysicalPlan(actor.Slot, actor.Character, actor.Character.Abilities0, state.RemainingAp, physicalPlan[..length]);
