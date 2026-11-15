@@ -212,10 +212,11 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     {
         var playback = _encounter.State.Queue.Playback;
         if (_gearEvent || _eventRecord && !playback.AwaitingPlayback) return EventRecordByte(slot, reader);
-        if ((uint)slot >= BattleState.SlotCount) return -1;
-
-        if (_resultRow < 0) throw new BattleEffectException($"{reader} reads an action result (800c4000) before any consumed record.");
-        int type = _encounter.State.Records.Type(_resultRow, slot, reader);
+        // BED80 resets 800c360c before the mounted startup program runs. Until a record is consumed,
+        // its result read aliases the preceding combatant placement, not record 0 or the previous action.
+        int type = _resultRow < 0
+            ? _encounter.State.PlacementTailByte(unchecked((uint)(0x800c4000 - BattleActionRecords.Size + slot)), reader)
+            : _encounter.State.Records.Type(_resultRow, slot, reader);
         return type == 0xff ? -1 : type;
     }
     /// <summary>Each original record names its actor (+23); an enemy reaction does not replace the turn's Queue.Actor.</summary>

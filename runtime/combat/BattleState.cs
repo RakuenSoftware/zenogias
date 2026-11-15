@@ -239,6 +239,28 @@ public sealed class BattleState
     public EnemyDecisions Decisions { get; } = new();
     /// <summary>The action records 800c3fe8 (battle BSS) as the record builders leave them.</summary>
     public BattleActionRecords Records { get; } = new();
+    /// <summary>The placement tail before the action records. With the native playback index zero,
+    /// 800c4000 + (index - 1) * 48h + target aliases these bytes, rather than an action result.</summary>
+    public int PlacementTailByte(uint address, string reader)
+    {
+        long relative = (long)address - 0x800c3eb0;
+        if (relative < 0 || relative >= SlotCount * 0x1c)
+            throw new InvalidOperationException($"{reader} reads {address:x8}, outside the combatant placements.");
+        int slot = (int)(relative / 0x1c), offset = (int)(relative % 0x1c);
+        // The module clear and 801e4160 leave these reserved bytes zero. Placement changes own the
+        // home halfwords; read the current participant instead of keeping a second copy of that table.
+        if (offset is 0xc or 0xd or >= 0x14 and <= 0x19) return 0;
+        var home = _participants[slot].Home;
+        float coordinate = offset switch
+        {
+            0xe or 0xf => home.X,
+            0x10 or 0x11 => home.Z,
+            0x12 or 0x13 => -home.Y,
+            _ => throw new InvalidOperationException($"{reader} reads unmodelled combatant placement {slot} +{offset:x2}.")
+        };
+        int word = unchecked((ushort)(int)Math.Round(coordinate * 64));
+        return (word >> ((offset & 1) * 8)) & 0xff;
+    }
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();
