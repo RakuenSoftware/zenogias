@@ -317,7 +317,7 @@ public sealed partial class BattleEffectVm
 
     /// <summary>800223b0: the drawing direction +80 and, for a sprite with a set (+48), the view: mode 0 one view (mirrored
     /// past half a turn), 1 three views plus a mirrored one, 2 five views plus three mirrored; the view table +54 and
-    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660), not ported.</summary>
+    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660).</summary>
     public void Direction(BattleEffectTask task, int heading)
     {
         task.Set16(0x80, heading);
@@ -356,11 +356,15 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>80022660: re-runs the program from its start to <paramref name="target"/> with <paramref name="draws"/> draws:
-    /// drawing opcodes draw (holds unscaled), b3 sets the view-table index, be draws its packed frame (advancing by the
+    /// drawing opcodes draw (holds unscaled; 40..7f keep the preceding hold), b3 sets the view-table index, be draws its packed frame (advancing by the
     /// length table's 2, as retail does), e2 calls; 80..82 stop it; 86, 87 and 97 stop at the target; everything else is
     /// skipped by its length.</summary>
     private void Replay(BattleEffectTask task, int target, int draws)
     {
+        // 80022750..80022790: 00..3f assign s3, while 40..7f retain it without changing the frame.
+        // Before the first assignment s3 belongs to the native caller, not to the sprite. Its only use here is
+        // accumulating +9e, which Direction restores after replay; do not manufacture a duration for that case.
+        int? hold = null;
         for (int guard = 0; guard < 100000; guard++)
         {
             int at = task.Cursor;
@@ -372,9 +376,10 @@ public sealed partial class BattleEffectVm
                 if (op < 0x10) SetFrame(task, task.Frame + 1);
                 else if (op < 0x20) { uint word = task.VmWord; int index = (int)((word >> 11) + 1) & 0x3f; task.VmWord = (word & 0xfffe07ffu) | (uint)index << 11; ViewFrame(task); }
                 else if (op < 0x30) SetFrame(task, task.Frame - 1);
-                if (op >= 0x40) throw new BattleEffectException($"Battle sprite {task.Name}: replay meets opcode {op:x2} at 0x{at:x}, whose hold 80022660 leaves unset.");
+                if (op < 0x40) hold = (op & 15) + 1;
                 uint vm = task.VmWord; int count = (int)((vm >> 22) + 1) & 0x3f;
-                vm = (vm & 0xf03fffffu) | (uint)count << 22; task.Wait = task.Wait + (op & 15) + 1;
+                vm = (vm & 0xf03fffffu) | (uint)count << 22;
+                if (hold is { } ticks) task.Wait = task.Wait + ticks;
                 if (count == 0) vm = (vm & 0xf03fffffu) | 63u << 22;
                 task.VmWord = vm; continue;
             }
