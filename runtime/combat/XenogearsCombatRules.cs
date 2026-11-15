@@ -395,6 +395,12 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
                 battle.DefeatedMask = 0; int evaluated = action.DamageRecord;
+                // 80094310 calls 80096824 once before the recipient loop for a loadout-1 Ether caster.
+                // Kind 2's 80095a78 does not read the failed-cast byte: selector and duration still execute.
+                if (!participant.Mounted && actor.CommandLoadout == 1 &&
+                    (uint)action.DamageRecord < profile.StatusEtherCastBonuses.Length &&
+                    profile.StatusEtherCastBonuses[action.DamageRecord] is >= 0 and var castBonus)
+                    if (world.NextRandom() % 100 >= actor.Ether + castBonus) battle.ConditionMessage = 0x38;
                 foreach (var target in arguments.Targets)
                 {
                     if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
@@ -909,7 +915,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             // did not apply publishes miss type 6.
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
-            if((arguments.AttackFlags&~0x4000)!=0 || arguments.Group is < 0 or > 255 || arguments.Mask is < 0 or > 0xffff)return new(false,"Unconverted original status selector.");
+            if(((arguments.AttackFlags&~0x4000)!=0 && arguments.AttackFlags is not (0x0101 or 0x8101)) || arguments.Group is < 0 or > 255 || arguments.Mask is < 0 or > 0xffff)return new(false,"Unconverted original status selector.");
             foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
             bool applied=ApplyStatusSelector(world,battle,target,arguments.Accuracy,arguments.Group,arguments.Mask);
             bool fixedDuration=(arguments.AttackFlags&0x4000)!=0;

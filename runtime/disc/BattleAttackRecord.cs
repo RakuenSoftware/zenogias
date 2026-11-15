@@ -66,7 +66,7 @@ public static class BattleAttackRecord
         if (mounted && kind != 0) return (null, $"Unconverted Gear attack result kind {kind}.");
         // 80094310 consumes the ether flag 100h before the result call only for a command-loadout-1 attacker (cast roll
         // 80096824); healing 80095690 reads only the power byte +11h, so an ether healing record is the ordinary kind 1.
-        if ((flags & 0x100) != 0 && kind is not (0 or 1)) return (null, "Unconverted ether result kind.");
+        if ((flags & 0x100) != 0 && kind is not (0 or 1 or 2)) return (null, "Unconverted ether result kind.");
         if (kind == 0)
         {
             if ((flags & 0x100) != 0 && (attack[0x1a] != 1 || attack[0x1b] != 1)) return (null, "Unconverted ether power or defence selector.");
@@ -92,11 +92,13 @@ public static class BattleAttackRecord
             fields.Add(("power", attack[0x11])); fields.Add(("accuracy", attack[0x1c])); fields.Add(("accuracy_mode", chanceMode)); fields.Add(("stat_selector", mode));
             return Make("drain");
         }
-        if (kind == 2 && (flags & ~0x4000) == 0)
+        if (kind == 2 && ((flags & ~0x4000) == 0 || flags is 0x0101 or 0x8101))
         {
+            if ((flags & 0x100) != 0 && attack[0x1d] is not (0 or 2 or 5 or 7 or 9)) return (null, "Unconverted Ether status group.");
             // 80095a78: 80097964(accuracy +1ch, group +1dh, mask +1eh), then 800995a0 stores duration 5 (flag 4000h) or the power.
             fields.Add(("power", attack[0x11])); fields.Add(("accuracy", attack[0x1c])); fields.Add(("group", attack[0x1d])); fields.Add(("mask", U16(attack, 0x1e)));
             if (flags != 0) fields.Add(("attack_flags", flags));
+            if ((flags & 0x100) != 0) fields.Add(("cast_bonus", attack[0x14]));
             return Make("status");
         }
         if (kind == 1) { fields.Add(("power", attack[0x11])); return Make("healing"); }

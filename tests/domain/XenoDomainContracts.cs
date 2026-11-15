@@ -30,6 +30,7 @@ internal static class XenoDomainContracts
             }
             return;
         }
+        foreach(string arg in args.Where(static a=>a.StartsWith("--status-ether-cases="))) StatusEtherContracts.Run(arg[21..]);
         FootDamageComparisonContracts.Run();
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();

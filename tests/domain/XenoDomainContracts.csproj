@@ -111,6 +111,7 @@
     <Compile Include="MainMenuContracts.cs" />
     <Compile Include="FieldItemContracts.cs" />
     <Compile Include="StatusRecordContracts.cs" />
+    <Compile Include="StatusEtherContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
     <Compile Include="../../runtime/combat/BattleState.cs" />
     <Compile Include="../../runtime/combat/BattleActionRecords*.cs" />
