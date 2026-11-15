@@ -323,6 +323,7 @@ public partial class ValidateDiscOpening : Node
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
             int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
+            ulong navigationView = 0;
             var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
                 message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
             var discSavePlayer = untilDiscChange > 0 ? new DiscSavePlayer(saveSlot > 0 ? saveSlot - 1 : (int?)null, untilDiscChange) : null;
@@ -399,6 +400,14 @@ public partial class ValidateDiscOpening : Node
                     : IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.Tasks != null ? TitleLoop.WorldMapField : -1;
                 ulong enteredView = entered < 0 ? 0 : IsInstanceValid(loop.DiscField)
                     ? loop.DiscField!.GetInstanceId() : loop.WorldMapView!.GetInstanceId();
+                // Navigation belongs to this actual scene instance, including same-ID reloads. A retained field's
+                // temporary battle suspension has enteredView=0 and keeps its cache until that same view resumes.
+                if (enteredView != 0 && enteredView != navigationView)
+                {
+                    navigationView = enteredView;
+                    navAim = null; NavJump = false; NavNote = ""; navQuadGoal = null; navQuadStep = navTalkStep = -1;
+                    navTick = 0; navGoal = default; learnField = -1; learnTick = 0;
+                }
                 if (entered >= 0 && entered != routeField)
                 {
                     int departed = routeField; routeField = entered;
@@ -442,6 +451,14 @@ public partial class ValidateDiscOpening : Node
                             string mountedSlots = string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, 3), slot => loop.Campaign?.PartyRecord(slot)?.Mounted == true ? 1 : 0));
                             GD.Print($"DISC_OPENING trace tick={tick} field_word={view.State.Control.Field:x4} hold={view.State.Control.PlayerHold} control_ticked={view.Host.PlayerControlTicked} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing_metadata={w.Drawing.BankMember:x}/{w.DrawnAsMember} sprite_primary={spritePrimary} mounted_slots=[{mountedSlots}] party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
                         }
+                }
+                if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.State?.WorldMap is { } observedMap &&
+                    tick % traceEvery == 0 && (traceFrom >= 0 && tick >= traceFrom || traceField == TitleLoop.WorldMapField))
+                {
+                    var ship = observedMap.Ship;
+                    int name = ship?.ShownName ?? -1;
+                    string label = (uint)name < (uint)observedMap.Package.Names.Length ? observedMap.Package.Names[name]?.Replace("\n", " ") ?? "" : "";
+                    GD.Print($"DISC_OPENING map tick={tick} field=1024 configuration={observedMap.Package.Configuration} party=({observedMap.X >> 12},{observedMap.Z >> 12}) camera={observedMap.Camera?.Yaw} exit_group={observedMap.ExitGroup} ship=({ship?.X >> 12},{ship?.Y >> 12},{ship?.Z >> 12}) state={ship?.State} shown_name={name} label=\"{label}\" record={ship?.Record} object_name={ship?.ObjectExit?.Name} dock_field={ship?.DockExit?.Field} dock_entry={ship?.DockExit?.Entry} docked={ship?.Docked} input=0x{loop.WorldMapView.State.Input.Buttons:x}");
                 }
                 if (queued)
                 {
@@ -916,7 +933,7 @@ public partial class ValidateDiscOpening : Node
                             }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
                             double aimDx = gx, aimDz = gz;
-                            if (navigate && !jumps.Contains(routeIndex) && navAim is { } aim)
+                            if (view != null && navigate && !jumps.Contains(routeIndex) && navAim is { } aim)
                             { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
                             bool inQuad = quad >= 0 && view != null && RouteFieldTrigger.Contains(view.Host.TriggerBlock, quad,
                                 me.X >> 16, me.Y >> 16, me.Z >> 16, view.Host.Actor(view.Host.ControlledActor).Height,
