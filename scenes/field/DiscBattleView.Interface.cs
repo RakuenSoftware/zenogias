@@ -30,6 +30,13 @@ public partial class DiscBattleView
     private Wol.Engine.Ui.ScreenPolygonCanvas? _hudCanvas;
     private readonly BattleHudMember[] _hudMembers = new BattleHudMember[3];
     private bool _hudOpened;
+    private BattlePresentedAction _presentedAction;
+    /// <summary>Only the current queue's actually presented labels, poses and effects; never prepared future rows.</summary>
+    public BattlePresentedAction PresentedAction
+    {
+        get=>_presentedAction.QueueId==Encounter.State.Queue.Running?_presentedAction:default;
+        private set=>_presentedAction=value;
+    }
     /// <summary>The enemy set's name table (directory 13 file 2 * set from u16 +30h, the table 800c3ddc names).</summary>
     private byte[] _enemyNames = [];
     private BattleHudSource? _hudSource;
@@ -103,12 +110,22 @@ public partial class DiscBattleView
     private void PresentAction(BattleAction action)
     {
         var state = Encounter.State; int actor = state.Queue.Actor?.Slot ?? throw new InvalidOperationException("An interface action has no acting slot.");
+        var queue=state.Queue;
+        if(PresentedAction.QueueId!=queue.Running)PresentedAction=new(queue.Running,queue.Program,actor,queue.Actor!.Character,false,false,false,false,0);
+        bool own=action.Owner==0;
+        if(action.Kind==BattleActionKind.DefaultAnimation && own)PresentedAction=PresentedAction with{PoseShown=true};
+        if(action.Kind==BattleActionKind.Attack)
+        {
+            var actual=own?state[actor]:state[action.Owner-1];
+            int clear=Encounter.RecordRemovesPhysicalAccuracy(actual,action.DamageRecord)?action.TargetMask:0;
+            PresentedAction=PresentedAction with{AttackShown=true,ActorAttackShown=PresentedAction.ActorAttackShown||own,AccuracyCleanseMask=PresentedAction.AccuracyCleanseMask|clear};
+        }
         switch (action.Kind)
         {
             case BattleActionKind.ShowName:
                 // 80078658 rendered the row's name into the label its record holds (+172h) when the plan was built; 80079e18
                 // shows it. A row past the eighth label has none.
-                if (_hudFrame?.Labels is { } labels && action.Label > 0) { labels.Name(action.Label, EnemyName(action.Name)); labels.Show(action.Label); }
+                if (_hudFrame?.Labels is { } labels && action.Label > 0) { labels.Name(action.Label, EnemyName(action.Name)); labels.Show(action.Label); if(own)PresentedAction=PresentedAction with{NameShown=true}; }
                 break;
             case BattleActionKind.HideName:
                 // 80079e4c(the record's +172h): the label rendered last when the hide row was built.

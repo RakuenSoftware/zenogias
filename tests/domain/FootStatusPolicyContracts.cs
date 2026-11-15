@@ -30,6 +30,24 @@ internal static class FootStatusPolicyContracts
         state.Queue.Completed=request;policy.Observe(fight);policy.Observe(fight);
         Check(!policy.Allowed(4)&&policy.Allowed(3),"Completed cast not scoped to enemy target");
         bool rejected=false;try{policy.Arm(state[0],22,4);}catch(ArgumentException){rejected=true;}Check(rejected,"Another party caster could repeat the completed enemy attempt");
+        // Labelled public-presentation method receipts, not a playing campaign or hidden status inspection.
+        int clearRecord=-1;for(int record=0;record<256;record++)if(fight.RecordRemovesPhysicalAccuracy(state[3],record)){clearRecord=record;break;}
+        Check(clearRecord>=0,"Original supported common cleanse metadata missing");
+        Check(!fight.RecordRemovesPhysicalAccuracy(state[0],22),"Accuracy application confused with removal");
+        BattlePresentedAction Receipt(bool name,bool attack,int mask)=>new(request,BattleProgram.Turn,3,state[3].Character,name,false,attack,attack,mask);
+        Begin(BattleProgram.Turn,3,clearRecord,16);policy.Observe(fight,Receipt(false,true,16));state.Queue.Completed=request;policy.Observe(fight);
+        Check(!policy.Allowed(4),"Unpresented action invalidated enemy attempt");
+        Begin(BattleProgram.Turn,3,clearRecord,16);policy.Observe(fight,Receipt(true,false,16));state.Queue.Completed=request;policy.Observe(fight);
+        Check(!policy.Allowed(4),"Future/unplayed Attack invalidated enemy attempt");
+        Begin(BattleProgram.Turn,3,clearRecord,1);policy.Observe(fight,Receipt(true,true,1));state.Queue.Completed=request;policy.Observe(fight);
+        Check(!policy.Allowed(4),"Cleanse on another recipient invalidated enemy attempt");
+        Begin(BattleProgram.Turn,3,clearRecord,16);var clearReceipt=Receipt(true,true,16);policy.Observe(fight,clearReceipt);
+        Check(!policy.Allowed(4),"Incomplete public cleanse invalidated enemy attempt");
+        state.Queue.Completed=request;policy.Observe(fight,clearReceipt);policy.Observe(fight,clearReceipt);
+        Check(policy.Allowed(4),"Completed public cleanse did not permit one new attempt");
+        policy.Arm(state[0],22,4);Begin(BattleProgram.PlayerTechnique,0,22,16);policy.Observe(fight);state.Queue.Completed=request;policy.Observe(fight);
+        Check(!policy.Allowed(4),"Reapplication was not bounded by completion");
+        policy.Observe(fight,clearReceipt);Check(!policy.Allowed(4),"Stale public cleanse permitted repeated casts");
         policy=new();policy.Observe(fight);
         policy.Arm(state[0],22,4);policy.Disarm();Begin(BattleProgram.PlayerTechnique,0,22,16);policy.Observe(fight);state.Queue.Completed=request;policy.Observe(fight);Check(policy.Allowed(4),"Cancelled intent consumed later unrelated cast");
         policy.Arm(state[0],22,4);Begin(BattleProgram.PlayerTechnique,0,22,17);rejected=false;try{policy.Observe(fight);}catch(InvalidOperationException){rejected=true;}Check(rejected,"Mixed party/enemy committed target accepted");

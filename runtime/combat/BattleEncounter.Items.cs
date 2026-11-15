@@ -49,6 +49,19 @@ public sealed partial class BattleEncounter
                 }
         return false;
     }
+    /// <summary>Metadata of an actually presented action record; this reads no recipient status or enemy AI.</summary>
+    public bool RecordRemovesPhysicalAccuracy(BattleParticipant actor,int record)
+    {
+        if(!ReferenceEquals(State[actor.Slot],actor))return false;
+        AttackProfile? profile=null;
+        foreach(var candidate in _calculate[actor.Slot].Profiles??[])
+            if(candidate.Character==-1){profile=candidate;break;}
+            else if(candidate.Character==actor.Character.Id && candidate.Gear==(actor.Mounted?actor.Character.Gear.Id:-1))profile=candidate;
+        if(profile==null || (uint)record>=profile.Records.Length || profile.Records[record] is not { } targets)return false;
+        foreach(var commands in targets)if(commands!=null)foreach(var step in commands)
+            if(step.Command.Operation==CombatOperation.ClearStatus && (step.Command.Mask&0x80)!=0)return true;
+        return false;
+    }
     public bool OpenTechniques()
     {
         if(!PlayerCanAct || !State.Controls.Ready || !State.Controls.TechniqueCommand || State.Selection.Stage!=BattleSelectionStage.Idle || (State[State.Cycle.Slot].CommandTable&0x20)!=0)return false;

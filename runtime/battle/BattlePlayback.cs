@@ -880,6 +880,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             Vm.Actor = Bodies[actor.Slot];
             // 800c3e30 is the record's target mask (+14e); a return names its slot.
             Gears.StartAction(actor.Slot, animation, action.TargetMask != 0 ? action.TargetMask : 1 << action.Target);
+            if(action.Kind==BattleActionKind.Attack)Interface?.Invoke(action);
             // A return (record fe, 800b9d8c) sets the driver state 0ah, which ends the action (800b8ebc) once nothing is
             // pending (800ba2d4: 800bf720 against 80059464), the Gear walking home on its own; the others end at the
             // program's 02/03 (800b9258).
@@ -912,11 +913,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                     _overlay ??= new BattleOverlayTables(_disc);
                     var (resource, pose) = _overlay.TechniqueDrawing(actor.Character.Id, action.Animation);
                     Prepare(task, pose, resource, () => Vm.CastRequest = task);
+                    if(action.Kind==BattleActionKind.Attack)Interface?.Invoke(action);
                     break;
                 }
                 // 800b9a0c..800b9a94: below 10h a party attack is drawn from the attack bundle (~n, the bundle becomes +4c).
                 if (actor.Slot < 3) { task.Alternate = _attackSets[actor.Slot]; RegisterAttackSounds(task); }
                 Vm.StartAnimation(task, actor.Slot < 3 ? ~action.Animation : action.Animation); _drawing = task; Drawings++;
+                if(action.Kind==BattleActionKind.Attack)Interface?.Invoke(action);
                 break;
             }
             case BattleActionKind.Delay: _delay = action.Delay; break;
@@ -982,6 +985,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
                 if ((action.Argument & ~0xff) != 0) throw new BattleEffectException($"Battle playback DefaultAnimation with flags {action.Argument:x} is not modelled.");
                 var task = Sprites[actor.Slot] ?? throw new BattleEffectException($"Slot {actor.Slot} has no battle sprite task.");
                 task.Set8(0xb0, action.Argument);
+                Interface?.Invoke(action);
                 break;
             }
             case BattleActionKind.Approach:

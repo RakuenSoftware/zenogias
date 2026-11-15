@@ -145,7 +145,7 @@ public partial class FootageDriver : Node
                     else if (auto && battle && IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"FOOTAGE battle_player tick={tick} {line}")); battleOf = encounter; }
-                        want = battlePlayer.Step(encounter) ?? "";
+                        want = battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction) ?? "";
                     }
                     else if (auto && battle) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 }

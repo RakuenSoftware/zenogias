@@ -50,9 +50,9 @@ public sealed partial class RouteBattlePlayer
     public RouteBattlePlayer(Action<string> log) { _log = log; }
 
     /// <summary>The button held this frame (null: none).</summary>
-    public string? Step(BattleEncounter encounter)
+    public string? Step(BattleEncounter encounter,BattlePresentedAction presentedAction=default)
     {
-        _footStatus.Observe(encounter);
+        _footStatus.Observe(encounter,presentedAction);
         _footEther.Observe(encounter);
         int known=_gearFeedback.ZeroTargets;_gearFeedback.Observe(encounter);if(known!=_gearFeedback.ZeroTargets)_log($"Gear basic zero observed targets=0x{_gearFeedback.ZeroTargets:x}");
         if (_hold > 0) { _hold--; return _button; }

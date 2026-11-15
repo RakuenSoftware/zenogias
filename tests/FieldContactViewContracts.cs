@@ -10,7 +10,7 @@ public partial class FieldContactViewContracts:Node
  var receipt=new RouteFieldInteraction();var ways=new Dictionary<string,(double X,double Z)>();string? held=null;int starts=0,questions=0,readingLeft=0;bool active=false,choosing=false,complete=false;RouteBattlePlayer? battlePlayer=null;Xeno.Combat.BattleEncounter? encounter=null;
  for(int tick=0;tick<40000;tick++){
  if(loop.DiscBattleRequest!=null||GodotObject.IsInstanceValid(loop.DiscBattle)){
- if(loop.DiscBattle is{} battle){if(encounter!=battle.Encounter){encounter=battle.Encounter;battlePlayer=new RouteBattlePlayer(message=>{});}string? action=loop.Paused?null:battlePlayer!.Step(encounter);if(action!=held){if(held!=null)RouteBattlePlayer.PressInput(held,false);if(action!=null)RouteBattlePlayer.PressInput(action,true);held=action;}}
+ if(loop.DiscBattle is{} battle){if(encounter!=battle.Encounter){encounter=battle.Encounter;battlePlayer=new RouteBattlePlayer(message=>{});}string? action=loop.Paused?null:battlePlayer!.Step(encounter,battle.PresentedAction);if(action!=held){if(held!=null)RouteBattlePlayer.PressInput(held,false);if(action!=null)RouteBattlePlayer.PressInput(action,true);held=action;}}
  loop._PhysicsProcess(1.0/60);await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);if(loop.Failure!="")throw new Exception(loop.Failure);continue;}
  if(battlePlayer!=null){if(held!=null){RouteBattlePlayer.PressInput(held,false);held=null;}GD.Print("CONTACT_BATTLE_RETURN field="+loop.FieldId);battlePlayer=null;encounter=null;}
  bool slot=v.Interpreter.Entities[14].Slots.Any(s=>!s.IsFree&&s.Script==3&&s.Priority==4);if(slot&&!active)starts++;active=slot;

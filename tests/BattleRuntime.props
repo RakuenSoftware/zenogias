@@ -58,6 +58,7 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleEncounter*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/AttackProfile.Import.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleDecisions.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattlePresentedAction.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleRewards*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/XenogearsCombatRules*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/ai/*.cs" />

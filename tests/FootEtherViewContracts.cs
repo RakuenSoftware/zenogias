@@ -81,7 +81,7 @@ public partial class FootEtherViewContracts : Node
                     if(capture!="" && GetViewport().GetTexture().GetImage().SavePng(capture)!=Error.Ok)throw new Exception("Capture failed.");
                     GD.Print($"FOOT_ETHER_VIEW_PASS ordinary_pad=1 positive_record22_damage=1 cost2_paid=1 completed_request={successfulRequest} campaign=0"); code=0;break;
                 }
-                string? want=loop.Paused?null:player.Step(encounter);
+                string? want=loop.Paused?null:player.Step(encounter,view.PresentedAction);
                 if(want!=held){if(held!=null)RouteBattlePlayer.PressInput(held,false);if(want!=null)RouteBattlePlayer.PressInput(want,true);held=want;}
                 loop._PhysicsProcess(1.0/60); await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);
                 if(tick%600==0)GD.Print($"FOOT_ETHER_STATE tick={tick} turn={state.Cycle.Requested}/{state.Cycle.Completed} slot={state.Cycle.Slot} phase={state.Phase} ap={state.RemainingAp} queue={queue.Requested}/{queue.Completed} cast={castRequest} playback={view.Playback.Describe()}");

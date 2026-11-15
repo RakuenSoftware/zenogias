@@ -464,7 +464,7 @@ public partial class ValidateDiscOpening : Node
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; }
-                        tap = battlePlayer.Step(encounter);
+                        tap = battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
                     }
                     else { confirmAge++; tap = confirmAge % 12 < RouteBattlePlayer.Tap ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
