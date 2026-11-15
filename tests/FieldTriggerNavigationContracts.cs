@@ -16,11 +16,12 @@ public partial class FieldTriggerNavigationContracts : Node
         {
             string image = OS.GetCmdlineUserArgs().First(a => a.StartsWith("--disc-image="))[13..];
             using var disc = XenoDisc.OpenImage(image);
+            var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
             foreach (var (field, quad, x, z) in new[] { (57, 0, 230, -117), (57, 1, 230, -117), (60, 0, 1194, 72) })
             {
                 var archive = FieldArchive.Load(disc, field); var mesh = new FieldWalkmesh(archive.Walkmesh);
                 if (field == 57) mesh.Materials[152] = (mesh.Materials[152] & 0xffffff00) | 0xf2; // original57@006e/0087/0095
-                var host = new UnboundFieldHost { ControlledActor = 0, TriggerBlock = archive.Triggers };
+                var host = new UnboundFieldHost { ControlledActor = 0, TriggerBlock = archive.Triggers, Atan2 = arctangent.Atan2 };
                 int triangle = mesh.Layers[0].Surface(x, z, out int y);
                 if (triangle < 0) throw new Exception("Fixture start has no native floor.");
                 host.Positions[0] = new Fixed3(x << 16, y << 16, z << 16); host.Actor(0).Height = 96;
@@ -52,7 +53,7 @@ public partial class FieldTriggerNavigationContracts : Node
                 (Field:75, Target:19, X:537, Z:-150, BX:537, BY:145, BZ:-353, Width:240, Depth:140, Height:180) })
             {
                 var archive = FieldArchive.Load(disc, boxCase.Field); var mesh = new FieldWalkmesh(archive.Walkmesh);
-                var host = new UnboundFieldHost { ControlledActor = 0 };
+                var host = new UnboundFieldHost { ControlledActor = 0, Atan2 = arctangent.Atan2 };
                 int triangle = mesh.Layers[0].Surface(boxCase.X, boxCase.Z, out int y);
                 host.Positions[0] = new(boxCase.X << 16, y << 16, boxCase.Z << 16);
                 host.Actor(0).Height = 96; host.Actor(0).Triangles[0] = (short)triangle;
@@ -77,19 +78,19 @@ public partial class FieldTriggerNavigationContracts : Node
                 if (blocked != null) throw new Exception("Closed box approach still reported reachable.");
             }
             // Original93's two observed stair shortcuts, including the rise hidden by the old centroid tolerance.
-            foreach (var (triangle, x, z, forbidden) in new[] { (57, -500, 925, 173), (59, -566, 901, 169) })
+            foreach (var (triangle, x, z, forbidden) in new[] { (57, -500, 925, 173), (59, -566, 901, 169), (67, -628, 824, 287) })
             {
                 var archive = FieldArchive.Load(disc, 93); var mesh = new FieldWalkmesh(archive.Walkmesh);
                 var layer = mesh.Layers[0]; var landing = layer.Triangles[triangle]; var steep = layer.Triangles[landing.CA];
                 if (!steep.Steep || landing.CA != forbidden) throw new Exception("Original93 stair fixture changed.");
-                var host = new UnboundFieldHost { ControlledActor = 0 };
-                int y = layer.Height(triangle, x, z);
+                var host = new UnboundFieldHost { ControlledActor = 0, Atan2 = arctangent.Atan2 };
+                int y = triangle == 67 ? -277 : layer.Height(triangle, x, z);
                 host.Positions[0] = new(x << 16, y << 16, z << 16); host.Actor(0).Triangles[0] = (short)triangle; host.Actor(0).Height = 96;
                 host.Positions[17] = new(0, 0, 1981 << 16); host.Actor(17).Height = 250;
                 var vm = new FieldInterpreter(new FieldScript(archive.Script), new FieldVariableBank(new ScriptVariables(), new ScriptVariables()), host);
                 vm.Entities[0].Flags0 = 0x24430; vm.Entities[0].Flags4 = 0x04010400;
                 var aim = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 0, 1981, -1, out var goal, roundTarget: 17);
-                if (aim is not { } chosen || goal == null) throw new Exception("Original93 stair route lost its reachable actor approach.");
+                if (aim is not { } chosen || ValidateDiscOpening.NavWait) throw new Exception("Original93 stair route lost its admitted approach/alignment.");
                 double Side(double x, double z)
                 {
                     int a = landing.C * 3, b = landing.A * 3; var vertices = layer.Vertices;
@@ -100,9 +101,19 @@ public partial class FieldTriggerNavigationContracts : Node
                 var input = new FieldWalkSurface.Body { Flags0 = vm.Entities[0].Flags0, Flags4 = vm.Entities[0].Flags4, Position = host.Positions[0] };
                 input.Triangles[0] = (short)triangle;
                 var step = new Fixed3((int)(chosen.X * 65536) - input.Position.X, 0, (int)(chosen.Z * 65536) - input.Position.Z);
-                if (new FieldWalkSurface(mesh, host.Ratan2).CheckCrossing(input, step, true, false) != 0)
+                int direction = -(short)host.Ratan2(step.Z, step.X) & 0xfff;
+                if (new FieldWalkSurface(mesh, host.Ratan2).CheckStep(input, step, direction, true, false) != 0)
                     throw new Exception("Original93 selected aim needs native wall sliding.");
-                GD.Print($"FIELD_STAIR_ASTAR_PASS field=93 start={triangle} steep={forbidden} aim={chosen} goal={goal} native_crossing=1");
+                GD.Print($"FIELD_STAIR_ASTAR_PASS field=93 start={triangle} steep={forbidden} aim={chosen} goal={goal} native_probes=1");
+                if (triangle == 67)
+                {
+                    var original = (uint[])mesh.Materials.Clone(); Array.Fill(mesh.Materials, 0x800000u);
+                    var blocked = ValidateDiscOpening.NavigateAim(mesh, host, vm, input.Position, 0, 1981, -1, out _, roundTarget: 17);
+                    if (blocked != null || !ValidateDiscOpening.NavWait) throw new Exception("Blocked navigation did not explicitly wait.");
+                    original.CopyTo(mesh.Materials, 0);
+                    var restored = ValidateDiscOpening.NavigateAim(mesh, host, vm, input.Position, 0, 1981, -1, out _, roundTarget: 17);
+                    if (restored == null || ValidateDiscOpening.NavWait) throw new Exception("A fresh navigation query inherited WAIT.");
+                }
             }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }

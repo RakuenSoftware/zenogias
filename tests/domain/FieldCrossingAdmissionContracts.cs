@@ -10,6 +10,7 @@ internal static class FieldCrossingAdmissionContracts
     public static void Run(string? image)
     {
         var mesh = Mesh(); var surface = new FieldWalkSurface(mesh, static (_, _) => throw new Exception("Crossing queried a direction table."));
+        Func<Fixed3, int> heading = step => step.X == step.Z ? 0xe00 : throw new Exception("Synthetic direction is not the declared diagonal.");
         var body = Body(0, 25, 0, 25); var uphill = new Fixed3(50 << 16, 0, 50 << 16);
         Check(-1, body, uphill, true, false, "grounded uphill steep entry");
         Check(0, body, uphill, false, false, "airborne crossing primitive");
@@ -23,23 +24,29 @@ internal static class FieldCrossingAdmissionContracts
         mesh.Materials[1] = 0x10;
         Check(-1, body, uphill, false, false, "airborne jump class");
         Check(0, body, uphill, true, false, "ground crossing excludes jump-class mask");
-        Console.WriteLine("FIELD_CROSSING_SYNTHETIC_PASS cases=9 class free suspended airborne already_steep body_immutable step_immutable");
+        Console.WriteLine("FIELD_CROSSING_SYNTHETIC_PASS cases=9 raw_and_probes class free suspended airborne already_steep body_immutable step_immutable");
 
         if (image == null) return;
         using var disc = XenoDisc.OpenImage(image); mesh = new FieldWalkmesh(FieldArchive.Load(disc, 93).Walkmesh);
+        var arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable());
+        heading = step => -(short)arctangent.Atan2(step.Z, step.X) & 0xfff;
         surface = new FieldWalkSurface(mesh, static (_, _) => throw new Exception("Crossing queried a direction table."));
         Check(-1, Body(57, -500, -193, 925), new(5 << 16, 0, -24 << 16), true, false, "original93 first landing shortcut");
         Check(-1, Body(59, -566, mesh.Layers[0].Height(59, -566, 901), 901), new(40 << 16, 0, -18 << 16), true, false, "original93 sub-ten centroid shortcut");
         Check(-1, Body(61, -538, -217, 891), new(43 << 16, 0, 10 << 16), true, false, "actual C92 waiting pose");
         Check(0, Body(59, -566, mesh.Layers[0].Height(59, -566, 901), 901), new(-30 << 16, 0, 13 << 16), true, false, "original93 next stair tread");
-        Console.WriteLine("FIELD_CROSSING_NATIVE_PASS cases=4 field=93 rejected_shortcuts=3 legal_stair=1 body_immutable=1");
+        Check(0, Body(67, -645, -281, 840), new(27 << 16, 0, -30 << 16), true, false, "original93 probe-only wall", probeExpected: -1);
+        Check(-1, Body(67, -628, -277, 824), new(10 << 16, 0, -14 << 16), true, false, "actual C93 feet differ from centroid");
+        Console.WriteLine("FIELD_CROSSING_NATIVE_PASS cases=6 field=93 probe_only_wall actual_feet legal_stair body_immutable=1");
 
-        void Check(int expected, FieldWalkSurface.Body input, Fixed3 step, bool ground, bool suspended, string name)
+        void Check(int expected, FieldWalkSurface.Body input, Fixed3 step, bool ground, bool suspended, string name, int? probeExpected = null)
         {
             var before = (input.Flags0, input.Flags4, input.Layer, input.Position, input.Velocity, input.WalkHeight, input.Elevation, input.Material);
             var triangles = (short[])input.Triangles.Clone(); var originalStep = step;
             int result = surface.CheckCrossing(input, step, ground, suspended);
             if (result != expected) throw new Exception($"{name}: crossing {result}, expected {expected}.");
+            int probes = surface.CheckStep(input, step, heading(step), ground, suspended);
+            if (probes != (probeExpected ?? expected)) throw new Exception($"{name}: probe admission {probes}, expected {probeExpected ?? expected}.");
             if (step != originalStep || before != (input.Flags0, input.Flags4, input.Layer, input.Position, input.Velocity, input.WalkHeight, input.Elevation, input.Material)
                 || !triangles.AsSpan().SequenceEqual(input.Triangles)) throw new Exception(name + ": admission mutated its input.");
         }

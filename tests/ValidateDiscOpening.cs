@@ -358,7 +358,7 @@ public partial class ValidateDiscOpening : Node
                 if (!queued && inputOwned)
                 {
                     if (held != null) { Press(held, false); held = null; }
-                    inputOwned = false; inputWaitPoint = -1; learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                    inputOwned = false; inputWaitPoint = -1; NavWait = false; learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
                     GD.Print($"DISC_OPENING input released tick={tick} field={loop.FieldId} point={routeIndex}");
                 }
                 if (loop.ActiveBattling is { } battlingRequest)
@@ -405,7 +405,7 @@ public partial class ValidateDiscOpening : Node
                 if (enteredView != 0 && enteredView != navigationView)
                 {
                     navigationView = enteredView;
-                    navAim = null; NavJump = false; NavNote = ""; navQuadGoal = null; navQuadStep = navTalkStep = -1;
+                    navAim = null; NavJump = NavWait = false; NavNote = ""; navQuadGoal = null; navQuadStep = navTalkStep = -1;
                     navTick = 0; navGoal = default; learnField = -1; learnTick = 0;
                 }
                 if (entered >= 0 && entered != routeField)
@@ -843,7 +843,7 @@ public partial class ValidateDiscOpening : Node
                     }
                     if (route[routeIndex].Field == field && route[routeIndex].X is NavStep or DirectStep)
                     {
-                        navigate = route[routeIndex].X == NavStep; NavJump = false; navAim = null; navTick = 0;
+                        navigate = route[routeIndex].X == NavStep; NavJump = NavWait = false; navAim = null; navTick = 0;
                         routeIndex++; GD.Print($"DISC_OPENING route navigation {(navigate ? "on" : "off")} field={field} tick={tick}"); continue;
                     }
                     if (route[routeIndex].Field == field && located && route[routeIndex].X == SaveStep)
@@ -929,6 +929,13 @@ public partial class ValidateDiscOpening : Node
                                     }
                                     navTick = tick + 6; navGoal = (gx0, gz0);
                                 }
+                                if (NavWait)
+                                {
+                                    inputWaitPoint = routeIndex; want = null; jumpWant = false; walking = false;
+                                    GD.Print($"DISC_OPENING route awaiting input field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick} nav {NavNote}");
+                                    await Capture("navigation-wait");
+                                    goto RouteInputChosen;
+                                }
                                 if (quad >= 0 && navQuadGoal is { } goal) { gx0 = goal.X; gz0 = goal.Z; }
                             }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
@@ -990,13 +997,7 @@ public partial class ValidateDiscOpening : Node
                                 // moment, one side then the other on later stalls, before heading for the point again.
                                 double aimX = aimDx, aimZ = aimDz;
                                 if (!facingActor && stuck >= 240 && stuck % 240 < 40) { int side = (stuck / 240) % 2 == 1 ? 1 : -1; aimX = -aimDz * side + aimDx * 0.2; aimZ = aimDx * side + aimDz * 0.2; }
-                                double best = double.MinValue;
-                                foreach (var (button, way) in learned)
-                                {
-                                    double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
-                                    double score = (way.X * aimX + way.Z * aimZ) / length;
-                                    if (score > best) { best = score; want = button; }
-                                }
+                                want = AimButton(learned, aimX, aimZ) ?? want;
                                 if (navigate && view != null && want != null && !facingActor &&
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) && !NavJump)
                                 {
@@ -1203,11 +1204,12 @@ public partial class ValidateDiscOpening : Node
     /// <summary>
     /// The way to (gx, gz) over the controlled actor's walkmesh layer: A* over the walkable triangles' neighbours (centroid
     /// distances), then the farthest of the next twelve edge midpoints of the path reachable in a straight line inside the
-    /// path's triangles. Null when the goal shares the actor's triangle or no path is known (the walk then heads straight).
+    /// path's triangles. NavWait distinguishes a blocked plan from direct steering; blocked plans pause ordinary input.
     /// </summary>
     private static string NavNote = "";
     /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
     private static bool NavJump;
+    internal static bool NavWait { get; private set; }
     private static Xeno.Disc.FieldWalkmesh? _navMesh;
     private static Dictionary<int, List<int>> _navCross = new();
 
@@ -1224,9 +1226,10 @@ public partial class ValidateDiscOpening : Node
     internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
         int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
-        NavNote = "no walkmesh"; NavJump = false; resolvedQuad = null;
+        NavNote = "no walkmesh"; NavJump = NavWait = false; resolvedQuad = null;
+        (double X, double Z)? Wait(string reason) { NavWait = true; NavNote += " " + reason; return null; }
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
-        if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return null;
+        if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return Wait("no navigation surface");
         int bodies = mesh.Layers.Length - 1;
         (double X, double Y, double Z) Vertex(int l, int index) { var v = mesh.Layers[l].Vertices; return (v[index * 3], v[index * 3 + 1], v[index * 3 + 2]); }
         Xeno.Disc.WalkmeshTriangle Tri(int node) => mesh.Layers[node >> 16].Triangles[node & 0xffff];
@@ -1266,9 +1269,10 @@ public partial class ValidateDiscOpening : Node
         if ((uint)startTri >= (uint)mesh.Layers[layer].Triangles.Length || !Inside(start, x, z))
         {
             startTri = mesh.Layers[layer].Surface((int)x, (int)z, out _);
-            if (startTri < 0) return null;
+            if (startTri < 0) return Wait("actor off navigation surface");
             start = layer << 16 | startTri;
         }
+        int actorStart = start;
         var goals = new HashSet<int>();
         Dictionary<int, RouteFieldTrigger.Goal>? quadGoals = null;
         var mode = RouteFieldTrigger.HeightMode.Unknown;
@@ -1309,7 +1313,15 @@ public partial class ValidateDiscOpening : Node
             int y = feet ?? mesh.Layers[l].Height(from & 0xffff, sx >> 16, sz >> 16);
             crossingBody.Position = new(sx, y << 16, sz);
             var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
-            return surface.CheckCrossing(crossingBody, step, ground, host.PartyActorsSuspended) == 0;
+            int direction = step.X != 0 || step.Z != 0 ? -(short)host.Ratan2(step.Z, step.X) & 0xfff : host.Actor(controlled).Direction106 & 0xfff;
+            return surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0;
+        }
+        (double X, double Z)? AlignOrWait()
+        {
+            var c = Centroid(actorStart);
+            if ((c.X != x || c.Z != z) && Crossing(actorStart, x, z, (c.X, c.Z), me.Y >> 16))
+            { NavNote += $" align=({c.X:0},{c.Z:0})"; return (c.X, c.Z); }
+            return Wait("no admitted walking segment");
         }
         bool Blocked(int node)
         {
@@ -1324,13 +1336,13 @@ public partial class ValidateDiscOpening : Node
                 if (Blocked(node)) { quadGoals.Remove(node); goals.Remove(node); }
             if (goals.Count == 0) goals.UnionWith(quadGoals.Keys);
         }
-        if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return null; }
+        if (goals.Count == 0) { if (quad >= 0) NavNote += " no grounded trigger interior"; return Wait("no admitted goal"); }
         if (goals.Contains(start))
         {
-            if (approachTarget >= 0 && Blocked(start)) return null;
+            if (approachTarget >= 0 && Blocked(start)) return Wait("blocked actor approach");
             if (quadGoals != null) resolvedQuad = quadGoals[start];
-            if (approachTarget >= 0 && resolvedQuad is { } goal) return (goal.X, goal.Z);
-            return null;
+            var end = resolvedQuad is { } goal ? ((double)goal.X, (double)goal.Z) : ((double)gx, (double)gz);
+            return Crossing(actorStart, x, z, end, me.Y >> 16) ? end : AlignOrWait();
         }
         // A change of layer (80084a40): the body keeps its layer while its feet stand on it; it takes a lower surface when it
         // is above its own (walking off), the one above when its triangle steps on (material bit 4), and the highest not
@@ -1342,6 +1354,7 @@ public partial class ValidateDiscOpening : Node
             if (from >> 16 == to >> 16)
             {
                 var a = Centroid(from); var b = Centroid(to);
+                if (from == actorStart) return Crossing(from, x, z, ((int)b.X, (int)b.Z), me.Y >> 16) ? 0 : -1;
                 return Crossing(from, (int)a.X, (int)a.Z, ((int)b.X, (int)b.Z)) ? 0 : -1;
             }
             double rise = Centroid(from).Y - Centroid(to).Y;
@@ -1376,7 +1389,7 @@ public partial class ValidateDiscOpening : Node
             {
                 reached = RouteFieldTrigger.ReachableFallback(quadGoals, cost);
             }
-            if (reached < 0) { NavNote += " no reachable grounded trigger interior"; return null; }
+            if (reached < 0) { NavNote += " no reachable grounded trigger interior"; return AlignOrWait(); }
             resolvedQuad = quadGoals[reached]; gx = resolvedQuad.Value.X; gz = resolvedQuad.Value.Z;
             goals.Add(reached);
             NavNote += $" trigger-goal=({gx},{gz}) height-test={resolvedQuad.Value.Height}";
@@ -1388,7 +1401,7 @@ public partial class ValidateDiscOpening : Node
             double nearest = double.MaxValue;
             foreach (int node in cost.Keys) { var c = Centroid(node); double d = (c.X - gx) * (c.X - gx) + (c.Z - gz) * (c.Z - gz); if (d < nearest) { nearest = d; reached = node; } }
             NavNote += $" nearest={reached >> 16}:{reached & 0xffff}";
-            if (reached < 0 || reached == start) return null;
+            if (reached < 0 || reached == start) return AlignOrWait();
         }
         var path = new List<int> { reached };
         while (path[^1] != start) path.Add(from[path[^1]]);
@@ -1466,9 +1479,23 @@ public partial class ValidateDiscOpening : Node
         for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
-        NavNote += $" centroid=({into.X:0},{into.Z:0})";
-        return (into.X, into.Z);
+        if (Crossing(actorStart, x, z, (into.X, into.Z), me.Y >> 16))
+        { NavNote += $" centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
+        return AlignOrWait();
     }
+
+    internal static string? AimButton(IReadOnlyDictionary<string, (double X, double Z)> ways, double aimX, double aimZ)
+    {
+        string? selected = null; double best = double.MinValue;
+        foreach (var (button, way) in ways)
+        {
+            double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+            double score = (way.X * aimX + way.Z * aimZ) / length;
+            if (score > best) { best = score; selected = button; }
+        }
+        return selected;
+    }
+    internal static string NavigationNote => NavNote;
 
     // One world-heading to pad-direction owner for fixed hops and scheduled input steps.
     private static string HeadingButton(DiscFieldView view, int heading)
