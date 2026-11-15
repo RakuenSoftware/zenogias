@@ -164,7 +164,7 @@ public partial class DiscBattleView
                 lists.Allocate(); lists.Labels(); lists.Bar(0x20, 0x30, 0x98, 0x38, 12);
                 lists.Techniques(new BattleHudTechniques(character.Id, mounted, mounted ? character.Abilities3 : character.Abilities1,
                     mounted ? _bank.GearAttacks(character.Gear.Id) : _bank.CharacterAttacks(character.Id), character.CommandLoadout, character.Gear.Id,
-                    (int)character.Ep, (int)character.MaxEp, character.Ether, _disc!.DirectoryFile(35, mounted ? 0 : -1)));
+                    (int)character.Ep, (int)character.MaxEp, character.CombatEther, _disc!.DirectoryFile(35, mounted ? 0 : -1)));
                 _hudPresenter.Invalidate();
                 return;
             }

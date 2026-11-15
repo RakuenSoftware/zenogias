@@ -38,7 +38,7 @@ public sealed partial class XenogearsCombatRules
         // Mounted power comes from the pilot-owned Gear, without the on-foot attack/desperation multiplier.
         offence=attacker.Mounted
             ?gear.EngineOutput*(GearPowerScale(attacker)+(((gear.Status80|gear.Status82)&0x1000)!=0?2:0))
-            :a.Attack*(factor&255)/4;
+            :a.CombatAttack*(factor&255)/4;
         // Record flag 20h (800972f4) zeroes this attack term; the power mode then combines only the weapon powers.
         if((arguments.AttackFlags&0x20)!=0)offence=0;
         int components=arguments.PowerComponents,componentPower=0;
@@ -54,7 +54,7 @@ public sealed partial class XenogearsCombatRules
         if(arguments.PowerMode==1)
         {
             int etherFactor=4+((aPower&0x8000)!=0?1:0)-((a.Status80&0x400)!=0?1:0);
-            offence=a.Ether;
+            offence=a.CombatEther;
             if(ether)offence=offence*(etherFactor&255)/4*((aPower&0x2000)!=0?2:1);
             componentPower=0;
         }
@@ -78,9 +78,9 @@ public sealed partial class XenogearsCombatRules
     private static int Defence(BattleState battle,in CombatCommand arguments,BattleParticipant target)
     {
         var t=target.Character;bool ether=(arguments.AttackFlags&0x100)!=0;
-        int defence=target.Mounted?GearArmour(target):t.Defence+t.Armour;
-        if(!target.Mounted && ((t.Status84|t.Status86)&0x100)!=0)defence=t.Defence*3/2+t.Armour;
-        if(arguments.DefenceMode==1)defence=t.EtherDefence*(ether && ((t.Status88|t.Status8a)&0x4000)!=0?3:2)/2;
+        int defence=target.Mounted?GearArmour(target):t.CombatDefence+t.Armour;
+        if(!target.Mounted && ((t.Status84|t.Status86)&0x100)!=0)defence=t.CombatDefence*3/2+t.Armour;
+        if(arguments.DefenceMode==1)defence=t.CombatEtherDefence*(ether && ((t.Status88|t.Status8a)&0x4000)!=0?3:2)/2;
         defence=unchecked((ushort)defence);
         int dead=0;
         for(int slot=0;slot<3;slot++)if(battle[slot].Filled && (battle[slot].Character.Status7c&0x8000)!=0)dead++;
@@ -129,7 +129,7 @@ public sealed partial class XenogearsCombatRules
         if((t.Status7c&0x2000)!=0 || (t.Status80&0x1000)!=0 || (flags&0x8000)!=0)return 1;
         // 8006f8ea+id is the save's ammunition table; id0 reads the progression flag low byte, always zero.
         if(aGear.PrimaryWeaponId!=0 || a.CommandLoadout==4){error="Unconverted Gear ammunition weapon.";return 0;}
-        int hit=a.Hit+GearAim(attacker),evade=t.Evade,targetAim=GearAim(target);
+        int hit=a.CombatHit+GearAim(attacker),evade=t.CombatEvade,targetAim=GearAim(target);
         if(targetAim!=0)evade+=unchecked((int)((uint)(targetAim+(targetAim<0?1:0))>>1));
         if(((aGear.Status80|aGear.Status82)&0x800)!=0){int half=unchecked((short)hit);hit+=(half+(half<0?1:0))>>1;}
         int blind=(aGear.Status7c&0x10)!=0?0x3c:0,exposed=0;

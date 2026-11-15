@@ -161,12 +161,13 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if (routines.ScaledGear >= 0)
                 {
                     // 801e3fb0 rebuilds that Gear record from the fighter: max HP 200x, engine output attack/5+1,
-                    // armour and ether defence 10x max HP. The record belongs to the roster member who holds it.
+                    // armour and ether defence 10x max HP. Attack comes from the current battle entity (801e44ec),
+                    // not its canonical base stat. The record belongs to the roster member who holds it.
                     GearState? gear = null;
                     foreach (var member in world.Roster.Active) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
                     foreach (var member in world.Roster.Inactive) if (member.Gear.Id == routines.ScaledGear) gear = member.Gear;
                     if (gear is null) return new(false, "The scaled Result Gear record has no holder.");
-                    gear.MaxHp = 200L * actor.MaxHp; gear.EngineOutput = (actor.Attack / 5 + 1) & 255;
+                    gear.MaxHp = 200L * actor.MaxHp; gear.EngineOutput = (actor.CombatAttack / 5 + 1) & 255;
                     gear.Armour = gear.EtherDefence = (int)((10 * actor.MaxHp) & 0xffff);
                 }
             }
@@ -400,7 +401,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 if (!participant.Mounted && actor.CommandLoadout == 1 &&
                     (uint)action.DamageRecord < profile.StatusEtherCastBonuses.Length &&
                     profile.StatusEtherCastBonuses[action.DamageRecord] is >= 0 and var castBonus)
-                    if (world.NextRandom() % 100 >= actor.Ether + castBonus) battle.ConditionMessage = 0x38;
+                    if (world.NextRandom() % 100 >= actor.CombatEther + castBonus) battle.ConditionMessage = 0x38;
                 foreach (var target in arguments.Targets)
                 {
                     if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
@@ -973,7 +974,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             {
                 // Retail 80095690: every intermediate is a signed halfword;
                 // mounted targets receive the same healing result with zero amount.
-                int amount=unchecked((short)(a.Ether*arguments.Power));
+                int amount=unchecked((short)(a.CombatEther*arguments.Power));
                 if((a.Status8a&0x2000)!=0)amount=unchecked((short)(amount*2));
                 int traits=t.Status8c|t.Status8e;
                 if((traits&0x100)!=0)amount=unchecked((short)(amount*7/10));
@@ -1038,7 +1039,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0 || (arguments.AttackFlags&0x8000)!=0) hit = 1;
             else
             {
-                int difference = a.Hit + arguments.HitModifier - t.Evade;
+                int difference = a.CombatHit + arguments.HitModifier - t.CombatEvade;
                 int modifier = ((aStatus & 0x400) != 0 ? -50 : 0) + ((aAccuracy & 0x1000) != 0 ? 30 : 0);
                 int avoid = (tAccuracy & 0x800) != 0 ? 50 : 0;
                 seed = world.NextSeed();
@@ -1220,7 +1221,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
     private static int ReloadValue(XenoWorld world, BattleParticipant participant)
     {
         var actor = participant.Character; int slot = participant.Slot;
-        int score = slot < 3 && participant.Mounted ? GearAgility(participant) : actor.Agility;
+        int score = slot < 3 && participant.Mounted ? GearAgility(participant) : actor.CombatAgility;
         if (slot < 3) score = unchecked(score - participant.ActionModifier);
         score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
         if (score > 165) score = 160;
