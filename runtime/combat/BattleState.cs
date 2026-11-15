@@ -402,18 +402,18 @@ public sealed class BattleState
     internal void FieldEscort(XenoWorld world,CharacterState first,CharacterState second)
     {
         var leader=world.PartyRecord(0) ?? throw new InvalidOperationException("A guest-Gear formation needs a member in party slot 0.");
-        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) _participants[slot].Character.EndEncounter();
+        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) throw new InvalidOperationException("An escort formation must select its final party before admitting fighters.");
         _participants[0]=new(world.Roster,0,leader,true);
         _participants[1]=new(1);_participants[1].SetGuest(first);
         _participants[2]=new(2);_participants[2].SetGuest(second);
     }
 
-    internal BattleState(XenoWorld world)
+    internal BattleState(XenoWorld world, bool fieldParty = true)
     {
         AbilityTargets = new(world);
         for (int slot = 0; slot < SlotCount; slot++)
         {
-            _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
+            _participants[slot] = slot < 3 && fieldParty ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
             Damage[slot].Type = -1;
         }
     }

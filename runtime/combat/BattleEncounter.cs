@@ -84,7 +84,9 @@ public sealed partial class BattleEncounter
         var rewards=BattleRewards.Import(results);
         // 801e4048 (battle setup stage 1, 801e5840(1) from 800b7a54): 8005941c = 0.
         world.BattleCounter=0;
-        State=world.BeginBattle();State.Controls.MarkerColors=markerColors;State.Rewards=rewards;State.Navigation.Order=State.Priority.Entries;
+        // Escort formations select their final leader and guests before any party admission effects.
+        bool escort=source.TryGetProperty("escort",out var escortSource);
+        State=world.BeginBattle(fieldParty: !escort);State.Controls.MarkerColors=markerColors;State.Rewards=rewards;State.Navigation.Order=State.Priority.Entries;
         try
         {
             var positions=source.GetProperty("positions");var routes=source.GetProperty("routes");var accessible=source.GetProperty("accessible");
@@ -123,7 +125,6 @@ public sealed partial class BattleEncounter
                     }
                 }
             }
-            bool escort=source.TryGetProperty("escort",out var escortSource);
             if (escort)
             {
                 var slots=escortSource.GetProperty("slots");int character=escortSource.GetProperty("character").GetInt32(),gear=escortSource.GetProperty("gear").GetInt32();

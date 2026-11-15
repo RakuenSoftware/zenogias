@@ -60,12 +60,12 @@ public sealed partial class XenoWorld
     private static int[] NewAmmunitionCounters() { var counters=new int[96];Array.Fill(counters,100);return counters; }
     public BattleState? Battle { get; private set; }
 
-    public BattleState BeginBattle()
+    public BattleState BeginBattle(bool fieldParty = true)
     {
         if (Battle != null) throw new InvalidOperationException("An encounter is already active.");
         // 80019acc -> 80019560: the battle module's BSS (800c3a70..800d39f0) is zeroed before the overlay runs.
         AbilityTargetMask = 0;
-        Battle = new(this); return Battle;
+        Battle = new(this, fieldParty); return Battle;
     }
 
     /// <summary>The fighter in a battle slot. The battle loader (801e53dc) tests each of the three party slots
