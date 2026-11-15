@@ -196,7 +196,7 @@ public sealed partial class RouteBattlePlayer
             int best = -1;
             for (int ability = 0; ability < techniques.Length; ability++)
                 if (techniques[ability] is { } damage && encounter.TechniqueAvailable(ability) &&
-                    RouteFootEtherPolicy.OpponentOnly(damage.Descriptor) && encounter.TechniqueDealsEtherDamage(ability) &&
+                    RouteFootEtherPolicy.OpponentSelectable(damage.Descriptor) && encounter.TechniqueDealsEtherDamage(ability) &&
                     RouteFootEtherPolicy.Affordable(actor.Character.Ep, damage.Cost, reserve) && _footEther.Allowed(actor.Slot, ability) &&
                     (best < 0 || damage.Cost < techniques[best]!.Value.Cost)) best = ability;
             if (best >= 0 && ((techniques[best]!.Value.Descriptor & 7) != 0 || _footEther.TryOffense(actor.Slot, state.SelectedTarget, best)))

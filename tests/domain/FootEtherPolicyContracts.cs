@@ -15,7 +15,9 @@ internal static class FootEtherPolicyContracts
         Check(!policy.EtherTurn(0) && policy.EtherTurn(0) && !policy.EtherTurn(0) && policy.EtherTurn(0), "Offense does not alternate.");
         Check(!policy.EtherTurn(1), "Cadence leaked between actors.");
         Check(RouteFootEtherPolicy.Affordable(4,2,2) && !RouteFootEtherPolicy.Affordable(3,2,2) && RouteFootEtherPolicy.Affordable(2,2,0), "Healing reserve boundary.");
-        Check(RouteFootEtherPolicy.OpponentOnly(0x1000) && RouteFootEtherPolicy.OpponentOnly(0x1001) && !RouteFootEtherPolicy.OpponentOnly(0x3000) && !RouteFootEtherPolicy.OpponentOnly(0x4000), "Offensive target sides.");
+        Check(RouteFootEtherPolicy.OpponentSelectable(0x1000) && RouteFootEtherPolicy.OpponentSelectable(0x1001) && RouteFootEtherPolicy.OpponentSelectable(0x3000) && !RouteFootEtherPolicy.OpponentSelectable(0x3001) && !RouteFootEtherPolicy.OpponentSelectable(0x2000) && !RouteFootEtherPolicy.OpponentSelectable(0x5000) && !RouteFootEtherPolicy.OpponentSelectable(0x9000) && !RouteFootEtherPolicy.OpponentSelectable(0x4000), "Offensive target sides.");
+        Check(RouteFootEtherPolicy.OpponentSelectable(0x1fff) && RouteFootEtherPolicy.OpponentSelectable(0x3080) && !RouteFootEtherPolicy.OpponentSelectable(0x3002) && !RouteFootEtherPolicy.OpponentSelectable(0x3004), "Preserve enemy-only shapes; mixed-side groups remain excluded.");
+        Check(RouteFootEtherPolicy.OpponentMask(8) && RouteFootEtherPolicy.OpponentMask(24) && !RouteFootEtherPolicy.OpponentMask(9) && !RouteFootEtherPolicy.OpponentMask(0) && !RouteFootEtherPolicy.OpponentMask(1<<11), "Committed opponent mask bounds.");
         Check(RouteFootEtherPolicy.ValidTarget(3,8) && !RouteFootEtherPolicy.ValidTarget(0,1) && !RouteFootEtherPolicy.ValidTarget(3,9) && !RouteFootEtherPolicy.ValidTarget(-1,0), "Unsafe offensive targeting.");
         using var disc = XenoDisc.OpenImage(image);
         var world = XenoNewGame.Create(disc);

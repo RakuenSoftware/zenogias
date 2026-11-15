@@ -44,8 +44,10 @@ public sealed class RouteFootEtherPolicy
     public bool Allowed(int slot, int ability) => _ineffective[slot,ability] < 2;
     public void Completed(int slot, int ability, bool positive) => _ineffective[slot,ability] = positive ? 0 : _ineffective[slot,ability] + 1;
     public static bool Affordable(long ep, int cost, int healingReserve) => cost >= 0 && ep >= cost + healingReserve;
-    public static bool ValidTarget(int target, int mask) => target is >=3 and <BattleState.SlotCount && (mask & 7) == 0 && (mask & (1 << target)) != 0;
-    public static bool OpponentOnly(int descriptor) => (descriptor & 0xf000) == 0x1000;
+    public static bool OpponentMask(int mask) => mask != 0 && (mask & ~(((1 << BattleState.SlotCount) - 1) & ~7)) == 0;
+    public static bool ValidTarget(int target, int mask) => target is >=3 and <BattleState.SlotCount && OpponentMask(mask) && (mask & (1 << target)) != 0;
+    /// <summary>Native enemy-first selectors: enemy-only, or both-side SINGLE targeting; self/revival and mixed groups cannot be offensive.</summary>
+    public static bool OpponentSelectable(int descriptor) => (descriptor & 0xf000) == 0x1000 || (descriptor & 0xf007) == 0x3000;
 
     public void Disarm() => _armedSlot = -1;
     public void Arm(int slot, int ability, int record) { _armedSlot = slot; _armedAbility = ability; _armedRecord = record; }
@@ -70,6 +72,7 @@ public sealed class RouteFootEtherPolicy
             queue.Playback.Phase == SequencePhase.Playing && queue.Playback.Current.Kind == BattleActionKind.Attack &&
             queue.Playback.Current.DamageRecord == _armedRecord)
         {
+            if (!OpponentMask(queue.Playback.Current.TargetMask)) throw new InvalidOperationException("Offensive Ether committed a non-opponent target mask.");
             _castSlot = _armedSlot; _castAbility = _armedAbility; _castMask = queue.Playback.Current.TargetMask; _cast = queue.Running; _positive = false; _armedSlot = -1;
             _castTarget = SingleTarget(_castMask); _castPeak = -1; _castVersion = _comparison.Version(_castSlot, queue.Actor!.Character);
             if (_castTarget >= 3 && _castVersion > 0 && SingleOwnedResult(encounter)) _comparison.Trial(_castSlot, _castTarget, _castAbility, _offensiveTurns[_castSlot]);
