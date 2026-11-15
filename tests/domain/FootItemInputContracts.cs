@@ -24,12 +24,12 @@ internal static class FootItemInputContracts
         state[0].Position=new Vector3(2,0,2);state[1].Position=new Vector3(3,0,6);
         world.Inventory.Categories=[new ItemStack[150]];int[] ids=[63,10,62,61,6,32];
         for(int i=0;i<ids.Length;i++)world.Inventory.Categories[0][i]=new(){Item=ids[i],Quantity=ids[i]==6?3:2};
-        void OwnTurn(long serial)
+        void OwnTurn(long serial,int actor=1)
         {
             state.Phase=BattlePhase.Player;state.Cycle.Stage=TurnStage.Active;state.Cycle.Kind=TurnKind.Command;
-            state.Cycle.Slot=1;state.Cycle.Requested=serial;state.Cycle.Completed=serial-1;
+            state.Cycle.Slot=actor;state.Cycle.Requested=serial;state.Cycle.Completed=serial-1;
             state.Controls.TurnSeen=serial;state.Controls.Menu=1;state.Controls.Ready=true;state.Controls.ItemsEnabled=true;
-            state.Controls.Buttons=0;state.Selection.Stage=BattleSelectionStage.Idle;state.SelectedTarget=4;state.RemainingAp=6;state[1].CommandTable=0;
+            state.Controls.Buttons=0;state.Selection.Stage=BattleSelectionStage.Idle;state.SelectedTarget=4;state.RemainingAp=6;state[actor].CommandTable=0;
         }
         OwnTurn(1);var player=new RouteBattlePlayer(message=>Console.WriteLine("ITEM_INPUT "+message));
         int Pad(string? action)=>action==null?0:RouteBattlePlayer.Mask(action);
@@ -75,6 +75,31 @@ internal static class FootItemInputContracts
             else Check(fight.AdvanceTick().Succeeded,"Unreachable UI tick failed.");
         }
         Check(cancelled && fei.Ep==1 && world.Inventory.Quantity(6)==2 && state.Items.ConsumeCompleted==1,"Unreachable target consumed EP stock or confirmed wrong member.");
-        Console.WriteLine($"FOOT_ITEM_INPUT checks={checks} PASS player_item_ep=1->11 stock=3->2 next_cure_ep=9 hp=53->{healedHp} unreachable_cancel=true non_right_geometry=true unit_fixture=true");
+        // Allied support: Bart owns this real command, but only Fei has the actual learned HP cure.
+        state[1].Position=new Vector3(3,0,6);fei.Hp=50;fei.Ep=1;OwnTurn(4,0);
+        int owner=state.Cycle.Slot;long requested=state.Cycle.Requested;uint seed=world.RandomSeed;
+        Check(fight.TechniquesFor(state[1])[1] is {Record:23,Cost:2,Descriptor:0x2000} && fight.TechniqueRestoresHp(state[1],1),"Read-only ally HP metadata query failed.");
+        Check(state.Cycle.Slot==owner && state.Cycle.Requested==requested && world.RandomSeed==seed && fei.Ep==1 && bart.Hp==102,"Ally metadata query mutated command ownership/resources/RNG.");
+        Check(fight.TechniquesFor(state[4]).Length==0 && fight.TechniquesFor(state[2]).Length==0,"Nonparty/empty metadata exposed.");
+        var foreignWorld=XenoNewGame.Create(disc);var foreign=BattleEncounter.FromDisc(foreignWorld,disc,135,2);
+        Check(fight.TechniquesFor(foreign.State[0]).Length==0 && !fight.TechniqueRestoresHp(foreign.State[0],1),"Foreign encounter body metadata admitted.");
+        Check(RouteFootHealingPolicy.TrySelect(fight,1,out _,out int recipient) && recipient==1,"Bart cannot fund actual allied healer.");
+        fei.Abilities1=0xa000;Check(!RouteFootHealingPolicy.TrySelect(fight,1,out _,out _),"Unlearned allied cure funded.");fei.Abilities1=0xe000;
+        fei.Ep=2;Check(!RouteFootHealingPolicy.TrySelect(fight,1,out _,out _),"Already affordable allied cure funded.");fei.Ep=1;
+        fei.Status80=0x2000;Check(!RouteFootHealingPolicy.TrySelect(fight,1,out _,out _),"Automatic allied body funded.");fei.Status80=0;
+        state[1].CommandTable=0x20;fei.CommandsEnabled=0;
+        Check(RouteFootHealingPolicy.TrySelect(fight,1,out _,out _),"Stale allied cached command table suppressed current native permission.");
+        state[1].CommandTable=0;fei.CommandsEnabled=0x20;
+        Check(!RouteFootHealingPolicy.TrySelect(fight,1,out _,out _),"Current canonical allied Ether disable ignored.");fei.CommandsEnabled=0;
+        var selfItem=new BattleItem(0x4000,1,0x4000,0,0);
+        Check(RouteFootHealingPolicy.CanFund(selfItem,1,1,1,30,2) && !RouteFootHealingPolicy.CanFund(selfItem,0,1,1,30,2),"Self-only EP item funded another actor.");
+        player=new RouteBattlePlayer(message=>Console.WriteLine("ALLY_INPUT "+message));
+        Check(PlayCommand()==BattleProgram.PlayerItem && state.Selection.CommittedMask==2 && state.Queue.Actor==state[0],"Bart did not remain actual ordinary Item caster.");
+        Check(fei.Ep==11 && world.Inventory.Quantity(6)==1 && fei.Hp==50 && bart.Hp==102,"Allied ordinary Item failed EP debit/gain isolation.");
+        OwnTurn(5,1);
+        Check(PlayCommand()==BattleProgram.PlayerTechnique && state.Selection.Technique==1 && state.Queue.Actor==state[1] && state.Selection.CommittedMask==2,"Next Fei turn did not ordinarily cast his own learned cure.");
+        Check(fei.Ep==9 && fei.Hp==85 && world.Inventory.Quantity(6)==1 && bart.Hp==102,"Allied funded actual cure did not spend EP/restore HP.");
+        world.EndBattle();Check(fight.TechniquesFor(state[1]).Length==0 && !fight.TechniqueRestoresHp(state[1],1),"Retired encounter metadata remained exposed.");
+        Console.WriteLine($"FOOT_ITEM_INPUT checks={checks} PASS player_item_ep=1->11 stock=3->2 next_cure_ep=9 hp=53->{healedHp} unreachable_cancel=true non_right_geometry=true ally_support=actual_Bart_Item_then_Fei_Cure unit_fixture=true");
     }
 }

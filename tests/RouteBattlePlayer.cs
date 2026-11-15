@@ -227,12 +227,12 @@ public sealed partial class RouteBattlePlayer
                     index++;
                 }
             }
-            // With no direct HP recovery available, replenish only this member's otherwise usable learned HP cure.
+            // With no direct HP recovery available, replenish an actual party healer's otherwise usable learned HP cure.
             // The Item command consumes the real stock and restores EP; the next turn re-evaluates the ordinary cure.
-            if(_intent==Intent.Attack && RouteFootHealingPolicy.TrySelect(encounter,low,out int epItem))
+            if(_intent==Intent.Attack && RouteFootHealingPolicy.TrySelect(encounter,low,out int epItem,out int healer))
             {
-                _intent=Intent.HealEpItem;_wantIndex=epItem;_wantTarget=actor.Slot;Items++;
-                _log($"turn {who}: restore EP to healer slot {actor.Slot} with item #{epItem} for HP crisis slot {low}");return;
+                _intent=Intent.HealEpItem;_wantIndex=epItem;_wantTarget=healer;Items++;
+                _log($"turn {who}: restore EP to healer slot {healer} with item #{epItem} for HP crisis slot {low}");return;
             }
             if (_intent == Intent.Attack)
             {

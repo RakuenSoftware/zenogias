@@ -14,7 +14,10 @@ public sealed partial class BattleEncounter
     }
     /// <summary>The consumable's definition (item 1..47; 0 and out of range: none).</summary>
     public BattleItem ItemDefinition(int item)=>(uint)item<48?_items[item]:default;
-    public ReadOnlySpan<BattleTechnique?> Techniques => State.Cycle.Slot is >=0 and <3?_techniques[State.Cycle.Slot][State[State.Cycle.Slot].Mounted?1:0]:[];
+    public ReadOnlySpan<BattleTechnique?> Techniques => State.Cycle.Slot is >=0 and <3?TechniquesFor(State[State.Cycle.Slot]):[];
+    /// <summary>Installed command metadata for an actual own-party body, without changing current command ownership.</summary>
+    public ReadOnlySpan<BattleTechnique?> TechniquesFor(BattleParticipant actor) => ReferenceEquals(World.Battle,State) && actor.Slot is >=0 and <3 &&
+        ReferenceEquals(State[actor.Slot],actor) && actor.Filled?_techniques[actor.Slot][actor.Mounted?1:0]:[];
     public bool TechniqueAvailable(int ability)
     {
         if((uint)ability>=16 || Techniques.Length!=16 || Techniques[ability] is not { } technique)return false;
@@ -26,12 +29,17 @@ public sealed partial class BattleEncounter
     public bool TechniqueDealsEtherDamage(int ability) => TechniqueOperation(ability, damage: true);
     /// <summary>Whether the installed record restores HP, rather than merely allowing a party target.</summary>
     public bool TechniqueRestoresHp(int ability) => TechniqueOperation(ability, damage: false);
+    public bool TechniqueRestoresHp(BattleParticipant actor,int ability) => TechniqueOperation(actor,ability,damage:false);
     /// <summary>Supported original Ether status metadata that lowers normal physical accuracy (no target-state reads).</summary>
     public bool TechniqueLowersPhysicalAccuracy(int ability) => TechniqueOperation(ability, damage: false, accuracy: true);
     private bool TechniqueOperation(int ability, bool damage, bool accuracy=false)
     {
-        if ((uint)ability >= Techniques.Length || Techniques[ability] is not { } technique) return false;
-        var actor = State[State.Cycle.Slot];
+        return State.Cycle.Slot is >=0 and <3 && TechniqueOperation(State[State.Cycle.Slot],ability,damage,accuracy);
+    }
+    private bool TechniqueOperation(BattleParticipant actor,int ability,bool damage,bool accuracy=false)
+    {
+        var techniques=TechniquesFor(actor);
+        if ((uint)ability >= techniques.Length || techniques[ability] is not { } technique) return false;
         AttackProfile? profile = null;
         foreach (var candidate in _calculate[actor.Slot].Profiles ?? [])
             if (candidate.Character == -1) { profile = candidate; break; }
