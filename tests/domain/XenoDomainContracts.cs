@@ -44,6 +44,10 @@ internal static class XenoDomainContracts
         FieldVariableAliasContracts.Run();
         FieldCallStackContracts.Run();
         FieldSpriteHoldContracts.Run();
+        const string gearMetadata = "--gear-result-metadata=";
+        foreach (var argument in args.Where(static value => value.StartsWith(gearMetadata, StringComparison.Ordinal))) GearActionResultContracts.NativeMetadata(argument[gearMetadata.Length..]);
+        const string gearActionResult = "--gear-action-result=";
+        foreach (var argument in args.Where(static value => value.StartsWith(gearActionResult, StringComparison.Ordinal))) GearActionResultContracts.Run(argument[gearActionResult.Length..]);
         const string spriteHoldNative = "--field-sprite-hold-native=";
         foreach (var argument in args.Where(static value => value.StartsWith(spriteHoldNative, StringComparison.Ordinal))) FieldSpriteHoldContracts.Native(argument[spriteHoldNative.Length..]);
         const string callStackNative = "--field-call-stack-native=";
