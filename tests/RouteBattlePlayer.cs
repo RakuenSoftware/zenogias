@@ -39,7 +39,7 @@ public sealed partial class RouteBattlePlayer
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
-    private enum Intent { Attack, HealItem, HealEther, OffensiveEther, AccuracyEther, Guard, Escape }
+    private enum Intent { Attack, HealItem, HealEpItem, HealEther, OffensiveEther, AccuracyEther, Guard, Escape }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
@@ -113,7 +113,7 @@ public sealed partial class RouteBattlePlayer
         var selection = state.Selection;
         if (selection.Stage == BattleSelectionStage.List)
         {
-            if (_intent is not (Intent.HealItem or Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
+            if (_intent is not (Intent.HealItem or Intent.HealEpItem or Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther) || ++_listTries > 40) { _intent = Intent.Attack; return Press("ui_cancel"); }
             int index = selection.Scroll * 2 + selection.Cursor, delta = _wantIndex - index;
             if (delta == 0) return Press("ui_accept");
             return Press(delta >= 2 ? "ui_down" : delta == 1 ? "ui_right" : delta <= -2 ? "ui_up" : "ui_left");
@@ -127,10 +127,17 @@ public sealed partial class RouteBattlePlayer
                 if (++_targetTries > 8) { _intent = Intent.Attack; return Press("ui_cancel"); }
                 return Press("ui_right");
             }
+            if(_intent==Intent.HealEpItem)
+            {
+                int mask=(selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target;
+                if(RouteFootHealingPolicy.ExactHealerTarget(_wantTarget,selection.Target,mask))return Press("ui_accept");
+                if(++_targetTries>8){_intent=Intent.Attack;return Press("ui_cancel");}
+                return Press("ui_right");
+            }
             if (selection.Target == _wantTarget || _wantTarget < 0 || ++_targetTries > 8) return Press("ui_accept");
             return Press("ui_right");
         }
-        int goal = _intent switch { Intent.HealItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem or Intent.HealEpItem => 2, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
@@ -211,6 +218,13 @@ public sealed partial class RouteBattlePlayer
                     if (definition.Supported && (definition.Flags & 0x8000) != 0) { _intent = Intent.HealItem; _wantIndex = index; break; }
                     index++;
                 }
+            }
+            // With no direct HP recovery available, replenish only this member's otherwise usable learned HP cure.
+            // The Item command consumes the real stock and restores EP; the next turn re-evaluates the ordinary cure.
+            if(_intent==Intent.Attack && RouteFootHealingPolicy.TrySelect(encounter,low,out int epItem))
+            {
+                _intent=Intent.HealEpItem;_wantIndex=epItem;_wantTarget=actor.Slot;Items++;
+                _log($"turn {who}: restore EP to healer slot {actor.Slot} with item #{epItem} for HP crisis slot {low}");return;
             }
             if (_intent == Intent.Attack)
             {

@@ -103,6 +103,7 @@ internal static class XenoDomainContracts
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[14..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin");
         MenuCatalogSource.Image = args.Where(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal)).Select(static item => item[13..]).LastOrDefault();
+        if (args.Contains("--foot-healing-policy")) FootHealingPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-healing-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--foot-ether-policy")) FootEtherPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-ether-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--gear-player-policy")) GearPlayerPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-player-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--gear-service-player")) GearShopPlayerContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-service-player needs --disc-image=<disc1.bin>."));
