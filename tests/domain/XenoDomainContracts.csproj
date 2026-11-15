@@ -163,6 +163,7 @@
     <Compile Include="FootGuardPolicyContracts.cs" />
     <Compile Include="FootStatAdmissionContracts.cs" />
     <Compile Include="RamsusDamageParity.cs" />
+    <Compile Include="FootInputEdgeContracts.cs" />
     <Compile Include="../../runtime/combat/BattlePresentedAction.cs" />
     <Compile Include="FootStatusPolicyContracts.cs" />
     <Compile Include="../RouteFootDamageComparison.cs" />
