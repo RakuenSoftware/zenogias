@@ -162,6 +162,7 @@
     <Compile Include="../RouteFootRevivalPolicy.cs" />
     <Compile Include="../RouteTargetNavigation.cs" />
     <Compile Include="FootItemInputContracts.cs" />
+    <Compile Include="FootApAdmissionContracts.cs" />
     <Compile Include="FootRevivalPolicyContracts.cs" />
     <Compile Include="FootHealingPolicyContracts.cs" />
     <Compile Include="../RouteFootStatusPolicy.cs" />

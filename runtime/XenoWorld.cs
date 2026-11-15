@@ -159,6 +159,9 @@ public sealed partial class CharacterState(int id)
             _foldCombatBonuses = foldCombatBonuses;
             if (foldCombatBonuses)
             {
+                // Module 2 clears BSS 800c3a70..800d39f0 before every battle. The three party AP banks
+                // at 800d32a0 start empty, including mounted and final escort participants.
+                ApStock = 0;
                 // The original adds the same maximum-based grant to current resources in-place.
                 // It is retained on return (clamped to the saved maximum), rather than subtracted.
                 Hp = Math.Min(999L, unchecked((ushort)(Hp + unchecked((ushort)MaxHp) * unchecked((byte)Bonus30) / 20)));
