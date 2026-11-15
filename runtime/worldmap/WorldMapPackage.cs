@@ -62,6 +62,15 @@ public sealed class WorldMapPackage
     private readonly bool[] _passable = new bool[8 * 8];
     public WorldMapEntry[] Entries { get; private set; } = [];
     public readonly WorldMapExit[][] ExitGroups = new WorldMapExit[4][];
+    /// <summary>Original records that can hand the map to a field. Dock records keep their destination while the
+    /// ship sinks and moves; Progress and Message records describe regions rather than field transitions.</summary>
+    public IEnumerable<WorldMapExit> FieldExits()
+    {
+        for (int group = 0; group < 3; group++)
+            foreach (var exit in ExitGroups[group])
+                if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact or WorldMapExitKind.Dock)
+                    yield return exit;
+    }
     public string?[] Names { get; private set; } = [];
     /// <summary>Names that are not plain text (null in <see cref="Names"/>), with the reason.</summary>
     public readonly Dictionary<int, string> LiveNames = new();

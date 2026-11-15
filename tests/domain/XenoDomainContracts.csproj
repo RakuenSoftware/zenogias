@@ -46,6 +46,7 @@
     <Compile Include="../RouteFieldTalk.cs" />
     <Compile Include="../RouteWorldMapHeading.cs" />
     <Compile Include="WorldMapHeadingContracts.cs" />
+    <Compile Include="WorldMapExitAdmissionContracts.cs" />
     <Compile Include="FieldBoxTalkContracts.cs" />
     <Compile Include="FieldRoundTalkContracts.cs" />
     <Compile Include="SurfaceObservationContracts.cs" />

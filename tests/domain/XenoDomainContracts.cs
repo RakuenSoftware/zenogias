@@ -54,6 +54,7 @@ internal static class XenoDomainContracts
             FieldMenuOwnershipContracts.Run(argument[23..]);
         if (args.Contains("--field-box-talk")) FieldBoxTalkContracts.Run();
         if (args.Contains("--field-round-talk")) FieldRoundTalkContracts.Run(args.FirstOrDefault(a => a.StartsWith("--disc-image="))?[13..] ?? throw new ArgumentException("--field-round-talk needs --disc-image=PATH."));
+        if (args.Contains("--worldmap-exit-admission")) WorldMapExitAdmissionContracts.Run(args.FirstOrDefault(a=>a.StartsWith("--disc-image="))?[13..] ?? throw new ArgumentException("--worldmap-exit-admission needs --disc-image=PATH."));
         if (args.Contains("--worldmap-heading")) WorldMapHeadingContracts.Run(args.FirstOrDefault(a=>a.StartsWith("--disc-image="))?[13..] ?? throw new ArgumentException("--worldmap-heading needs --disc-image=PATH."));
         if (args.Contains("--field-actor-avoidance")) FieldActorAvoidanceContracts.Run();
         if (args.Contains("--field-trigger-navigation")) FieldTriggerNavigationContracts.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..]);

@@ -61,7 +61,7 @@ public sealed partial class WorldMapTasks
         _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package;
         var program = _map.Program;
-        for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
+        foreach (var exit in _map.FieldExits()) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
         if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
         foreach (var exit in WorldMapSeaObjectSet.Exits(program)) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
         _changes.Add(program.BridgeReturn);
