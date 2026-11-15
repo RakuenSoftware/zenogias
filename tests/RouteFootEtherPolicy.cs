@@ -34,7 +34,10 @@ public sealed class RouteFootEtherPolicy
         for (int i = 0; i < playback.Count; i++)
         {
             ref readonly var action = ref playback.Planned(i);
-            if (action.Owner != 0) return false;
+            // A native reaction may add a pure wait after the owned hit (e.g. original Ramsus nonstance).
+            // It contributes no result or state change. Foreign hits/draws and other control effects remain excluded.
+            if (action.Owner != 0 && action.Kind != BattleActionKind.Delay) return false;
+            if (action.Kind is not (BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate or BattleActionKind.Return or BattleActionKind.Delay)) return false;
             if (action.Kind == BattleActionKind.Attack) results++;
         }
         return results == 1;

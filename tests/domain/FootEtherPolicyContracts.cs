@@ -77,11 +77,16 @@ internal static class FootEtherPolicyContracts
             var result=new RouteFootEtherPolicy();result.Observe(fight);
             result.PreparePhysicalPlan(0,fight.State[0].Character,0xe000,5,new[]{1,1,3});return result;
         }
-        void Action(RouteFootEtherPolicy feedback,BattleProgram program,int amount,int mask=8,bool returns=true,bool reaction=false,int popupTarget=3,int secondAmount=-1)
+        void Action(RouteFootEtherPolicy feedback,BattleProgram program,int amount,int mask=8,bool returns=true,bool reaction=false,int popupTarget=3,int secondAmount=-1,int extra=0,int record=22)
         {
             feedback.EtherTurn(0);
-            var plan=new List<BattleAction>{new(BattleActionKind.Attack,DamageRecord:22,TargetMask:mask)};
+            var plan=new List<BattleAction>{new(BattleActionKind.Attack,DamageRecord:record,TargetMask:mask)};
             if(reaction)plan.Add(new(BattleActionKind.Animation){Owner=4});
+            if(extra==1)plan.Add(new(BattleActionKind.Delay,Delay:1){Owner=5});
+            if(extra==2)plan.Add(new(BattleActionKind.Attack,DamageRecord:1,TargetMask:mask){Owner=5});
+            if(extra==3)plan.Add(new(BattleActionKind.CopyEnemy){Owner=5});
+            if(extra==4)plan.Add(new(BattleActionKind.Attack,DamageRecord:1,TargetMask:mask));
+            if(extra==5)plan.Add(new(BattleActionKind.Item));
             if(returns)plan.Add(new(BattleActionKind.Return));
             var q=fight.State.Queue;q.Playback.Begin(ref plan);q.Playback.Advance();q.Actor=fight.State[0];q.Program=program;q.Running=q.Requested=++request;
             if(program==BattleProgram.PlayerTechnique)feedback.Arm(0,0,22);
@@ -94,6 +99,23 @@ internal static class FootEtherPolicyContracts
             q.Completed=request;feedback.Observe(fight);
             while(q.Playback.Phase==Wol.Engine.Combat.SequencePhase.Playing){q.Playback.Acknowledge(q.Playback.Requested);q.Playback.Advance();}
         }
+        // Original native nonstance Ramsus contributes exactly a foreign Delay after the owned record7.
+        // That harmless row must not discard two visible finisher samples versus two weak Ether samples.
+        var nativeDelay=Fresh();
+        Action(nativeDelay,BattleProgram.PlayerAttack,55,extra:1,record:7);Action(nativeDelay,BattleProgram.PlayerTechnique,5);
+        Action(nativeDelay,BattleProgram.PlayerAttack,57,extra:1,record:7);Action(nativeDelay,BattleProgram.PlayerTechnique,6);
+        check(!nativeDelay.TryOffense(0,3,0),"Native foreign Delay discarded completed physical finisher samples");
+        foreach(int extra in new[]{2,3,4,5})
+        {
+            var rejected=Fresh();
+            Action(rejected,BattleProgram.PlayerAttack,59,extra:extra);Action(rejected,BattleProgram.PlayerTechnique,5);
+            Action(rejected,BattleProgram.PlayerAttack,61,extra:extra);Action(rejected,BattleProgram.PlayerTechnique,6);
+            check(rejected.TryOffense(0,3,0),"Foreign result/state change or multiple attacks became a physical sample");
+        }
+        var mixed=Fresh();
+        Action(mixed,BattleProgram.PlayerAttack,59,mask:9,extra:1);Action(mixed,BattleProgram.PlayerTechnique,5);
+        Action(mixed,BattleProgram.PlayerAttack,61,mask:9,extra:1);Action(mixed,BattleProgram.PlayerTechnique,6);
+        check(mixed.TryOffense(0,3,0),"Mixed party/enemy physical targets became a comparison sample");
         var policy=Fresh();Action(policy,BattleProgram.PlayerAttack,95);Action(policy,BattleProgram.PlayerTechnique,1);
         check(policy.TryOffense(0,3,0),"Repeated popup observation fabricated two samples");
         Action(policy,BattleProgram.PlayerAttack,90);Action(policy,BattleProgram.PlayerTechnique,1);
