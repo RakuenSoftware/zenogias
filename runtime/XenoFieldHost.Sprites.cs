@@ -338,7 +338,7 @@ public sealed partial class XenoFieldHost
     private sealed class SpriteObjects(XenoFieldHost host) : IBattleEffectHost
     {
         private static InvalidOperationException Battle(string what) => new($"Field sprite program: {what} is a battle's (the field's sprite programs run on the kernel step).");
-        public int Random() => throw Battle("the kernel random (8003fa38) for ac");
+        public int Random() => host.KernelRandom();
         public int ActionResult(BattleEffectTask task) => throw Battle("an action result (f8)");
         public bool ComboActive => throw Battle("the Combo flag");
         public void Drew(BattleEffectTask task) { if (host._spriteActors.TryGetValue(task, out int actor)) host._spritesDrew.Add(actor); }
