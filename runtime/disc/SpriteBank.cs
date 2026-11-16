@@ -281,9 +281,8 @@ public sealed partial class SpriteBank
         }
         else
         {
-            tx = (sheet.Origin.X + (format & 14) * 32) & ~63; ty = sheet.Origin.Y & ~255;
-            // 8001d934..8001d97c wrap the page to x & 0x3ff; a sheet there comes from the actor's page table.
-            if (tx >= 1024) throw new InvalidDataException($"Sprite sheet page {(format & 14) >> 1} lies past VRAM x=1024 and its actor page table is not known.");
+            // 8001d934..8001d97c: without an actor page table the origin plus page offset wraps to ten VRAM X bits.
+            tx = ((sheet.Origin.X + (format & 14) * 32) & 0x3ff) & ~63; ty = sheet.Origin.Y & ~255;
             u = (u + ((sheet.Origin.X & 63) >> (depth == 1 ? 1 : 2))) & 255; v = (v + (sheet.Origin.Y & 255)) & 255;
             color = Colors(flags & 15, variant, sheet, reads, depth == 1 ? 256 : 16);
         }

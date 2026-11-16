@@ -35,6 +35,7 @@ internal static class XenoDomainContracts
             }
             return;
         }
+        if(args.Contains("--sprite-sheet-wrap")){SpriteSheetWrapContracts.Run(args.FirstOrDefault(a=>a.StartsWith("--sprite-sheet-bank="))?[20..]);foreach(string file in args.Where(a=>a.StartsWith("--sprite-sheet-native=")))SpriteSheetWrapContracts.Native(file[22..]);return;}
         foreach(string arg in args.Where(static a=>a.StartsWith("--status-ether-cases="))) StatusEtherContracts.Run(arg[21..]);
         if(args.Contains("--foot-status-policy"))FootStatusPolicyContracts.Run(args.FirstOrDefault(static a=>a.StartsWith("--disc-image="))?[13..]??throw new ArgumentException("--foot-status-policy needs --disc-image"));
         if(args.Contains("--foot-guard-policy"))FootGuardPolicyContracts.Run(args.FirstOrDefault(static a=>a.StartsWith("--disc-image="))?[13..]??throw new ArgumentException("--foot-guard-policy needs --disc-image"));

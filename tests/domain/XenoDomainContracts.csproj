@@ -176,6 +176,7 @@
     <Compile Include="FootApAdmissionContracts.cs" />
     <Compile Include="FootComboInputContracts.cs" />
     <Compile Include="FieldSpritePageContracts.cs" />
+    <Compile Include="SpriteSheetWrapContracts.cs" />
     <Compile Include="FootRevivalPolicyContracts.cs" />
     <Compile Include="FootHealingPolicyContracts.cs" />
     <Compile Include="../RouteFootStatusPolicy.cs" />
