@@ -11,6 +11,8 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        if(args.FirstOrDefault(a=>a.StartsWith("--field-rig-no-write=")) is {} rigArgument)
+        { using var rigDisc = new Xeno.Disc.XenoDisc(new Xeno.Disc.XenoDiscImage(rigArgument[21..])); FieldRigNoWriteContracts.Run(rigDisc,args.Single(a=>a.StartsWith("--rig-native="))[13..],args.FirstOrDefault(a=>a.StartsWith("--rig-stopped="))?[14..]); return; }
         string[] journals = args.Where(static item => item.StartsWith("--validate-input-journal=", StringComparison.Ordinal)).ToArray();
         if (journals.Length > 0)
         {

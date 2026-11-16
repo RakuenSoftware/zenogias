@@ -62,6 +62,7 @@
     <Compile Include="FieldVariableAliasContracts.cs" />
     <Compile Include="FieldCallStackContracts.cs" />
     <Compile Include="FieldSpriteHoldContracts.cs" />
+    <Compile Include="FieldRigNoWriteContracts.cs" />
     <Compile Include="GearActionResultContracts.cs" />
     <Compile Include="FieldPartySpriteBankContracts.cs" />
     <Compile Include="ResidentPicturesContracts.cs" />
