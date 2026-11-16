@@ -268,6 +268,18 @@ public partial class FieldTriggerNavigationContracts : Node
                 if (chosen != ValidateDiscOpening.AimButton(ways, -4, 0) || ValidateDiscOpening.NavWait)
                     throw new Exception("A blocked steep sideways proposal displaced the admitted preferred direction.");
                 GD.Print("FIELD_PORTAL_PAD_PASS unknown_motion_wait=1 blind_sideways_rejected=1 preferred_preserved=1");
+                // A cached lookahead may cross the first shared edge away from its midpoint (actual C100's higher terrace).
+                host.Positions[0] = new(595 << 16, 108 << 16, 604 << 16); words.Triangles[0] = 478; words.Ground = words.WalkHeight = 108;
+                var lookahead = ValidateDiscOpening.NavigateAim(mesh, host, vm, host.Positions[0], 1392, 1315, 0, out _);
+                if (lookahead is not { } crossingAim || crossingAim != (500.5, 659.5)) throw new Exception("Original175 higher-terrace lookahead counterexample changed.");
+                // Declared input to that same cached query, still in its owning triangle, before a six-unit step enters1054.
+                host.Positions[0] = new(515 << 16, 108 << 16, 645 << 16);
+                if (mesh.Layers[0].Surface(515, 645, out _) != 478) throw new Exception("Lookahead crossing fixture left its original owning triangle.");
+                chosen = ValidateDiscOpening.NavigationDirection(mesh, host, vm, host.Positions[0], ways,
+                    crossingAim.X - 515, crossingAim.Z - 645, 0);
+                if (chosen != null || !ValidateDiscOpening.NavWait) throw new Exception("A smoothed lookahead bypassed the native steep-entry guard.");
+                GD.Print("FIELD_PORTAL_PAD_PASS smoothed_lookahead_crossing_wait=1 original478_to1054=1");
+
             }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }

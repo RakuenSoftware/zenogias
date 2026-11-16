@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Xeno.Field;
 
 namespace Xeno.Tests;
@@ -1208,7 +1209,7 @@ public partial class ValidateDiscOpening : Node
     /// path's triangles. NavWait distinguishes a blocked plan from direct steering; blocked plans pause ordinary input.
     /// </summary>
     private static string NavNote = "";
-    private readonly record struct NavigationPortal(Xeno.Field.IFieldHost Host, int Actor, int From, int To, (double X, double Z) Point, (double X, double Z) Into);
+    private readonly record struct NavigationPortal(Xeno.Field.IFieldHost Host, int Actor, int From, int To, (double X, double Z) Point, (double X, double Z) Into, int[] Nodes, bool Targeted = false);
     private static NavigationPortal? _navPortal;
     /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
     private static bool NavJump;
@@ -1494,7 +1495,7 @@ public partial class ValidateDiscOpening : Node
             {
                 // Do not smooth past a recovered turn until native movement crosses its shared edge.
                 points.Add(portal); onPath.Add(path[k + 1]); changes = true;
-                if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], portal, (portalCenter.X, portalCenter.Z)); }
+                if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], portal, (portalCenter.X, portalCenter.Z), path.Skip(first).Take(13).ToArray()); }
                 NavNote += $" portal={path[k] >> 16}:{path[k] & 0xffff}->{path[k + 1] & 0xffff}";
                 break;
             }
@@ -1502,7 +1503,7 @@ public partial class ValidateDiscOpening : Node
             (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : (w.C, w.A);
             var pa = Vertex(l, a); var pb = Vertex(l, b);
             points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
-            if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], points[^1], (portalCenter.X, portalCenter.Z)); }
+            if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], points[^1], (portalCenter.X, portalCenter.Z), path.Skip(first).Take(13).ToArray()); }
         }
         if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
         NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
@@ -1541,8 +1542,8 @@ public partial class ValidateDiscOpening : Node
             double ox = -dz / length * 12, oz = dx / length * 12;
             return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
         }
-        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { _navPortal = k == 0 ? firstPortal : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
-        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { _navPortal = k == 0 ? firstPortal : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
         if (Crossing(actorStart, x, z, (into.X, into.Z), me.Y >> 16))
         { NavNote += $" centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
@@ -1602,24 +1603,30 @@ public partial class ValidateDiscOpening : Node
         }
         if (_navPortal is { } portal && ReferenceEquals(portal.Host, host) && portal.Actor == actor && portal.From >> 16 == layer)
         {
-            int current = words.Triangles[layer];
-            if (current != (portal.From & 0xffff) && current != (portal.To & 0xffff))
+            int current = layer << 16 | (ushort)words.Triangles[layer];
+            bool Owned(int node) => Array.IndexOf(portal.Nodes, node) >= 0;
+            if (!Owned(current) || portal.Targeted && current != portal.From && current != portal.To)
             { NavNote += " portal ownership advanced; pause until the next graph query"; return null; }
             if (!StepFor(selected, out var strideStep, out _))
             { NavWait = true; NavNote += " portal pad motion is not known; WAIT"; return null; }
             double px = portal.Point.X - position.X / 65536.0, pz = portal.Point.Z - position.Z / 65536.0;
             double length2 = (double)strideStep.X * strideStep.X + (double)strideStep.Z * strideStep.Z;
-            bool across = words.Triangles[layer] == (portal.To & 0xffff);
-            if (length2 > 0 && (across || (px * px + pz * pz) * 65536 * 65536 <= length2))
+            bool across = portal.Targeted && current == portal.To;
+            bool near = portal.Targeted && length2 > 0 && (px * px + pz * pz) * 65536 * 65536 <= length2;
+            bool admitted = Admitted(selected, true, out int preferredNext) && Owned(preferredNext);
+            if (near || across || !admitted)
             {
                 string? continuation = null; double score = double.MinValue;
-                double dx = portal.Into.X - position.X / 65536.0, dz = portal.Into.Z - position.Z / 65536.0;
+                double dx = near || across ? portal.Into.X - position.X / 65536.0 : aimX;
+                double dz = near || across ? portal.Into.Z - position.Z / 65536.0 : aimZ;
+                bool advance = near || across || preferredNext >= 0 && preferredNext != current;
                 foreach (var pair in ways)
                 {
                     double length = Math.Sqrt(pair.Value.X * pair.Value.X + pair.Value.Z * pair.Value.Z);
                     if (length == 0) continue;
                     double dot = (pair.Value.X * dx + pair.Value.Z * dz) / length;
-                    if (dot <= 0 || dot <= score || !Admitted(pair.Key, true, out int next) || next != portal.To) continue;
+                    if (dot <= 0 || dot <= score || !Admitted(pair.Key, true, out int next) || !Owned(next) ||
+                        advance && next == current || across && next == portal.From) continue;
                     continuation = pair.Key; score = dot;
                 }
                 if (continuation == null)
