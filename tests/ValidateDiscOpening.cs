@@ -1345,7 +1345,16 @@ public partial class ValidateDiscOpening : Node
             crossingBody.Position = new(sx, y << 16, sz);
             var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
             int direction = step.X != 0 || step.Z != 0 ? -(short)host.Ratan2(step.Z, step.X) & 0xfff : host.Actor(controlled).Direction106 & 0xfff;
-            return surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0;
+            if (surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0) return true;
+            if (!ground || (step.X == 0 && step.Z == 0)) return false;
+            // A native slide may admit the requested segment only if it still reaches that exact XZ endpoint.
+            // The typed surface body is query-local; no script entity or sprite program is copied or committed.
+            var resolvedBody = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags, Flags4 = body.Flags4,
+                Layer = l, Position = crossingBody.Position, WalkHeight = (short)y, Material = (int)Word(from) };
+            resolvedBody.Triangles[l] = (short)from;
+            var requested = step; var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+            return surface.Step(resolvedBody, ref step, direction, true, host.PartyActorsSuspended, ref edge) == 0
+                && step.X == requested.X && step.Z == requested.Z;
         }
         (double X, double Z)? AlignOrWait()
         {
@@ -1614,15 +1623,25 @@ public partial class ValidateDiscOpening : Node
                 unchecked((-(Xeno.Battling.BattlingMath.Sin(heading) * stride) >> 12) * words.ScaleZ) & ~0xfff);
             return true;
         }
-        bool Admitted(string button, bool stable, out int next)
+        bool allowSliding = false;
+        bool Admitted(string button, bool stable, out int next, out Fixed3 resolved)
         {
-            next = -1;
+            next = -1; resolved = default;
             if (!StepFor(button, out var step, out int heading)) return false;
             if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
             var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
-                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Triangles = (short[])words.Triangles.Clone() };
-            if (surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended) != 0 ||
-                surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _) != 0) return false;
+                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Material = words.Material, Triangles = (short[])words.Triangles.Clone() };
+            if (surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended) != 0)
+            {
+                if (!allowSliding) return false;
+                var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+                var requested = step;
+                if (surface.Step(body, ref step, heading, true, host.PartyActorsSuspended, ref edge) != 0 ||
+                    (step.X == 0 && step.Z == 0) || (double)step.X * requested.X + (double)step.Z * requested.Z <= 0) return false;
+            }
+            // Geometry-query outputs only: commit neither flags nor walk height to the actor.
+            body.Velocity = resolved = step;
+            if (surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _) != 0) return false;
             next = layer << 16 | (ushort)triangle;
             uint material = surface.MaterialOf(layer, triangle);
             // 80082620 adds a down-slope motion and sets the stand bit: a grounded pad does not control a steep surface.
@@ -1638,23 +1657,36 @@ public partial class ValidateDiscOpening : Node
             { NavWait = true; NavNote += " portal pad motion is not known; WAIT"; return null; }
             double px = portal.Point.X - position.X / 65536.0, pz = portal.Point.Z - position.Z / 65536.0;
             double length2 = (double)strideStep.X * strideStep.X + (double)strideStep.Z * strideStep.Z;
+            // Native 80082bb8 starts the requested walk animation after its current-velocity step;
+            // the sprite VM later supplies speed. This issues an ordinary pad only, not a crossing proof.
+            if (length2 == 0 && current == portal.From)
+            { NavNote += " portal animation-start pad"; return selected; }
             bool across = portal.Targeted && current == portal.To;
             bool near = portal.Targeted && length2 > 0 && (px * px + pz * pz) * 65536 * 65536 <= length2;
-            bool admitted = Admitted(selected, true, out int preferredNext) && Owned(preferredNext);
+            bool admitted = Admitted(selected, true, out int preferredNext, out _) && Owned(preferredNext);
             if (near || across || !admitted)
             {
                 string? continuation = null; double score = double.MinValue;
                 double dx = near || across ? portal.Into.X - position.X / 65536.0 : aimX;
                 double dz = near || across ? portal.Into.Z - position.Z / 65536.0 : aimZ;
-                bool advance = near || across || preferredNext >= 0 && preferredNext != current;
-                foreach (var pair in ways)
+                bool advance = near || across || preferredNext >= 0 && Owned(preferredNext) && preferredNext != current;
+                // Keep every existing strictly admitted direction unchanged. Native wall sliding repairs only
+                // the case where the original finite-pad search found no owned continuation.
+                for (int pass = 0; pass < 2 && continuation == null; pass++)
                 {
-                    double length = Math.Sqrt(pair.Value.X * pair.Value.X + pair.Value.Z * pair.Value.Z);
-                    if (length == 0) continue;
-                    double dot = (pair.Value.X * dx + pair.Value.Z * dz) / length;
-                    if (dot <= 0 || dot <= score || !Admitted(pair.Key, true, out int next) || !Owned(next) ||
-                        advance && next == current || across && next == portal.From) continue;
-                    continuation = pair.Key; score = dot;
+                    allowSliding = pass != 0;
+                    foreach (var pair in ways)
+                    {
+                        if (!Admitted(pair.Key, true, out int next, out var resolved)) continue;
+                        double rx = pass == 0 || resolved == default ? pair.Value.X : resolved.X;
+                        double rz = pass == 0 || resolved == default ? pair.Value.Z : resolved.Z;
+                        double length = Math.Sqrt(rx * rx + rz * rz);
+                        if (length == 0) continue;
+                        double dot = (rx * dx + rz * dz) / length;
+                        if (dot <= 0 || dot <= score || !Owned(next) ||
+                            advance && next == current || across && next == portal.From) continue;
+                        continuation = pair.Key; score = dot;
+                    }
                 }
                 if (continuation == null)
                 {
@@ -1668,10 +1700,10 @@ public partial class ValidateDiscOpening : Node
         {
             int side = (stuck / 240) % 2 == 1 ? 1 : -1;
             string? detour = AimButton(ways, -aimZ * side + aimX * 0.2, aimX * side + aimZ * 0.2);
-            if (detour != null && Admitted(detour, true, out _)) { selected = detour; NavNote += $" admitted-detour={detour}"; }
+            if (detour != null && Admitted(detour, true, out _, out _)) { selected = detour; NavNote += $" admitted-detour={detour}"; }
         }
         string? around = RouteFieldAvoidance.Alternative(host, vm, mesh, position, ways, selected, aimX, aimZ, targetActor, out _);
-        if (around != null && Admitted(around, true, out _)) { selected = around; NavNote += $" admitted-avoidance={around}"; }
+        if (around != null && Admitted(around, true, out _, out _)) { selected = around; NavNote += $" admitted-avoidance={around}"; }
         return selected;
     }
 

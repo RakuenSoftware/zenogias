@@ -281,6 +281,91 @@ public partial class FieldTriggerNavigationContracts : Node
                 GD.Print("FIELD_PORTAL_PAD_PASS smoothed_lookahead_crossing_wait=1 original478_to1054=1");
 
             }
+            // Actual C111's human wedge, plus the earlier strict-zero animation bootstrap found by normal Continue.
+            foreach (var fixture in new[] { (Field:196,X:-522,Y:235,Z:-953,Triangle:690,Speed:5,TargetX:786,TargetZ:-1397),
+                (Field:213,X:88,Y:0,Z:133,Triangle:42,Speed:0,TargetX:141,TargetZ:-214),
+                (Field:194,X:-278,Y:-75,Z:727,Triangle:4,Speed:0,TargetX:-560,TargetZ:800),
+                (Field:194,X:-303,Y:-75,Z:690,Triangle:4,Speed:5,TargetX:-560,TargetZ:800) })
+            {
+                var archive=FieldArchive.Load(disc,fixture.Field);var mesh=new FieldWalkmesh(archive.Walkmesh);
+                var host=new UnboundFieldHost{ControlledActor=0,Atan2=arctangent.Atan2};
+                host.Positions[0]=new(fixture.X<<16,fixture.Y<<16,fixture.Z<<16);
+                var words=host.Actor(0);words.Triangles[0]=(short)fixture.Triangle;words.Ground=words.WalkHeight=(short)fixture.Y;
+                words.Carrier=0xff;words.Height=96;words.Radius=16;words.ModelRate=0x100;words.ModelSpeed=fixture.Speed<<16;
+                words.Material=(int)mesh.Materials[mesh.Layers[0].Triangles[fixture.Triangle].Material];
+                var vm=new FieldInterpreter(new FieldScript(archive.Script),new FieldVariableBank(new ScriptVariables(),new ScriptVariables()),host);
+                vm.Entities[0].Flags0=0x04024430;vm.Entities[0].Flags4=0x04010400;vm.Entities[0].ObjectFlags=0x240;
+                var ways=new System.Collections.Generic.Dictionary<string,(double X,double Z)>();
+                foreach(var pair in new[]{("ui_up",0),("ui_up+ui_right",0x200),("ui_right",0x400),("ui_right+ui_down",0x600),
+                    ("ui_down",0x800),("ui_down+ui_left",0xa00),("ui_left",0xc00),("ui_left+ui_up",0xe00)})
+                    ways[pair.Item1]=(10*Math.Cos(pair.Item2*Math.PI/2048),-10*Math.Sin(pair.Item2*Math.PI/2048));
+                var aim=ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],fixture.TargetX,fixture.TargetZ,-1,out _);
+                if(aim==null||ValidateDiscOpening.NavWait)throw new Exception($"Original slide/idle geometry path changed: {fixture.Field} {ValidateDiscOpening.NavigationNote}");
+                var chosen=ValidateDiscOpening.NavigationDirection(mesh,host,vm,host.Positions[0],ways,aim.Value.X-fixture.X,aim.Value.Z-fixture.Z,0);
+                if(fixture.Speed>0||chosen==null||ValidateDiscOpening.NavWait)
+                {
+                    var surface=vm.WalkSurface??new Xeno.Field.FieldWalkSurface(mesh,host.Ratan2);
+                    bool positiveSlide=false;
+                    foreach(var pair in ways)
+                    {
+                        int h=(int)Math.Round(Math.Atan2(-pair.Value.Z,pair.Value.X)*2048/Math.PI)&0xfff;
+                        int speed=(words.ModelSpeed>>4<<8)/words.ModelRate;
+                        var step=new Fixed3((unchecked((Xeno.Battling.BattlingMath.Cos(h)>>2)*speed)>>6)&~0xfff,0,(unchecked(-(Xeno.Battling.BattlingMath.Sin(h)>>2)*speed)>>6)&~0xfff);
+                        var b=new Xeno.Field.FieldWalkSurface.Body{Flags0=vm.Entities[0].Flags0,Flags4=vm.Entities[0].Flags4,Layer=0,Position=host.Positions[0],WalkHeight=words.WalkHeight,Material=words.Material,Triangles=(short[])words.Triangles.Clone()};
+                        var requested=step;
+                        int strict=surface.CheckStep(b,step,h,true,false);var e=default(Xeno.Field.FieldWalkSurface.Edge);int native=surface.Step(b,ref step,h,true,false,ref e);
+                        b.Velocity=step;int surf=surface.LayerSurface(b,0,false,out _,out _,out short tri,out _);
+                        if(strict==-1&&native==0&&(step.X!=0||step.Z!=0)&&(double)step.X*requested.X+(double)step.Z*requested.Z>0)
+                        {
+                            positiveSlide=true;
+                            if(step.X==requested.X&&step.Z==requested.Z)throw new Exception("Declared native slide control unexpectedly retained exact endpoint.");
+                        }
+                        GD.Print($"FIELD_DIAG field={fixture.Field} pad={pair.Key} strict={strict} native={native} resolved={step} surf={surf} tri={tri} edge={e}");
+                    }
+                    if(fixture.Field==194&&!positiveSlide)throw new Exception("No positive native slide counterexample was exercised.");
+                    if(fixture.Field==194)GD.Print("FIELD_NATIVE_SLIDE_CONTROL_PASS strict_refused=1 native_positive_forward=1 endpoint_changed=1 no_endpoint_credit=1");
+                    if(chosen==null||ValidateDiscOpening.NavWait)throw new Exception($"Original{fixture.Field} slide/idle admission rejected: {ValidateDiscOpening.NavigationNote}");
+                }
+                GD.Print($"FIELD_SLIDE_PAD_PASS field={fixture.Field} triangle={fixture.Triangle} speed={fixture.Speed} chosen={chosen}");
+                if(fixture.Field==213&&fixture.Speed==0)
+                {
+                    foreach(int buttons in new[]{0,0x40})
+                    {
+                        host.Buttons=buttons;
+                        var a=ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],fixture.TargetX,fixture.TargetZ,-1,out _);
+                        var pad=ValidateDiscOpening.NavigationDirection(mesh,host,vm,host.Positions[0],ways,a!.Value.X-fixture.X,a.Value.Z-fixture.Z,0);
+                        if(pad==null||ValidateDiscOpening.NavWait||!ValidateDiscOpening.NavigationNote.Contains("animation-start")||words.ModelSpeed!=0)
+                            throw new Exception("Idle walk/run did not remain a zero-speed ordinary animation request.");
+                    }
+                    host.Buttons=0;
+                    foreach(string unknown in new[]{"motion","rate","material"})
+                    {
+                        var a=ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],fixture.TargetX,fixture.TargetZ,-1,out _);
+                        int oldMaterial=words.Material;
+                        if(unknown=="motion")words.Motion40=new(1,0,0);
+                        if(unknown=="rate")words.ModelRate=0;
+                        if(unknown=="material")words.Material|=0x400000;
+                        var pad=ValidateDiscOpening.NavigationDirection(mesh,host,vm,host.Positions[0],ways,a!.Value.X-fixture.X,a.Value.Z-fixture.Z,0);
+                        words.Motion40=default;words.ModelRate=0x100;words.Material=oldMaterial;
+                        if(pad!=null||!ValidateDiscOpening.NavWait)throw new Exception("Idle animation-start bypassed "+unknown+" gate.");
+                    }
+                    foreach(uint nativeMode in new uint[]{0x800,0x1000,0x40000})
+                    {
+                        var a=ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],fixture.TargetX,fixture.TargetZ,-1,out _);
+                        vm.Entities[0].Flags0|=nativeMode;
+                        var pad=ValidateDiscOpening.NavigationDirection(mesh,host,vm,host.Positions[0],ways,a!.Value.X-fixture.X,a.Value.Z-fixture.Z,0);
+                        vm.Entities[0].Flags0&=~nativeMode;
+                        if(pad!=ValidateDiscOpening.AimButton(ways,a.Value.X-fixture.X,a.Value.Z-fixture.Z)||ValidateDiscOpening.NavWait||ValidateDiscOpening.NavigationNote.Contains("animation-start"))
+                            throw new Exception("Air/jump/held mode entered the grounded animation-start query.");
+                    }
+                    ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],fixture.TargetX,fixture.TargetZ,-1,out _);
+                    GD.Print("FIELD_IDLE_START_BOUNDS_PASS walk_run_zero_unchanged=1 unknown_motion_rate_material_wait=1 air_jump_held_existing_policy=1");
+                }
+                host.Positions[0]=default;words.Triangles[0]=1;
+                chosen=ValidateDiscOpening.NavigationDirection(mesh,host,vm,host.Positions[0],ways,1,0,0);
+                if(chosen!=null)throw new Exception("Foreign cached portal ownership was bypassed.");
+                GD.Print("FIELD_SLIDE_PAD_PASS foreign_prefix_rejected=1");
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }
