@@ -546,7 +546,7 @@ public sealed partial class BattleEffectVm
         var handler = (OverlayStep ? Main[op] : KernelStepHandler(op)) ?? throw Unimplemented(task, at, op, -1);
         switch (handler(this, task, at, new Operands(task.Code, at + 1)))
         {
-            case Exit.Advance: task.Cursor = at + BattleEffectOpcodes.TableLength(op); return true;
+            case Exit.Advance: task.Cursor += BattleEffectOpcodes.TableLength(op); return true;
             case Exit.Continue: return true;
             default: return false;
         }
