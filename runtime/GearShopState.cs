@@ -377,8 +377,14 @@ public sealed class GearShopState
         }
     }
 
-    /// <summary>The list left (801d5320): back to the entry's options.</summary>
-    public void CloseList(){List=null;Question=null;}
+    /// <summary>The list left (801d5320): back to the entry's options. Tune-up's caller (801d57e4) then rebuilds the
+    /// current Gear at 801d5800/801d6150, whether the list was purchased or cancelled. Buying parts does not do this.</summary>
+    public void CloseList()
+    {
+        bool tune=List?.Tune==true;
+        List=null;Question=null;
+        if(tune && Pilot is { } pilot)Equipment.Recalculate(pilot);
+    }
 
     /// <summary>The part's flags (armour, frames, engines and Gear accessories their record word +0, Gear weapons +4) admit
     /// Gear <paramref name="gear"/> (801c527c: the flag word and 801d6c88[gear], bit gear).</summary>
