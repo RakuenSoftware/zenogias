@@ -1345,16 +1345,7 @@ public partial class ValidateDiscOpening : Node
             crossingBody.Position = new(sx, y << 16, sz);
             var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
             int direction = step.X != 0 || step.Z != 0 ? -(short)host.Ratan2(step.Z, step.X) & 0xfff : host.Actor(controlled).Direction106 & 0xfff;
-            if (surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0) return true;
-            if (!ground || (step.X == 0 && step.Z == 0)) return false;
-            // A native slide may admit the requested segment only if it still reaches that exact XZ endpoint.
-            // The typed surface body is query-local; no script entity or sprite program is copied or committed.
-            var resolvedBody = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags, Flags4 = body.Flags4,
-                Layer = l, Position = crossingBody.Position, WalkHeight = (short)y, Material = (int)Word(from) };
-            resolvedBody.Triangles[l] = (short)from;
-            var requested = step; var edge = default(Xeno.Field.FieldWalkSurface.Edge);
-            return surface.Step(resolvedBody, ref step, direction, true, host.PartyActorsSuspended, ref edge) == 0
-                && step.X == requested.X && step.Z == requested.Z;
+            return surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0;
         }
         (double X, double Z)? AlignOrWait()
         {

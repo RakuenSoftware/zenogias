@@ -366,6 +366,32 @@ public partial class FieldTriggerNavigationContracts : Node
                 if(chosen!=null)throw new Exception("Foreign cached portal ownership was bypassed.");
                 GD.Print("FIELD_SLIDE_PAD_PASS foreign_prefix_rejected=1");
             }
+            // Declared arithmetic-domain negative control: original VectorNormalS traps on these s16 squares.
+            bool originalTrap = false;
+            try { Xeno.Battling.BattlingMath.Normalize(0x8000, 0, 0x8000, out _); }
+            catch (OverflowException) { originalTrap = true; }
+            if (!originalTrap) throw new Exception("Original VectorNormalS overflow domain was widened or swallowed.");
+            GD.Print("FIELD_GRAPH_LONG_STEP_PASS original_native_overflow_trap_preserved=1");
+            // Geometry-only source fixtures around the archived C122 roof lookahead region; no live actors or world are copied.
+            {
+                var archive=FieldArchive.Load(disc,196);var mesh=new FieldWalkmesh(archive.Walkmesh);
+                foreach(var point in new[]{(X:-397,Z:458),(X:-397,Z:480),(X:-397,Z:500),(X:-400,Z:520),(X:-400,Z:540),(X:-400,Z:560)})
+                {
+                    int tri=mesh.Layers[1].Surface(point.X,point.Z,out _);
+                    if(tri<0)throw new Exception("Declared long-graph fixture is off its source layer.");
+                    int y=mesh.Layers[1].Height(tri,point.X,point.Z);
+                    var host=new UnboundFieldHost{ControlledActor=0,TriggerBlock=archive.Triggers,Atan2=arctangent.Atan2};
+                    host.SetActorLayer(0,1);host.Positions[0]=new(point.X<<16,y<<16,point.Z<<16);
+                    var words=host.Actor(0);words.Triangles[1]=(short)tri;words.Ground=words.WalkHeight=(short)y;
+                    words.Height=96;words.Radius=16;words.Carrier=0xff;words.ModelSpeed=5<<16;words.ModelRate=0x100;
+                    words.Material=(int)mesh.Materials[mesh.Layers[1].Triangles[tri].Material];
+                    var vm=new FieldInterpreter(new FieldScript(archive.Script),new FieldVariableBank(new ScriptVariables(),new ScriptVariables()),host);
+                    vm.Entities[0].Flags0=0x24430;vm.Entities[0].Flags4=0x04010400;vm.Entities[0].ObjectFlags=0x240;
+                    var aim=ValidateDiscOpening.NavigateAim(mesh,host,vm,host.Positions[0],-791,936,0,out _);
+                    if(aim==null&&!ValidateDiscOpening.NavWait)throw new Exception("Graph query returned neither admitted aim nor an owned wait.");
+                    GD.Print($"FIELD_GRAPH_LONG_STEP_PASS declared196=({point.X},{y},{point.Z}) tri={tri} no_overflow=1 owned_wait={ValidateDiscOpening.NavWait} aim={aim}");
+                }
+            }
             GD.Print("FIELD_TRIGGER_NAVIGATION_PASS failures=0"); result = 0;
         }
         catch (Exception error) { GD.PrintErr("FIELD_TRIGGER_NAVIGATION_FAIL " + error); }
