@@ -11,6 +11,7 @@ internal static class XenoDomainContracts
 {
     public static void Main(string[] args)
     {
+        if(args.FirstOrDefault(a=>a.StartsWith("--gear-charge-policy=")) is {} chargeImage) { GearPlayerPolicyContracts.RunCharge(chargeImage[21..],args.Contains("--expect-charge-cycle")); return; }
         if(args.FirstOrDefault(a=>a.StartsWith("--gear-shop-recalculation=")) is {} shopImage)
         { GearShopRecalculationContracts.Run(shopImage[26..],args.Single(a=>a.StartsWith("--gear-shop-derived-native="))[27..]); return; }
         if(args.FirstOrDefault(a=>a.StartsWith("--field-rig-no-write=")) is {} rigArgument)

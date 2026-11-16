@@ -42,4 +42,45 @@ internal static class GearPlayerPolicyContracts
   state.GearStep=1;state.GearTier=0;Check(0x19,0x10,"learned tier keeps medium Deathblow");world.EndBattle();
   Console.WriteLine($"XENO_GEAR_PLAYER_POLICY checks={checks} guided_shot_record=21 observed_zero=1 miss_ignored=1 learned_tier_unchanged=1 failed=0");
  }
+ public static void RunCharge(string image,bool expectCycle)
+ {
+  using var disc=XenoDisc.OpenImage(image);var world=XenoNewGame.Create(disc);world.Roster.SetActive([0]);var pilot=world.Roster.Get(0);world.AssignGear(pilot,0);pilot.Mounted=true;
+  var fight=BattleEncounter.FromDisc(world,disc,55,1);var state=fight.State;var actor=state[0];
+  // Explicit UNIT initial active command, not a campaign admission or a resource entitlement.
+  pilot.Gear.MaxHp=pilot.Gear.Hp=3000;pilot.Gear.MaxFuel=1500;pilot.Gear.Fuel=40;pilot.Gear.Attribute57=0;pilot.Gear.Status80|=0x8000;pilot.Status84|=0x8000;
+  pilot.Abilities2=0x1a00;actor.AttackLevel=0;state.GearTurnLevel=0;state.GearStep=0;state.GearTier=-1;state.RemainingAp=pilot.ApPerTurn;
+  state.Cycle.Slot=0;state.Cycle.Requested=state.Cycle.Completed+1;state.Cycle.Stage=TurnStage.Active;state.Phase=BattlePhase.Player;
+  state.Controls.Menu=0x10;state.Controls.Ready=true;state.Controls.TurnSeen=state.Cycle.Requested;state.Selection.Stage=BattleSelectionStage.Idle;state.SelectedTarget=3;
+  if(!expectCycle)
+  {
+   int originalCommands=actor.CommandTable,checks=0;
+   foreach((int Menu,int Fuel,bool Active,bool Disabled,int Want) test in new[]{(0x10,40,true,false,0x2000),(0x15,40,true,false,0x20),(0x12,40,true,false,0x2000),(0x10,40,true,true,0x8000),(0x10,40,false,false,0x8000),(0x10,100,true,false,0x20),(0x10,1500,false,false,0x2000),(0x19,40,true,false,0x20)})
+   {
+    state.Controls.Menu=test.Menu;pilot.Gear.Fuel=test.Fuel;pilot.Gear.Status80=test.Active?0x8000:0;actor.CommandTable=test.Disabled?originalCommands|4:originalCommands;
+    int actual=GearPlayer.Command(fight,true);if(actual!=test.Want)throw new Exception($"Charge policy menu/grey/attack control {test}: {actual:x}");checks++;
+   }
+   state.Selection.Stage=BattleSelectionStage.Targeting;if(GearPlayer.Command(fight,true)!=0x20)throw new Exception("Low-fuel policy intercepted target confirmation");checks++;
+   state.Selection.Stage=BattleSelectionStage.List;if(GearPlayer.Command(fight,true)!=0x20)throw new Exception("Low-fuel policy intercepted list confirmation");checks++;
+   actor.CommandTable=originalCommands;state.Selection.Stage=BattleSelectionStage.Idle;state.Controls.Menu=0x10;pilot.Gear.Fuel=40;pilot.Gear.Status80=0x8000;
+   Console.WriteLine($"GEAR_CHARGE_POLICY_CONTROLS_PASS checks={checks} grey_retained=1 full_booster_on_retained=1 normal_attack_retained=1 target_list_priority=1");
+  }
+  int charges=0,off=0;bool release=false,attack=false;long lastTurn=-1;
+  Console.WriteLine("EXPLICIT_CHARGE_UNIT assumptions=disc55.1 soloFei mountedGear0 activeTurn lowFuel40 MaxFuel1500 level0 boosterOn attr57zero noCampaignCards=1 noPostSetupWrites=1");
+  for(int tick=0;tick<30000;tick++)
+  {
+   if(fight.PlayerCanAct)
+   {
+    if(state.Cycle.Requested!=lastTurn){lastTurn=state.Cycle.Requested;Console.WriteLine($"CHARGE_UNIT_TURN tick={tick} turn={lastTurn} menu={state.Controls.Menu:x} fuel={pilot.Gear.Fuel} booster={(pilot.Gear.Status80&0x8000)!=0} level={actor.AttackLevel}");
+     if(charges>=4){if(expectCycle && pilot.Gear.Fuel==40 && (pilot.Gear.Status80&0x8000)!=0){Console.WriteLine("GEAR_CHARGE_FIXED_POINT_REPRO charges=4 native_order_charge30_then_booster30=1");world.EndBattle();return;}throw new Exception("Repeated low-fuel Charge cycle did not recover");}}
+    if(release){fight.SetButtons(0);release=false;}
+    else{int menu=state.Controls.Menu;int input=GearPlayer.Command(fight,booster:true);bool accepted=fight.SetButtons(input);release=true;if(accepted&&input==0x20 && menu==0x12){charges++;Console.WriteLine($"CHARGE_UNIT_CHARGED tick={tick} fuel={pilot.Gear.Fuel} count={charges}");}if(accepted&&input==0x20&&menu==0x15){off++;Console.WriteLine($"CHARGE_UNIT_BOOSTER tick={tick} active={(pilot.Gear.Status80&0x8000)!=0}");}}
+   }
+   var advanced=fight.AdvanceTick();if(!advanced.Succeeded)throw new Exception(advanced.Error);
+   var playback=state.Queue.Playback;if(playback.AwaitingPlayback){attack|=state.Queue.Actor?.Slot==0 && playback.Current.Kind==BattleActionKind.Attack;if(!fight.CompletePlayback(playback.Requested))throw new Exception("Charge UNIT playback receipt rejected");}
+   if(attack){if(expectCycle)throw new Exception("Old policy did not reproduce permanent Charge cycle");if(off!=1 || charges<1)throw new Exception("Policy attacked without ordinary Booster OFF/Charge");Console.WriteLine($"GEAR_CHARGE_RECOVERY_PASS tick={tick} off={off} charges={charges} fuel={pilot.Gear.Fuel} active={(pilot.Gear.Status80&0x8000)!=0}");world.EndBattle();return;}
+   if(state.Phase is BattlePhase.Defeat or BattlePhase.Victory)throw new Exception("Charge UNIT ended actual encounter before qualification");
+  }
+  throw new Exception("Charge UNIT reached bound without recovery or repeated-cycle proof");
+ }
+
 }

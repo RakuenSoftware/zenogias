@@ -66,7 +66,13 @@ public static class GearPlayer
         if(booster && (pilot.Gear.Status80&0x8000)==0 && fuel*2>=pilot.Gear.MaxFuel && (controls.BoosterCommand || controls.AttackCommand && encounter.RingTarget(0)==0x15))return controls.BoosterCommand?0x20:0x2000;
         Xeno.Combat.BattleParticipant? enemy=null;for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
         if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
-        if(fuel<table[0].Fuel+table[3].Fuel && (controls.GuardCommand || !controls.AttackCommand || encounter.RingTarget(2)==0x12))return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
+        if(fuel<table[0].Fuel+table[3].Fuel && (controls.GuardCommand || !controls.AttackCommand || encounter.RingTarget(2)==0x12))
+        {
+            // Stop an offered, active Booster before Charge: its turn-end fee can consume the whole refill.
+            // Follow the visible ring, retaining Charge when Booster is greyed or right cannot leave this page.
+            if((pilot.Gear.Status80&0x8000)!=0 && (controls.BoosterCommand || (actor.CommandTable&4)==0 && encounter.RingTarget(0)!=controls.Menu))return controls.BoosterCommand?0x20:0x2000;
+            return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
+        }
         return controls.AttackCommand?0x20:0x2000;
     }
 }
