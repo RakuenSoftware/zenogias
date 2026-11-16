@@ -282,6 +282,16 @@ public partial class ValidateDiscOpening : Node
                     await Step(loop, 4);
                     GD.Print($"DISC_OPENING startup_disc_prompt current={loop.DiscNumber} required={loop.RequiredDisc}");
                     await Capture("startup-disc-prompt");
+                    if (continueSlot > 0 && untilDiscChange > 0 && loop.RequiredDisc == untilDiscChange)
+                    {
+                        // A reload checks the saved disc word before the restored field can run. It has no
+                        // newly written save; the campaign endpoint below still requires that separate receipt.
+                        if (!loop.DiscLoadScreenOpen || !loop.DiscMenuOpen || loop.DiscNumber == untilDiscChange || loop.Failure != "" || skips.Length > 0 || routeIndexStart != route.Count)
+                            throw new InvalidOperationException("The startup disc boundary needs a completed reload-only route and an unconfirmed native Continue prompt.");
+                        GD.Print($"DISC_OPENING startup_disc_boundary continued_slot={continueSlot} current={loop.DiscNumber} required={loop.RequiredDisc} insertion=unconfirmed route_step={routeIndexStart} reload_only=1");
+                        GetTree().Quit(0);
+                        return;
+                    }
                     await Tap(loop, "ui_accept");
                     continue;
                 }
