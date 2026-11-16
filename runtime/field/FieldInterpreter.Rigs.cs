@@ -54,7 +54,11 @@ public sealed partial class FieldInterpreter
         Register(0x1af, static vm =>
         {
             int flags = vm.U8(0xc);
-            var frame = vm.Host.RigRecordFrame(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40));
+            // 8008800c clears the stack matrix's translation, but does not initialise its rotation. Unlike the
+            // actor attachment's existing whole matrix, an unwritten FEAF frame has no known rotation to transform
+            // these observable result variables with. Keep that unsupported case strict rather than inventing one.
+            var frame = vm.Host.RigRecordFrameIfWritten(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40))
+                ?? throw vm.Error("fe af: 801e72cc left the caller's stack rotation unwritten; its result variables have no known frame.");
             var point = PsxGte.RotTransShort(frame, vm.Operand(6, flags, 0x20), vm.Operand(8, flags, 0x10), vm.Operand(10, flags, 0x08));
             vm.Set(vm.U16(0xd), point.X); vm.Set(vm.U16(0xf), point.Y); vm.Set(vm.U16(0x11), point.Z);
             vm.Advance(0x13);

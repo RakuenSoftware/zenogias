@@ -53,6 +53,7 @@ public sealed partial class XenoFieldHost
     }
 
     public Xeno.Field.GteMatrix RigRecordFrame(int slot, int record) => GearRigs.RecordFrame(slot, record);
+    public Xeno.Field.GteMatrix? RigRecordFrameIfWritten(int slot, int record) => GearRigs.RecordFrameIfWritten(slot, record);
 
     /// <summary>The bound slots for reports: slot, actor, controller.</summary>
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots => GearRigs.Slots;

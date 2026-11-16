@@ -273,6 +273,8 @@ public interface IFieldHost
     /// <summary>801e72cc(matrix, slot, record): the world frame of rig slot <paramref name="slot"/>'s skeleton record
     /// (record 0: the root's drawing matrix +0c; record n: CompMatrix 8004931c of it with record n's +2c).</summary>
     GteMatrix RigRecordFrame(int slot, int record) => throw new System.InvalidOperationException($"This field host has no rig frames (801e72cc slot {slot} record {record}).");
+    /// <summary>801e72cc's output write, or null when the controller is absent and the caller's matrix is unwritten.</summary>
+    GteMatrix? RigRecordFrameIfWritten(int slot, int record) => RigRecordFrame(slot, record);
     /// <summary>801e8030: the slot's Gear (801e8670[slot]) is freed.</summary>
     void RemoveRig(int slot);
     /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>

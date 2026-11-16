@@ -18,6 +18,8 @@ public interface IFieldParticleSource
     GteMatrix WholeMatrix(int actor);
     /// <summary>801e72cc: the world frame of rig slot <paramref name="slot"/>'s skeleton record <paramref name="record"/>.</summary>
     GteMatrix RigRecordFrame(int slot, int record);
+    /// <summary>801e72cc's matrix write; null means the caller's stack rotation remains unwritten.</summary>
+    GteMatrix? RigRecordFrameIfWritten(int slot, int record) => RigRecordFrame(slot, record);
 }
 
 /// <summary>The words of one frame's particle pass besides the groups: the view matrix 800afa64 (copied at 800a96b4), the
@@ -40,6 +42,9 @@ public struct FieldParticlePacket
 /// </summary>
 public sealed class FieldParticle
 {
+    /// <summary>A stopped Life=1 particle whose birth met an empty rig. Its native stack rotation, hence spatial words,
+    /// are unknown. It still completes the ordinary birth/life/group schedule, but must never become drawable.</summary>
+    public bool RetiringUnwrittenFrame { get; internal set; }
     public ushort Live, Birth, Life;
     public short Angle;
     public int X, Y, Z, Vx, Vy, Vz, Gx, Gy, Gz;
@@ -214,6 +219,7 @@ public sealed class FieldParticleGroups
     /// end; gravity, size, colour and their changes from the bank.</summary>
     private void Born(IFieldParticleSource source, FieldParticleBank b, FieldParticle p, ref int spacing, in FieldParticleView view)
     {
+        p.RetiringUnwrittenFrame = false;
         p.Live = 1;
         p.Birth = (ushort)(b.StartDelay + spacing); spacing += (ushort)b.StartDelay;
         p.Life = (ushort)b.EndDelay;
@@ -261,7 +267,23 @@ public sealed class FieldParticleGroups
             }
             else
             {
-                frame = space == 1 ? source.RigRecordFrame(b.Rig, b.Bone) : source.WholeMatrix(b.Actor);
+                if (space == 1)
+                {
+                    // 800a9f64 clears only the stack translation; 801e72cc may leave its rotation unwritten.
+                    // Native Stop(1) preserves Birth but sets Life=1 and emission=0. Such a pending birth never
+                    // draws: after it finishes, 800aa634 skips Draw and the next alive pass retires it. Native
+                    // sentinel rotations change its spatial words, but not any packet, RNG or lifetime result.
+                    if (source.RigRecordFrameIfWritten(b.Rig, b.Bone) is not { } written)
+                    {
+                        if (p.Life != 1 || b.EmissionTicks != 0)
+                            throw new InvalidOperationException($"800a9f18: group {group} owner {Owner[group]} bank {bank} particle {index} rig {b.Rig} bone {b.Bone} birth 1 life {p.Life} emission {b.EmissionTicks}: 801e72cc left an observable stack rotation unwritten.");
+                        b.Word50 = 0x1000;
+                        p.RetiringUnwrittenFrame = true;
+                        return; // the native birth pass does not decrement Life or draw
+                    }
+                    frame = written;
+                }
+                else frame = source.WholeMatrix(b.Actor);
                 (ox, oy, oz) = PsxGte.RotTrans(frame, b.StartX, b.StartY, b.StartZ);
                 b.Word50 = 0x1000;
             }
@@ -285,9 +307,17 @@ public sealed class FieldParticleGroups
             else { p.X = unchecked(ox + x) << 12; p.Y = unchecked(oy + y) << 12; p.Z = unchecked(oz + z) << 12; }
             return;
         }
-        p.Vx = unchecked(p.Vx + p.Gx); p.Vy = unchecked(p.Vy + p.Gy); p.Vz = unchecked(p.Vz + p.Gz);
+        if (p.RetiringUnwrittenFrame)
+        {
+            if (p.Life != 1 || b.EmissionTicks != 0)
+                throw new InvalidOperationException("800a9f18: an unwritten retiring particle cannot become observable.");
+        }
+        else
+        {
+            p.Vx = unchecked(p.Vx + p.Gx); p.Vy = unchecked(p.Vy + p.Gy); p.Vz = unchecked(p.Vz + p.Gz);
+        }
         p.Width += p.WidthDelta; p.Height += p.HeightDelta; p.Depth += p.DepthDelta;
-        p.X = unchecked(p.X + p.Vx); p.Y = unchecked(p.Y + p.Vy); p.Z = unchecked(p.Z + p.Vz);
+        if (!p.RetiringUnwrittenFrame) { p.X = unchecked(p.X + p.Vx); p.Y = unchecked(p.Y + p.Vy); p.Z = unchecked(p.Z + p.Vz); }
         p.R = Step(p.R, (sbyte)p.RedDelta); p.G = Step(p.G, (sbyte)p.GreenDelta); p.B = Step(p.B, (sbyte)p.BlueDelta);
         if (p.Life != 1) Draw(p, b, view, group, bank, index);
         if (--p.Life == 0) p.Live = 0;
