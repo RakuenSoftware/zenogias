@@ -859,14 +859,25 @@ public partial class ValidateDiscOpening : Node
                         // the menu (handled above when it opens): it did not, so the player walks up and talks again. On the
                         // world map the menu button opens the menu, where Save is listed.
                         if (held != null) { Press(held, false); held = null; }
-                        if (++saveTries > 6) throw new InvalidOperationException($"Route save {saves + 1}: the menu with Save did not open in field {field}.");
-                        if (view != null) { routeIndex--; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING save point talk again field={field} tick={tick}"); }
+                        if (view != null)
+                        {
+                            if (routeIndex > 0 && RouteFieldInteraction.CanRetrySavePoint(route[routeIndex - 1], field))
+                            {
+                                if (++saveTries > 6) throw new InvalidOperationException($"Route save {saves + 1}: the menu with Save did not open in field {field}.");
+                                routeIndex--; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0;
+                                GD.Print($"DISC_OPENING save point talk again field={field} tick={tick}");
+                                continue;
+                            }
+                            // An automatic story Save keeps its point while original scripts raise the menu.
+                            // Fall through to the ordinary input/frame path; no retry can own a retired Pass.
+                        }
                         else
                         {
+                            if (++saveTries > 6) throw new InvalidOperationException($"Route save {saves + 1}: the menu with Save did not open in field {field}.");
                             await Tap(loop, "battle_medium");
                             for (int frame = 0; frame < 120 && !loop.MainMenu.IsOpen; frame++) await Step(loop);
+                            continue;
                         }
-                        continue;
                     }
                     else if (route[routeIndex].Field == field && located)
                     {

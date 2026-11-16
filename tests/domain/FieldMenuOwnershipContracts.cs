@@ -11,6 +11,25 @@ internal static class FieldMenuOwnershipContracts
     public static void Run(string image)
     {
         using var disc = XenoDisc.OpenImage(image);
+        // The current Save may be raised by the story after a preceding field Pass. It must
+        // stay current during the gap before native FE99/FE55, without consuming retry budget.
+        var story = new (int Field,int X,int Z,bool Talk)[] { (91,int.MaxValue-1,0,false),(92,int.MaxValue,0,false) };
+        int point=1;
+        for(int frame=0;frame<20;frame++)
+            if(point>0 && RouteFieldInteraction.CanRetrySavePoint(story[point-1],story[point].Field))point--;
+        Check(point==1,"Story Save rewound into the preceding other-field Pass.");
+        Check(!RouteFieldInteraction.CanRetrySavePoint((92,int.MaxValue-1,0,false),92),"Same-field Pass was retried as an actor.");
+        Check(!RouteFieldInteraction.CanRetrySavePoint((92,int.MaxValue-2,0,false),92),"Navigation was retried as an actor.");
+        Check(!RouteFieldInteraction.CanRetrySavePoint((92,100,200,true),92),"Numeric Talk was retried as an explicit save actor.");
+        Check(!RouteFieldInteraction.CanRetrySavePoint((91,int.MinValue+4,0,true),92),"Another field actor owned this Save retry.");
+        Check(!RouteFieldInteraction.CanRetrySavePoint((92,int.MinValue+4,0,false),92),"Noninteraction actor point owned this Save retry.");
+        Check(RouteFieldInteraction.CanRetrySavePoint((92,int.MinValue+4,0,true),92),"Same-field save actor Talk lost its retry.");
+        // Contact points use the same typed actor+Talk tuple; their separate contact metadata
+        // controls native input admission and remains unchanged by ownership selection.
+        Check(RouteFieldInteraction.CanRetrySavePoint((92,int.MinValue+255,0,true),92),"Same-field save actor Contact lost its retry.");
+        Check(RouteFieldInteraction.ShouldSaveMenu(true,1) && !RouteFieldInteraction.ShouldSaveMenu(true,0),"Story intent changed native menu capability.");
+        Console.WriteLine("FIELD_STORY_SAVE_RETRY_PASS retained_frames=20 actor_talk_contact_retry=1 native_capability_gate_unchanged=1");
+
         // The actual original callers raise equipment menus without enabling Save. A pending save route
         // used to treat each as the save point, then fail because File selected Copy instead of Save.
         EquipmentCase(disc, 130, 0, 0x00e2, -1);

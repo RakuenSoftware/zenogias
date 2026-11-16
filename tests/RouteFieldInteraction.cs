@@ -16,6 +16,10 @@ internal sealed class RouteFieldInteraction
  /// <summary>Route intent cannot turn an equipment menu into a save menu. FE55 snapshots the native
  /// FE99 parameter; File lists Save only when that copied low byte is nonzero.</summary>
  public static bool ShouldSaveMenu(bool requested, int requestMode) => requested && (requestMode & 0xff) != 0;
+ // Only the actor interaction immediately before this Save belongs to its retry. Story menus
+ // arrive asynchronously; a preceding Pass/navigation point must remain retired.
+ public static bool CanRetrySavePoint((int Field,int X,int Z,bool Talk) previous,int field) =>
+  previous.Field==field && previous.Talk && previous.X<int.MinValue+256;
  public bool WaitingForPrevious { get; private set; }
  public bool Started { get; private set; }
  private bool _slotStarted,_talkStarted,_windowSeen;
