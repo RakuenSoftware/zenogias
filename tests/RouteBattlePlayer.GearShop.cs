@@ -8,17 +8,19 @@ public sealed partial class RouteBattlePlayer
 {
     /// <summary>A workshop customer using the currently displayed Gear resources. The caller sends the returned action
     /// through Input and owns every scene tick. Only full affordable fuel/HP service is accepted; equipment and partial
-    /// spending decisions stop for the route owner. Optional explicit pilot/engine and pilot/armor plans buy those upgrades before service.</summary>
+    /// spending decisions stop for the route owner. Optional explicit pilot/engine and pilot/armor and pilot/frame plans buy those upgrades before service.</summary>
     public sealed class GearShopPlayer
     {
         private readonly HashSet<int> _finished = [];
         private int _frames;
-        private readonly int _enginePilot,_targetEngine,_armorPilot,_targetArmor;
-        private bool _engineDone,_armorDone;
-        public GearShopPlayer(int pilotId=-1,int targetEngineId=0,int armorPilot=-1,int targetArmor=0)
+        private readonly int _enginePilot,_targetEngine,_armorPilot,_targetArmor,_framePilot,_targetFrame;
+        private bool _engineDone,_armorDone,_frameDone;
+        public GearShopPlayer(int pilotId=-1,int targetEngineId=0,int armorPilot=-1,int targetArmor=0,int framePilot=-1,int targetFrame=0)
         {
             if(pilotId < -1 || pilotId>=11 || pilotId>=0 && (targetEngineId<=0 || targetEngineId>=150))throw new ArgumentOutOfRangeException(nameof(targetEngineId));
             if(armorPilot < -1 || armorPilot>=11 || armorPilot>=0 && (targetArmor<=0 || targetArmor>=150))throw new ArgumentOutOfRangeException(nameof(targetArmor));
+            if(framePilot < -1 || framePilot>=11 || framePilot>=0 && (targetFrame<=0 || targetFrame>=180))throw new ArgumentOutOfRangeException(nameof(targetFrame));
+            _framePilot=framePilot;_targetFrame=targetFrame;
             _enginePilot=pilotId;_targetEngine=targetEngineId;_armorPilot=armorPilot;_targetArmor=targetArmor;
         }
         public string Decision { get; private set; } = "";
@@ -27,7 +29,7 @@ public sealed partial class RouteBattlePlayer
         private string? Upgrade(GearShopState state,GearPartKind kind,int plannedPilot,int targetItem)
         {
             var pilot=state.Pilot!;var world=state.Campaign!;
-            string part=kind==GearPartKind.Engine?"engine":"armor";
+            string part=kind==GearPartKind.Engine?"engine":kind==GearPartKind.Frame?"frame":"armor";
             if(!state.Listed().Any(p=>p.Id==plannedPilot)) { Decision=$"Planned {part} pilot {plannedPilot} is not listed by this merchant.";return null; }
             if(state.Sale!=null) { Decision=$"Planned {part} upgrade encountered an unrelated sale.";return null; }
             if(pilot.Id!=plannedPilot)
@@ -35,10 +37,11 @@ public sealed partial class RouteBattlePlayer
                 if(state.List!=null || state.Question!=null){Decision=$"Planned {part} upgrade encountered another pilot's pending transaction.";return null;}
                 return "ui_page_down";
             }
-            if(targetItem>=(kind==GearPartKind.Engine?state.Equipment.Engines.Length:state.Equipment.Armour.Length) || !state.Merchant.Stock.ToArray().Any(e=>e.Kind==kind && e.Item==targetItem) || !state.Admits(kind,targetItem,pilot.Gear.Id))
+            if(targetItem>=(kind==GearPartKind.Engine?state.Equipment.Engines.Length:kind==GearPartKind.Frame?state.Equipment.Frames.Length:state.Equipment.Armour.Length) || !state.Merchant.Stock.ToArray().Any(e=>e.Kind==kind && e.Item==targetItem) || !state.Admits(kind,targetItem,pilot.Gear.Id))
             {Decision=$"Planned {part} {targetItem} is not offered for pilot {plannedPilot}.";return null;}
             bool improves=kind==GearPartKind.Engine
                 ? state.Equipment.Engines[targetItem].Output>state.Equipment.Engines[pilot.Gear.EngineId].Output
+                : kind==GearPartKind.Frame ? state.Equipment.Frames[targetItem].MaxHp>state.Equipment.Frames[pilot.Gear.FrameId].MaxHp
                 : state.Equipment.Armour[targetItem].Defence>state.Equipment.Armour[pilot.Gear.ArmourId].Defence && state.Equipment.Armour[targetItem].EtherDefence>=state.Equipment.Armour[pilot.Gear.ArmourId].EtherDefence;
             if(!improves){Decision=$"Planned {part} {targetItem} does not improve pilot {plannedPilot}'s equipment.";return null;}
             int price=state.Price(kind,targetItem);
@@ -78,6 +81,11 @@ public sealed partial class RouteBattlePlayer
             {
                 if(state.Campaign!.Roster.TryGet(_armorPilot,out var planned) && planned.Gear.ArmourId==_targetArmor && state.Question==null)_armorDone=true;
                 else return Upgrade(state,GearPartKind.Armour,_armorPilot,_targetArmor);
+            }
+            if(_framePilot>=0 && !_frameDone)
+            {
+                if(state.Campaign!.Roster.TryGet(_framePilot,out var planned) && planned.Gear.FrameId==_targetFrame && state.Question==null)_frameDone=true;
+                else return Upgrade(state,GearPartKind.Frame,_framePilot,_targetFrame);
             }
             if (state.Question is { } question)
             {

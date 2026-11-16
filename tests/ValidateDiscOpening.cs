@@ -58,7 +58,7 @@ public partial class ValidateDiscOpening : Node
             var answers = new Queue<int>();
             var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
-            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, sellItem = 0, sellKeep = 0;
+            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, framePilot = -1, frameTarget = 0, sellItem = 0, sellKeep = 0;
             var equipmentPlan = new List<(int Character, int Row, int Item)>();
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -94,6 +94,12 @@ public partial class ValidateDiscOpening : Node
                     var plan = arg[15..].Split(':');
                     if (plan.Length != 2 || !int.TryParse(plan[0], out sellItem) || !int.TryParse(plan[1], out sellKeep) || sellItem is < 1 or > 255 || sellKeep is < 0 or > 99)
                         throw new ArgumentException("--sell-surplus=ITEM:KEEP_STOCK requires bag item1..255 and stock0..99.");
+                }
+                else if(arg.StartsWith("--gear-frame=",StringComparison.Ordinal))
+                {
+                    var plan=arg[13..].Split(':');
+                    if(plan.Length!=2 || !int.TryParse(plan[0],out framePilot) || !int.TryParse(plan[1],out frameTarget) || framePilot is <0 or >10 || frameTarget is <1 or >179)
+                        throw new ArgumentException("--gear-frame=PILOT:FRAME requires pilot0..10 and frame1..179.");
                 }
                 else if(arg.StartsWith("--gear-armor=",StringComparison.Ordinal))
                 {
@@ -640,7 +646,7 @@ public partial class ValidateDiscOpening : Node
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget, framePilot, frameTarget);
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");
