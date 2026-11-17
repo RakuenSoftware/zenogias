@@ -110,6 +110,20 @@ public sealed partial class XenoFieldHost
         // (field entity +0x0c; the field load 800713f8, the placement sync 800a0cd0 and each frame's actor update write it
         // from the position, and 80075c34 copies +0x0c..+0x28 to +0x2c..+0x48): the actor's whole y.
         task.Set16(0x84, at.Y >> 16);
+        // 80076e04 / 80076ecc..80076f0c: 8001f5bc measures the first animation's first frame at
+        // the initial 0x1000 scale, before the field's 0xc00 scale. A nonzero CLUT bank uses height 64.
+        // Retained field restoration preserves the existing actor: it reloads bank bytes without SetUpSprite.
+        if (setup.ClutBank != 0) state.Height = 0x40;
+        else
+        {
+            int animations = bank.AnimationTable, frames = bank.FrameTable;
+            int first = animations + bank.U16(animations + 2);
+            int frame = bank.U8(first + 4 + bank.U16(first + 4));
+            int index = frame != 0 ? frame - 1 : 0;
+            if (bank.U16(frames + index * 2) < index) index = 0;
+            int bounds = frames + bank.U16(frames + 2 + index * 2);
+            state.Height = (ushort)(bank.U8(bounds + 3) * 2);
+        }
         SpriteVm.StartAnimation(task, 0);                                                               // 80076f38
         SpriteVm.SetHeading(task, 0);                                                                   // 80076f44
         task.SetTravel16(0x14, actor);                                                                  // 80076f6c
