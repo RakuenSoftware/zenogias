@@ -43,7 +43,7 @@ public partial class ValidateDiscOpening : Node
             // after its N-th save step.
             // --resume-save=N separates the chronological save mark from the physical Continue slot after an overwrite.
             // --save-slot=N chooses that existing slot on the real File / Save screen; without it, use the first free slot.
-            string saveDir = "", inputFile = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
+            string saveDir = "", inputFile = "", manualUiInputFile = ""; int continueSlot = 0, resumeSave = 0, saveSlot = 0, saves = 0;
             // --end-after-route: the run ends 300 frames after its last route step (a final capture of where it stands).
             bool endAfterRoute = false; int routeDoneTick = -1;
             int untilDiscChange = 0; bool discBoundaryReached = false;
@@ -139,6 +139,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--resume-save=", StringComparison.Ordinal)) resumeSave = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--save-slot=", StringComparison.Ordinal)) saveSlot = int.Parse(arg[12..]);
                 else if (arg.StartsWith("--input-file=", StringComparison.Ordinal)) inputFile = arg[13..];
+                else if (arg.StartsWith("--manual-ui-input-file=", StringComparison.Ordinal)) manualUiInputFile = arg[23..];
                 else if (arg.StartsWith("--trace-from=", StringComparison.Ordinal)) traceFrom = int.Parse(arg[13..]);
                 else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
@@ -234,6 +235,7 @@ public partial class ValidateDiscOpening : Node
                         walk.Add((parts[0] == "none" ? null : Directions[parts[0]], count));
                     }
             }
+            if (manualUiInputFile != "" && inputFile != "" && System.IO.Path.GetFullPath(manualUiInputFile) == System.IO.Path.GetFullPath(inputFile)) throw new ArgumentException("Manual UI and field/map journals must be separate files.");
             if (untilDiscChange is < 0 or > 2) throw new ArgumentException("--until-disc-change names disc1 or2;0 disables the endpoint.");
             if (untilDiscChange > 0) endAfterRoute = true;
             if ((continueSlot > 0 || untilDiscChange > 0 || route.Exists(step => step.X == SaveStep)) && saveDir == "") throw new ArgumentException("Saves, --continue and disc-change endpoints need --save-dir (the player's own saves are never used).");
@@ -344,17 +346,52 @@ public partial class ValidateDiscOpening : Node
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
             int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
-            ulong navigationView = 0;
+            ulong navigationView = 0; bool manualUiOwned = false;
             var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
                 message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
+            var manualUiJournal = manualUiInputFile == "" ? null : new RouteBattlePlayer.InputJournal(manualUiInputFile,
+                message => GD.Print($"DISC_OPENING manual_ui_input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
             var discSavePlayer = untilDiscChange > 0 ? new DiscSavePlayer(saveSlot > 0 ? saveSlot - 1 : (int?)null, untilDiscChange) : null;
             string discSaveDescription = "";
             for (int tick = 0; tick < ticks; tick++)
             {
                 inputTick = tick;
+                // Explicit ordinary pad takeover. A drained queue holds neutral through its native menu/battle,
+                // so automatic cancel/save cannot steal inventory/shop control between appended commands.
+                bool manualUiBattle = loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField);
+                bool manualUiEligible = !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null &&
+                    !loop.SavePromptOpen && !loop.SaveSlotsWriting && !loop.DiscChangeOpen &&
+                    (manualUiBattle || IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView));
+                string? manualUiAction = null;
+                bool manualUiQueued = manualUiEligible && manualUiJournal != null && manualUiJournal.Step(out manualUiAction);
+                bool manualUiOwns = manualUiEligible && (manualUiQueued || manualUiOwned && (loop.MainMenu.IsOpen || loop.DiscMenuOpen || manualUiBattle));
+                // Release and re-press in one Godot frame can collapse an edge: reserve a full neutral handoff frame.
+                bool manualUiRelease = manualUiOwned && !manualUiOwns;
+                bool manualUiPadOwner = manualUiOwns || manualUiRelease;
+                if (manualUiOwns != manualUiOwned)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                    jumpWant = false;
+                    GD.Print($"DISC_OPENING manual_ui_owner tick={tick} field={loop.FieldId} point={routeIndex} active={manualUiOwns}");
+                    if (!manualUiOwns)
+                    {
+                        learnField = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
+                        // Re-observe the current native battle UI after manual commands rather than replay an old plan.
+                        // These are helper intent counters only; native encounter/queue/resources are untouched.
+                        if (battlePlayer is { } previous)
+                        {
+                            battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}"))
+                            { Turns = previous.Turns, Attacks = previous.Attacks, Deathblows = previous.Deathblows,
+                              Items = previous.Items, Ethers = previous.Ethers, Escapes = previous.Escapes, Ends = previous.Ends };
+                            unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}"));
+                        }
+                    }
+                    manualUiOwned = manualUiOwns;
+                }
                 // Observe native target ownership even while FE54/dialogue/menu holds the controls. Retire a
                 // finished interaction before another ambient confirm can start the same actor again.
-                if (IsInstanceValid(loop.DiscField) && routeIndex < route.Count &&
+                if (!manualUiPadOwner && IsInstanceValid(loop.DiscField) && routeIndex < route.Count &&
                     route[routeIndex].Field == loop.DiscField!.FieldId && route[routeIndex].Talk &&
                     route[routeIndex].X < int.MinValue + 256)
                 {
@@ -368,10 +405,10 @@ public partial class ValidateDiscOpening : Node
                         if (walkAway) interaction.AfterMenu(loop.DiscField.Interpreter, owner, false); else interaction.Reset();
                     }
                 }
-                else if (IsInstanceValid(loop.DiscField)) interaction.Reset();
+                else if (!manualUiPadOwner && IsInstanceValid(loop.DiscField)) interaction.Reset();
                 // The journal owns only ordinary field/map input. Battle and menu players keep their existing clocks;
                 // queued durations pause during those handoffs. The route planner pauses while manually steering; actual field visits are still observed.
-                bool inputEligible = !inBattle && battlingPlayer == null && !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null && loop.DiscBattle == null &&
+                bool inputEligible = !manualUiPadOwner && !inBattle && battlingPlayer == null && !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null && loop.DiscBattle == null &&
                     !(loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField)) && !loop.MainMenu.IsOpen && !loop.DiscMenuOpen &&
                     (IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView));
                 string? queuedAction = null;
@@ -511,16 +548,17 @@ public partial class ValidateDiscOpening : Node
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); }
-                        tap = cautiousBattles ? unreachablePlayer!.Override(encounter,battlePlayer,()=>battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction))
+                        tap = manualUiPadOwner ? manualUiAction : cautiousBattles ? unreachablePlayer!.Override(encounter,battlePlayer,()=>battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction))
                             : battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
                     }
+                    else if (manualUiPadOwner) tap = manualUiAction;
                     else { confirmAge++; tap = confirmAge % 12 < RouteBattlePlayer.Tap ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} battle formation={loop.DiscBattleFormation}");
                     if (tick % 600 == 0 && IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } tracedBattle)
                     {
                         var state = tracedBattle.State; var queue = state.Queue;
-                        GD.Print($"DISC_OPENING battle_state tick={tick} cycle={state.Cycle.Requested}/{state.Cycle.Completed} slot={state.Cycle.Slot} phase={state.Phase} ap={state.RemainingAp} queue={queue.Requested}/{queue.Running}/{queue.Completed} program={queue.Program} native_deathblows_current_turn={state.DeathblowsTriggered} input_codes=[{string.Join(",", state.InputCodes.AsSpan(0, state.InputCount).ToArray())}] playback={queue.Playback.Index}/{queue.Playback.Count} waiting={queue.Playback.AwaitingPlayback} detail=\"{loop.DiscBattle.Playback.Describe()}\"");
+                        GD.Print($"DISC_OPENING battle_state tick={tick} cycle={state.Cycle.Requested}/{state.Cycle.Completed} slot={state.Cycle.Slot} phase={state.Phase} ap={state.RemainingAp} queue={queue.Requested}/{queue.Running}/{queue.Completed} program={queue.Program} native_deathblows_current_turn={state.DeathblowsTriggered} menu={state.Controls.Menu} selection={state.Selection.Stage} can_act={tracedBattle.PlayerCanAct} input_codes=[{string.Join(",", state.InputCodes.AsSpan(0, state.InputCount).ToArray())}] playback={queue.Playback.Index}/{queue.Playback.Count} waiting={queue.Playback.AwaitingPlayback} detail=\"{loop.DiscBattle.Playback.Describe()}\"");
                     }
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
@@ -533,6 +571,16 @@ public partial class ValidateDiscOpening : Node
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} planned_deathblows={battlePlayer.Deathblows} native_deathblows_current_turn={battleOf?.State.DeathblowsTriggered ?? 0} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
                     battlePlayer = null; battleOf = null;
                     if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); throw new InvalidOperationException("The route ended in game over."); }
+                }
+                if (manualUiPadOwner)
+                {
+                    if (loop.Failure != "") throw new InvalidOperationException(loop.Failure);
+                    // Native departure and battle lifecycle observations above still run. Route interaction/save
+                    // bookkeeping below waits, including a planned save while ordinary inventory use is in progress.
+                    if (manualUiAction != held)
+                    { if (held != null) Press(held, false); if (manualUiAction != null) Press(manualUiAction, true); held = manualUiAction; }
+                    loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
+                    continue;
                 }
                 // The main menu up on the field or the map: at a save step (or the talk to the save point before it) the
                 // player saves (File / Save); a menu nothing on the route asked for is cancelled out of.
