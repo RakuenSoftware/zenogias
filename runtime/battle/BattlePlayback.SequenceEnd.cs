@@ -26,6 +26,7 @@ public sealed partial class BattlePlayback
     private int _closeStep;
     // Successful ff/fe close is performed once while the driver continues waiting for counted effects.
     private bool _sequenceClosed;
+    private bool _sequenceEndsDriver;
     private bool _closeReturned;
     private readonly List<BattleEffectTask> _falling = new();
 
@@ -92,12 +93,14 @@ public sealed partial class BattlePlayback
                     _closeStep = 0;
                     return true;
                 case 6:   // 800ba1dc (driver state 5): the stance unless hidden, the facing 800baeb8; state 0ah -> 800b8ebc
+                    _sequenceEndsDriver = true;
                     if (task != null)
                     {
                         task.Cycle = null;
                         if (!actor.Hidden) Vm.StartAnimation(task, task.S8(0xb0));
                         Face(actor.Slot);
                     }
+                    EnterFullDriverEnd(); // B8EBC header clears before 800b8f1c falls and all end waits.
                     Falls();   // 800b8f1c
                     _closeStep = 4;
                     continue;
@@ -105,8 +108,8 @@ public sealed partial class BattlePlayback
                     if (Falling()) return false;
                     _closeStep = 5;
                     continue;
-                case 5:   // 800b8f4c
-                    if (!Settled()) return false;
+                case 5:
+                    // Full caller waits pending tasks first, then performs 800b8f4c pose settlement.
                     _closeStep = 0;
                     return true;
                 default: throw new InvalidOperationException($"Action list close step {_closeStep}.");

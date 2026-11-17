@@ -25,6 +25,16 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// the targets through it (target +74, f8, bc).</summary>
     public readonly BattleEffectTask?[] Bodies = new BattleEffectTask?[BattleState.SlotCount];
     private long _receipt = -1;
+    // 800b89fc -> 800b8a50/800b8a58: a newly allocated driver starts only after two
+    // complete ordinary battle frames. The incoming record remains unbegun/unacknowledged.
+    private bool _recordBeginPending;
+    private int _driverPreludeFrames;
+    // 800c3610 belongs to a native driver, not to an individual managed queue receipt.
+    private bool _driverOpen;
+    private int _driverOwnerSlot = -1;
+    private long _previewResetSeen;
+    private bool _fullEndCountPassed;
+    private bool _fullEndEntered;
     private BattleEffectTask? _drawing;
     private bool _cycled;
     private int _delay;
@@ -171,7 +181,7 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// <summary>8b: the current action's results show (BattleDamageDisplays.Dispatch is 800bd2e4's order and type-7 rule).</summary>
     public void HitCue(BattleEffectTask task)
     {
-        var state = _encounter.State; var playback = state.Queue.Playback;
+        var state = _encounter.State;
         if (_eventDrawings.Contains(Root(task)))
         {
             // A battle event's drawing (800c360c = 1): record 0's results, which OP45 prepared (80085388 + the type byte).
@@ -184,13 +194,14 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             }
             int attacker = Array.IndexOf(Sprites, Root(task));
             // No action driver (800c3610) runs for a battle event's drawing: no total object (800bde58).
-            state.Displays.Dispatch(state, attacker, packets, HitBody, driver: playback.AwaitingPlayback); Hits++;
+            state.Displays.Dispatch(state, attacker, packets, HitBody, driver: _driverOpen); Hits++;
             return;
         }
-        if (!playback.AwaitingPlayback) throw new BattleEffectException($"Battle effect 8b on {task.Name} shows results outside an action.");
+        // 800bd3ac tests native driver pointer800c3610, not whether a managed receipt is pending.
+        // Old effects may show the retained current result record between input fragments or before a new driver opens.
         var actor = ResultActor(state, "A hit cue");
         var resultPackets = ResultPackets("A hit cue");
-        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody); Hits++;
+        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody, driver: _driverOpen); Hits++;
     }
     public int Hits { get; private set; }
 
@@ -242,11 +253,11 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     /// none) the current action's results show.</summary>
     private void GearHits()
     {
-        var state = _encounter.State; var playback = state.Queue.Playback;
-        if (_gearEvent || !playback.AwaitingPlayback) return;
+        var state = _encounter.State;
+        if (_gearEvent || !_driverOpen) return;
         var actor = ResultActor(state, "A Gear hit cue");
         var resultPackets = ResultPackets("A hit cue");
-        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody); Hits++;
+        state.Displays.Dispatch(state, actor.Slot, resultPackets, HitBody, driver: _driverOpen); Hits++;
     }
     /// <summary>800aa7dc(record): the kind byte (800c402f + record*48h) of the first action record from
     /// <paramref name="record"/> on that is not f7h, ffh read as feh. The record number is absolute (the Gear program's 3a
@@ -387,17 +398,31 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     public void Frame(BattleFrameClock? clock = null, Action? camera = null)
     {
         var state = _encounter.State; var playback = state.Queue.Playback;
+        if (state.Controls.PreviewReset != _previewResetSeen)
+        {
+            _previewResetSeen = state.Controls.PreviewReset;
+            if (_driverOpen) CancelPreviewDriver();
+        }
         if (Vm.FrameHeld) { Vm.Frame(); if (!Vm.FrameHeld) FrameAfterTasks(state, playback); return; }
         Frames++;
         if (playback.AwaitingPlayback && playback.Requested != _receipt)
         {
-            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0; _sequenceClosed = false;
+            _receipt = playback.Requested; _drawing = null; _cycled = false; _delay = 0; _travel = null; _gearAction = false; _closeStep = 0; _sequenceClosed = false; _sequenceEndsDriver = false; _fullEndCountPassed = false; _fullEndEntered = false;
+            _recordBeginPending = true;
+            // BED4C allocates/opens only when the native driver is absent. Its two preceding BE790 calls must
+            // finish through the normal frame owner, including held effects, camera and HUD.
+            _driverPreludeFrames = _driverOpen ? 0 : 2;
+            if (!_driverOpen) Camera.RestoreMode = 0; // 800b8a28, before both pre-open BE790 frames.
+        }
+        if (_recordBeginPending && _driverPreludeFrames == 0)
+        {
             // FE within an existing list continues its driver (800b9658..800b9694), retaining cast variant,
             // target set and signals; it does not run 800b89fc again.
-            if (playback.Index == 0 || playback.Current.Kind != BattleActionKind.Return) StartDriver(state);
+            if (!_driverOpen || playback.Current.Kind != BattleActionKind.Return) StartDriver(state);
             // 800b94ac: the action's defeated record ORs its mask (+172) into 800c3608.
             DefeatedPoses |= playback.Current.DefeatedMask;
             Begin(state, playback.Current);
+            _recordBeginPending = false;
         }
         ReadBodies();
         Vm.HeldButtons = state.Controls.Buttons;   // 800bec18: the battle frame reads pad 1 into 800cbb08
@@ -436,6 +461,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (Trace && _travel is { } traced && !traced.Arrived) Console.WriteLine($"TRACE frame {Frames} pos ({traced.Task.S32(0) >> 16},{traced.Task.S32(4) >> 16},{traced.Task.S32(8) >> 16}) v ({traced.Task.S32(0xc)},{traced.Task.S32(0x10)},{traced.Task.S32(0x14)}) g {traced.Task.S32(0x1c)} speed {traced.Task.S32(0x18)} anim {traced.Task.Animation} cursor 0x{traced.Task.Cursor:x} wait {traced.Task.Wait} ground {traced.Task.S16(0x84)}");
         Publish();
         _eventDrawings.RemoveWhere(task => task.Released || task.Cursor < 0);
+        if (_recordBeginPending)
+        {
+            // This point is reached only when the whole task pass has completed (including
+            // FrameHeld resumption). Count frames, not catch-up passes or incomplete warp blanks.
+            if (_driverPreludeFrames > 0) _driverPreludeFrames--;
+            return; // The following normal frame starts the record after both EndFrame calls.
+        }
         if (!playback.AwaitingPlayback || _receipt != playback.Requested || AbilityPartyHeld) return;
         bool finished = _gearAction ? Gears!.ActionEnded : _travel != null ? _travel.Arrived : _drawing == null ? _delay <= 0 : _cycled || _drawing.Cursor < 0;
         if (_drawing == null && _delay > 0) _delay--;
@@ -443,28 +475,37 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         if (_drawing != null) _drawing.Cycle = null;
         // The list's last action is followed by its ff record and the driver's end waits (800b95c8, 800b8ebc).
         bool last = playback.Index == playback.Count - 1;
+        bool selectingTarget = state.Queue.Program == BattleProgram.PlayerApproach;
         if (!_driverEnded)
         {
-            if (last && !_sequenceClosed)
+            // Target selection is the native 87A38 driver's initial travel, not an ff record or cancel.
+            // An attack fragment's ff still runs its native stance/fall handling.
+            if ((last || playback.Current.Kind == BattleActionKind.Return) && !selectingTarget && !_sequenceClosed)
             {
                 if (!CloseSequence(playback.Current.Kind)) return;
                 _sequenceClosed = true;
             }
-            // 800b8ebc -> 800b8f24..800b8f44: every final driver end waits for its allocated tasks, not just record fe.
-            // The actor's cast pose may cycle before the ability child reaches 8b. Keep the current result record and
-            // receipt owned while those effects and hit displays run; only the total object may remain (800bf720).
-            // A command-phase approach is a press fragment (800b8da4 -> 800bede8), not the full
-            // driver end 800b8ebc; an input attack's ff still has that end barrier.
-            bool pressFragment = state.Queue.Program == BattleProgram.PlayerApproach;
-            if ((last && !pressFragment || playback.Current.Kind == BattleActionKind.Return) && Vm.PendingTasks != 0) return;
-            EndDriver();
-            // 800bede8: the action's last record closes the driver and its task count.
-            // 800b8f64 -> 800be0dc: after the list's count wait the total object ends.
-            if (last) { state.Displays.EndTotal(); Vm.CloseTaskCount(); }
-            _driverEnded = true;
+            bool keepDriver = selectingTarget || state.Queue.Program == BattleProgram.PlayerAttack && !_sequenceEndsDriver;
+            bool fullEnd = playback.Current.Kind == BattleActionKind.Return || last && !keepDriver;
+            if (fullEnd)
+            {
+                EnterFullDriverEnd();
+                // 800b8f24..44 waits for counted effects BEFORE 800b8f4c's pose settlement.
+                if (!_fullEndCountPassed)
+                {
+                    if (Vm.PendingTasks != 0) return;
+                    _fullEndCountPassed = true;
+                }
+                if (!Settled()) return;
+                EndDriver();
+                state.Displays.EndTotal();
+                Vm.CloseTaskCount();
+                _driverOpen = false; _driverOwnerSlot = -1;
+                _driverEnded = true;
+            }
         }
-        // 800b8f94 -> 800ba4e0 -> 800b136c: the driver's end waits for the Gears, then gives back every Gear's bundle.
-        if (last && Gears != null && !Gears.ReleaseBundles()) return;
+        // Only an actual full driver end reaches 800ba4e0/800b136c, not a continuing input fragment.
+        if (_driverEnded && Gears != null && !Gears.ReleaseBundles()) return;
         _driverEnded = false;
         if (!_encounter.CompletePlayback(_receipt)) throw new InvalidOperationException("The drawing no longer owns this playback receipt.");
     }
@@ -493,17 +534,20 @@ public sealed partial class BattlePlayback : IBattleEffectHost
     private void StartDriver(BattleState state)
     {
         _eventRecord = false;
-        // 800bed30: the action's first record creates the driver (800c3610) and opens its task count (80059464 = 0,
+        bool newDriver = !_driverOpen;
+        var actor = DrawingActor(state, state.Queue.Playback.Current);
+        // 800bed4c: a new native action driver is allocated (800c3610) and opens its task count (80059464 = 0,
         // 800591ac = 1).
-        if (state.Queue.Playback.Index == 0)
+        if (newDriver)
         {
+            Vm.SignalRaised = false; // 800b8a68, after both pre-open frames and before BED4C.
+            DefeatedPoses &= ~(1 << actor.Slot); // 800b8a74
             Vm.OpenTaskCount();
+            _driverOpen = true;
+            _driverOwnerSlot = (state.Queue.Actor ?? throw new InvalidOperationException("A native driver has no actor.")).Slot;
             // BED80 initializes 360c before the first record. FE itself continues the preceding consumed row.
             if (state.Queue.Playback.Current.Kind != BattleActionKind.Return) _resultRow = -1;
         }
-        Camera.RestoreMode = 0; Vm.SignalRaised = false; PreparedVariant = 0;   // 800b8ab0: 800c3df0 = 0
-        var actor = DrawingActor(state, state.Queue.Playback.Current);
-        DefeatedPoses &= ~(1 << actor.Slot);   // 800b8a74
         // 800bf3e8: the action's targets (record +14e) in slot order, each aimed at the actor (+74), the actor at the first.
         ReadBodies();
         Vm.Targets.Clear();
@@ -512,12 +556,13 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         for (int slot = 0; slot < Bodies.Length; slot++) if ((mask >> slot & 1) != 0 && Bodies[slot] is { } target) { if (actorBody != null) target.Target = actorBody; Vm.Targets.Add(target); }
         if (Vm.Targets.Count == 0 && actorBody != null) Vm.Targets.Add(actorBody);
         if (actorBody != null) { actorBody.Target = Vm.Targets[0]; Vm.Actor = actorBody; }
+        if (newDriver) PreparedVariant = 0; // 800b8ab0, after the new driver's BF3E8 target binding.
         if (actor.Mounted && Gears != null)
         {
             // 800b8c08..800b8c2c, a mounted actor: the attack bundle retires (800b8d04), the Gear bank becomes the effect
             // bank (800bfba0), and the Gear runs animation 1ah at once (800bee2c -> 800aa320: its 04 loads the Gear's attack
             // bundle unless one is loaded). A return (record fe) continues the command and starts no driver.
-            if (state.Queue.Playback.Current.Kind != BattleActionKind.Return)
+            if (newDriver && state.Queue.Playback.Current.Kind != BattleActionKind.Return)
             {
                 RetireEventGearAction();
                 var current = state.Queue.Playback.Current;
@@ -533,6 +578,28 @@ public sealed partial class BattlePlayback : IBattleEffectHost
             if (_bundleSlot != actor.Slot) { FreeBundle(); _bundleSlot = actor.Slot; }
         }
         else if (!Vm.VoiceLoaded) { LoadVoiceBank?.Invoke(); Vm.VoiceLoaded = true; }
+    }
+
+    /// <summary>80081c1c/80083a60 -> 800b8da4: full-AP target-selection cancel, not ff or FE.
+    /// PreviewReset is raised only by that ordinary input path. No falls/count barrier/full teardown runs.</summary>
+    private void CancelPreviewDriver()
+    {
+        var state = _encounter.State;
+        if ((uint)_driverOwnerSlot >= (uint)Bodies.Length || Bodies[_driverOwnerSlot] is not { } task)
+            throw new BattleEffectException("800b8da4: the current native driver's sprite is missing.");
+        int slot = task.Slot; // +a8>>30 | (+ac&3)<<2, exactly the native encoded record index.
+        if (state[slot].Mounted)
+            // BEE2C forwards its literal a1=0 mask unchanged to AA320; it is not self-target or AA454.
+            (Gears ?? throw new BattleEffectException("800b8da4: no Gear interpreter owns the mounted cancel.")).StartAction(slot, 0x1f, 0);
+        else
+        {
+            var (x, z) = Home(slot);
+            task.Set32(0, x << 16); task.Set32(8, z << 16);
+            Vm.Ground(task); task.Set32(4, task.S16(0x84) << 16);
+            Vm.StartAnimation(task, task.S8(0xb0)); task.Cycle = null;
+        }
+        Vm.CloseTaskCount();
+        _driverOpen = false; _driverOwnerSlot = -1;
     }
 
     /// <summary>800b9a0c: as a party attack starts, the loaded bundle's sound set is registered once (800bf354; its wds
@@ -555,11 +622,19 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         _bundleSet = null; _bundleSlot = -1;
     }
 
-    /// <summary>800b8ebc: the signal 800c3624 and the voice bank flag 800c3622 clear, the bundle is freed (800b8d7c ->
-    /// 800b8d04) and the camera's restore mode becomes 1.</summary>
+    /// <summary>800b8ebc entry (800b8ee0..800b8ef4): clear the header once before falls/count/pose waits.
+    /// A child may raise a new signal while those frames run; the later cleanup must not clear it again.</summary>
+    private void EnterFullDriverEnd()
+    {
+        if (_fullEndEntered) return;
+        _fullEndEntered = true;
+        Vm.SignalRaised = false; PreparedVariant = 0; Vm.VoiceLoaded = false;
+    }
+
+    /// <summary>800b8f50 onward: after the native falls/count/pose waits, free the bundle (800b8d7c ->800b8d04)
+    /// and restore camera mode1. The entry header is already owned by EnterFullDriverEnd.</summary>
     private void EndDriver()
     {
-        Vm.SignalRaised = false; Vm.VoiceLoaded = false; PreparedVariant = 0;   // 800b8ee8: 800c3df0 = 0
         FreeBundle();
         // 800b8f9c..800b8fbc: a ducked battle music (800c35d4) returns to 7fh over 50h ticks (8003a89c).
         if (Vm.MusicDucked) { MusicFade?.Invoke(0x7f, 0x50); Vm.MusicDucked = false; }
