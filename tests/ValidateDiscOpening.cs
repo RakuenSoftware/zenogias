@@ -33,10 +33,10 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
             var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
-            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false; int battleStart = 0;
+            int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
             // next memory-card slot there once the player has control in that field. --continue=N starts from slot N instead of
             // New Game, chosen on the title's load screen (Continue, the slot list) as a player loads it, and the route resumes
@@ -67,6 +67,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--capture=", StringComparison.Ordinal)) _capture = arg[10..];
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = arg[7..].Split(',');
                 else if (arg == "--battles") battles = true;
+                else if (arg == "--cautious-battles") cautiousBattles = true;
                 else if (arg == "--end-after-route") endAfterRoute = true;
                 else if (arg.StartsWith("--until-disc-change=", StringComparison.Ordinal)) untilDiscChange = int.Parse(arg[20..]);
                 else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
@@ -146,6 +147,7 @@ public partial class ValidateDiscOpening : Node
                     foreach (string step in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
                         var parts = step.Split(':');
+                        int? pointTolerance=ParsePointTolerance(parts,parts.Length>=3 && int.TryParse(parts[1],out _) && int.TryParse(parts[2],out _));
                         // FIELD:save:aN saves at the field's save point, actor N, as a player does: walks up to it and talks
                         // (its script raises the main menu with Save listed: fe 99 00, fe 55), then File / Save to the first
                         // free block. FIELD:save on the world map opens the menu with the menu button (saving is offered there).
@@ -206,6 +208,8 @@ public partial class ValidateDiscOpening : Node
                             }
                         }
                         else route.Add((int.Parse(parts[0]), int.Parse(parts[1]), int.Parse(parts[2]), parts.Length > 3 && parts[3] == "t"));
+                        // FIELD:X:Z:tolNN changes only coordinate arrival distance (strictly less than NN); :dNN remains hop duration.
+                        if(pointTolerance is { } tolerance)pointTolerances[route.Count-1]=tolerance;
                         // FIELD:X:Z:j jumps (field_jump, pad 0x80) while steering the last stretch to the point: a gap the walk cannot cross.
                         if (parts.Length > 3 && Array.IndexOf(parts, "j", 3) >= 0) jumps.Add(route.Count - 1);
                         // FIELD:X:Z:hAAA: at the point the player holds the direction of heading AAA (hex, as the screen's
@@ -334,7 +338,7 @@ public partial class ValidateDiscOpening : Node
             GD.Print(continueSlot > 0 ? $"DISC_OPENING continued slot={continueSlot} field={loop.FieldId} field_word={loop.FieldWord:x4} entry={loop.FieldEntry} route_step={routeIndexStart}" : "DISC_OPENING new_game selected");
             routeIndex = routeIndexStart;
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
-            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
+            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; UnreachableFootPlayer? unreachablePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
             var passedViews = new HashSet<ulong>();
             var interaction = new RouteFieldInteraction();
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
@@ -506,8 +510,9 @@ public partial class ValidateDiscOpening : Node
                     string? tap;
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
-                        if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; }
-                        tap = battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
+                        if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); }
+                        tap = cautiousBattles ? unreachablePlayer!.Override(encounter,battlePlayer,()=>battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction))
+                            : battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
                     }
                     else { confirmAge++; tap = confirmAge % 12 < RouteBattlePlayer.Tap ? "ui_accept" : null; }
                     if (tap != held) { if (held != null) Press(held, false); if (tap != null) Press(tap, true); held = tap; }
@@ -990,7 +995,7 @@ public partial class ValidateDiscOpening : Node
                                 aimDx = gx; aimDz = gz;
                             }
                             // A planned jump needs a precise launch point: a few units can change the landing surface.
-                            if ((quad >= 0 ? inQuad : actorTarget ? actorReached && !facingActor : distance < (field == TitleLoop.WorldMapField ? 12 : hops.ContainsKey(routeIndex) ? 4 : 8)) || stuck > 1200 && !facingActor)
+                            if ((quad >= 0 ? inQuad : actorTarget ? actorReached && !facingActor : PointArrivalReached(distance,field==TitleLoop.WorldMapField,hops.ContainsKey(routeIndex),pointTolerances.TryGetValue(routeIndex,out int pointTolerance)?pointTolerance:null)) || stuck > 1200 && !facingActor)
                             {
                                 if (stuck > 1200 && journal != null)
                                 {
@@ -1780,6 +1785,184 @@ public partial class ValidateDiscOpening : Node
             parts.Add($"a{actor}:s{entity.CurrentSlot}@{entity.Pc:x4}={(info.Code >= 0x100 ? "fe" + (info.Code & 0xff).ToString("x2") : info.Code.ToString("x2"))}");
         }
         return string.Join(" ", parts);
+    }
+
+    // BEGIN PURE UNREACHABLE FOOT POLICY
+    internal enum UnreachableFootAction { Ordinary, Ether, Escape, Guard }
+    internal readonly record struct UnreachableFootTechnique(int Ability,int Cost,int Descriptor,bool Available,bool Damage,bool FeedbackAllowed);
+    internal readonly record struct UnreachableFootPlan(UnreachableFootAction Action,int Ability=-1,int Target=-1);
+    internal static class UnreachableFootPolicy
+    {
+        private const int Opponents=((1<<11)-1)&~7;
+        public static bool RingPage(int menu)=>menu is 1 or 2 or 3 or 4 or 7 or 8 or 9 or 10;
+        public static bool Ready(bool playerCanAct,bool mounted,bool ready,bool idle,bool committed,bool actorCanAttack,int visible) =>
+            playerCanAct && !mounted && ready && idle && !committed && actorCanAttack && visible!=0 && (visible&~Opponents)==0;
+        public static bool Eligible(bool playerCanAct,bool mounted,bool ready,bool idle,bool committed,bool actorCanAttack,int visible,int physical) =>
+            Ready(playerCanAct,mounted,ready,idle,committed,actorCanAttack,visible) && physical==0;
+        public static bool Outnumbered(int visible,int livingParty,bool escapeEnabled) =>
+            visible!=0 && (visible&~Opponents)==0 && livingParty!=0 && (livingParty&~7)==0 && escapeEnabled &&
+            System.Numerics.BitOperations.PopCount((uint)visible)>System.Numerics.BitOperations.PopCount((uint)livingParty);
+        public static UnreachableFootPlan Select(int visible,int selectable,long ep,int reserve,bool retreatFirst,bool escapeEnabled,ReadOnlySpan<UnreachableFootTechnique> techniques)
+        {
+            if(visible==0 || (visible&~Opponents)!=0)return new(UnreachableFootAction.Ordinary);
+            if(retreatFirst && escapeEnabled)return new(UnreachableFootAction.Escape);
+            if((selectable&~visible)!=0)return new(UnreachableFootAction.Ordinary);
+            int target=-1;for(int slot=3;slot<11;slot++)if((selectable&(1<<slot))!=0){target=slot;break;}
+            int ability=-1,cost=int.MaxValue;
+            foreach(var candidate in techniques)
+            {
+                bool opponent=(candidate.Descriptor&0xf000)==0x1000 || (candidate.Descriptor&0xf007)==0x3000;
+                if(target<0 || candidate.Ability is <0 or >15 || !candidate.Available || !candidate.Damage || !candidate.FeedbackAllowed || !opponent || (candidate.Descriptor&~0xf001)!=0 ||
+                   candidate.Cost<0 || reserve<0 || ep<(long)candidate.Cost+reserve)continue;
+                if(candidate.Cost<cost || candidate.Cost==cost && candidate.Ability<ability){ability=candidate.Ability;cost=candidate.Cost;}
+            }
+            if(ability>=0)return new(UnreachableFootAction.Ether,ability,target);
+            return new(escapeEnabled?UnreachableFootAction.Escape:UnreachableFootAction.Guard);
+        }
+    }
+    // END PURE UNREACHABLE FOOT POLICY
+
+    // BEGIN PURE POINT TOLERANCE POLICY
+    internal static int? ParsePointTolerance(string[] parts,bool coordinate)
+    {
+        int? result=null;
+        foreach(string part in parts)
+        {
+            if(!part.StartsWith("tol",StringComparison.Ordinal))continue;
+            if(!coordinate || result.HasValue || !int.TryParse(part.AsSpan(3),System.Globalization.NumberStyles.None,System.Globalization.CultureInfo.InvariantCulture,out int tolerance) || tolerance is <1 or >32)
+                throw new ArgumentException("Coordinate :tolNN requires one integer1..32; actor/quad goals keep native arrival checks.");
+            result=tolerance;
+        }
+        return result;
+    }
+    internal static bool PointArrivalReached(double distance,bool worldMap,bool hopping,int? tolerance) =>
+        distance < (tolerance ?? (worldMap ? 12 : hopping ? 4 : 8));
+    // END PURE POINT TOLERANCE POLICY
+
+    /// <summary>Ordinary ring input when an uncommitted foot Attack has no native reachable opponent.
+    /// Opted-in visible outnumbering retreats first. Otherwise only a refused Approach is replaced; normal recovery keeps priority.</summary>
+    private sealed class UnreachableFootPlayer(Action<string> log)
+    {
+        private readonly RouteFootEtherPolicy _feedback=new();
+        private readonly RouteTargetNavigation _targets=new();
+        private long _turn=-1;private int _slot=-1,_ability=-1,_target=-1,_tries,_hold,_rest;
+        private string? _button;private UnreachableFootAction _action;
+        public string? Override(Xeno.Combat.BattleEncounter encounter,RouteBattlePlayer normal,Func<string?> normalInput)
+        {
+            var state=encounter.State;_feedback.Observe(encounter);
+            if(_turn>=0 && (state.Cycle.Requested!=_turn || state.Cycle.Slot!=_slot || state.Cycle.Completed>=_turn))
+            {
+                log($"unreachable fallback native phase returned cycle={state.Cycle.Requested}/{state.Cycle.Completed} slot={state.Cycle.Slot}");
+                _turn=-1;_hold=_rest=0;_button=null;_targets.Reset();
+            }
+            if(_turn<0)
+            {
+                if(state.Cycle.Slot is <0 or >2)return normalInput();
+                var actor=state[state.Cycle.Slot];int visible=0,selectable=0,physical=0,livingParty=0;
+                for(int slot=0;slot<Xeno.Combat.BattleState.SlotCount;slot++)
+                {
+                    var member=state[slot];bool alive=member.Filled && !member.Hidden && member.Hp>0;
+                    if(slot<3){if(alive)livingParty|=1<<slot;continue;}
+                    if(alive)visible|=1<<slot;
+                    if(alive && state.AbilityTargets.Candidate(member,false))selectable|=1<<slot;
+                    if(encounter.IsPlayerTarget(slot))physical|=1<<slot;
+                }
+                bool actorCanAttack=actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0;
+                bool ready=UnreachableFootPolicy.Ready(encounter.PlayerCanAct,actor.Mounted,state.Controls.Ready,
+                    state.Selection.Stage==Xeno.Combat.BattleSelectionStage.Idle,state.FormationCommitted,actorCanAttack,visible) && UnreachableFootPolicy.RingPage(state.Controls.Menu);
+                bool retreat=ready && UnreachableFootPolicy.Outnumbered(visible,livingParty,(actor.CommandTable&0x80)==0);
+                if(!retreat)
+                {
+                    // Preserve normal healing/revival/Ether decisions. Replace only its exact impossible Approach input.
+                    string? normalTap=normalInput();
+                    if(normalTap!="ui_accept" || !state.Controls.AttackCommand || !ready || physical!=0)return normalTap;
+                }
+                var techniques=encounter.Techniques;int reserve=int.MaxValue;
+                for(int ability=0;ability<techniques.Length;ability++)
+                    if(techniques[ability] is { } cure && encounter.TechniqueAvailable(ability) && (cure.Descriptor&0x9000)==0 && encounter.TechniqueRestoresHp(ability))
+                        reserve=Math.Min(reserve,cure.Cost);
+                if(reserve==int.MaxValue)reserve=0;
+                var candidates=new UnreachableFootTechnique[techniques.Length];
+                for(int ability=0;ability<techniques.Length;ability++)
+                    if(techniques[ability] is { } t)candidates[ability]=new(ability,t.Cost,t.Descriptor,(actor.CommandTable&0x20)==0 && encounter.TechniqueAvailable(ability),encounter.TechniqueDealsEtherDamage(ability),_feedback.Allowed(actor.Slot,ability));
+                var plan=UnreachableFootPolicy.Select(visible,selectable,actor.Character.Ep,reserve,retreat,(actor.CommandTable&0x80)==0,candidates);
+                if(plan.Action==UnreachableFootAction.Ordinary)return normalInput();
+                if(retreat)normal.Turns++;
+                _turn=state.Cycle.Requested;_slot=actor.Slot;_action=plan.Action;_ability=plan.Ability;_target=plan.Target;
+                _tries=_hold=_rest=0;_button=null;_targets.Reset();
+                if(_action==UnreachableFootAction.Ether){normal.Ethers++;_feedback.Arm(_slot,_ability,techniques[_ability]!.Value.Record);}
+                else if(_action==UnreachableFootAction.Escape)normal.Escapes++;
+                log($"unreachable fallback slot={_slot} visible=0x{visible:x} party=0x{livingParty:x} physical=0x{physical:x} outnumbered={retreat} action={_action} ability={_ability} target={_target} ep={actor.Character.Ep} reserve={reserve}");
+            }
+            // A queued cast/return or enemy reaction owns its normal clock; never replace it with another command.
+            if(!encounter.PlayerCanAct){_hold=_rest=0;_button=null;return null;}
+            if(_hold>0){_hold--;return _button;}
+            if(_rest>0){_rest--;return null;}
+            var selection=state.Selection;
+            if(selection.Stage==Xeno.Combat.BattleSelectionStage.List)
+            {
+                if(_action!=UnreachableFootAction.Ether || selection.Kind!=Xeno.Combat.BattleSelectionKind.Techniques)return Press("ui_cancel");
+                if(++_tries>40 || !encounter.TechniqueAvailable(_ability)){RejectEther(encounter,normal);return Press("ui_cancel");}
+                int index=selection.Scroll*2+selection.Cursor,delta=_ability-index;
+                return Press(delta==0?"ui_accept":delta>=2?"ui_down":delta==1?"ui_right":delta<=-2?"ui_up":"ui_left");
+            }
+            if(selection.Stage==Xeno.Combat.BattleSelectionStage.Targeting)
+            {
+                if(_action!=UnreachableFootAction.Ether)return Press("ui_cancel");
+                int mask=(selection.Descriptor&7)!=0?state.AbilityTargets.Mask:1<<selection.Target;
+                if(RouteFootEtherPolicy.ValidTarget(selection.Target,mask))return Press("ui_accept");
+                int direction=_targets.Next(selection.Target,_target,state.AbilityTargets.Mask);
+                if(direction<0 || ++_tries>80){RejectEther(encounter,normal);return Press("ui_cancel");}
+                return Press(direction switch{0=>"ui_right",1=>"ui_down",2=>"ui_left",_=>"ui_up"});
+            }
+            int goal=_action==UnreachableFootAction.Ether?4:_action==UnreachableFootAction.Escape?9:3;
+            if(state.Controls.Menu==goal)
+            {
+                if(++_tries>8 && _action!=UnreachableFootAction.Guard){RejectEther(encounter,normal);return null;}
+                return Press("ui_accept");
+            }
+            int next=RingDirection(state.Controls.Menu,goal,state[state.Cycle.Slot].CommandTable);
+            if(next<0)
+            {
+                // An unavailable ordinary escape/technique falls back to native Defend, never to the same impossible Attack.
+                _action=UnreachableFootAction.Guard;_tries=0;log("unreachable fallback command unavailable: native Defend");return null;
+            }
+            return Press(next switch{0=>"ui_right",1=>"ui_down",2=>"ui_left",_=>"ui_up"});
+        }
+        private void RejectEther(Xeno.Combat.BattleEncounter encounter,RouteBattlePlayer normal)
+        {
+            _feedback.Disarm();
+            bool escape=(encounter.State[encounter.State.Cycle.Slot].CommandTable&0x80)==0 && _action!=UnreachableFootAction.Escape;
+            _action=escape?UnreachableFootAction.Escape:UnreachableFootAction.Guard;_tries=0;_targets.Reset();
+            if(escape)normal.Escapes++;
+            log($"unreachable fallback selector unavailable: native {_action}");
+        }
+        private string Press(string button){_button=button;_hold=RouteBattlePlayer.Tap-1;_rest=3;return button;}
+        private static int RingDirection(int current,int goal,int disabled)
+        {
+            var first=new Dictionary<int,int>{{current,-1}};var queue=new Queue<int>();queue.Enqueue(current);
+            while(queue.Count>0)
+            {
+                int menu=queue.Dequeue();
+                foreach(var entry in Xeno.Disc.BattleEncounterSource.MenuRoutes)
+                {
+                    if(entry.Menu!=menu)continue;
+                    for(int direction=0;direction<4;direction++)
+                    {
+                        var route=entry.Directions[direction];int destination=route[0];
+                        if(route[1]!=0 && (disabled&route[1])!=0)
+                        {
+                            if(route.Length<4 || route[3]!=0 && (disabled&route[3])!=0)continue;
+                            destination=route[2];
+                        }
+                        if(first.ContainsKey(destination))continue;
+                        int step=menu==current?direction:first[menu];if(destination==goal)return step;
+                        first[destination]=step;queue.Enqueue(destination);
+                    }
+                }
+            }
+            return -1;
+        }
     }
 
     private async System.Threading.Tasks.Task Capture(string what)
