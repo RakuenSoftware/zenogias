@@ -34,7 +34,7 @@ public partial class ValidateDiscOpening : Node
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
             var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
-            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
@@ -1026,6 +1026,7 @@ public partial class ValidateDiscOpening : Node
                                 if (quad >= 0 && navQuadGoal is { } goal) { gx0 = goal.X; gz0 = goal.Z; }
                             }
                             double gx = gx0 - me.X / 65536.0, gz = gz0 - me.Z / 65536.0, distance = Math.Sqrt(gx * gx + gz * gz);
+                            if (view != null) yielder.Observe(field, routeIndex, tick, me);
                             double aimDx = gx, aimDz = gz;
                             if (view != null && navigate && !jumps.Contains(routeIndex) && navAim is { } aim)
                             { aimDx = aim.X - me.X / 65536.0; aimDz = aim.Z - me.Z / 65536.0; }
@@ -1085,8 +1086,61 @@ public partial class ValidateDiscOpening : Node
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) && !NavJump)
                                 {
                                     int targetActor = actorTarget ? route[routeIndex].X - int.MinValue : -1;
+                                    // A solid actor in the way (a script patrol stops while the player stands in its footprint):
+                                    // step back along the walked trail and let it pass, as a player does.
+                                    bool YieldTo(string reason)
+                                    {
+                                        int blocker = RouteFieldYield.Ahead(view.Host, view.Interpreter, me, aimDx, aimDz);
+                                        if (blocker < 0 || blocker == targetActor || !yielder.Begin(view.Host, blocker, me, aimDx, aimDz)) return false;
+                                        GD.Print($"DISC_OPENING route yield start field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) blocker={blocker} reason={reason} retreat=({yielder.Retreat.X:0},{yielder.Retreat.Z:0}) tick={tick}");
+                                        return true;
+                                    }
+                                    // The native position, not the walkmesh model, decides whether a held direction moves the body.
+                                    if (Math.Abs((me.X - stillAt.X) >> 16) < 2 && Math.Abs((me.Z - stillAt.Z) >> 16) < 2) stillTicks++; else { stillAt = me; stillTicks = 0; }
+                                    if (unstickPoint != routeIndex) { unstickPoint = routeIndex; unstickTries = 0; }
+                                    bool Unstick(double ax, double az, string reason)
+                                    {
+                                        if (unstick.Active || unstickTries >= 6) return false;
+                                        unstick.Begin(learned, ax, az, me); if (!unstick.Active) return false;
+                                        unstickTries++; GD.Print($"DISC_OPENING route unstick start field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) reason={reason} tick={tick}");
+                                        return true;
+                                    }
+                                    if (!yielder.Active && !unstick.Active && stuck >= 240 && !YieldTo("stuck") && stillTicks >= 60) Unstick(aimDx, aimDz, "stuck");
+                                    if (unstick.Active)
+                                    {
+                                        want = unstick.Step(me, out string unstickNote);
+                                        if (unstickNote != "") GD.Print($"DISC_OPENING route {unstickNote} field={field} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                                        if (unstickNote.StartsWith("unstick chose", StringComparison.Ordinal)) stuck = 0;
+                                        if (!unstick.Active) { navTick = 0; navAim = null; bestDistance = double.MaxValue; }
+                                        goto RouteInputChosen;
+                                    }
+                                    if (yielder.Active)
+                                    {
+                                        var back = yielder.Step(view.Host, me, out bool yieldDone, out string yieldNote);
+                                        want = null;
+                                        if (back is { } way)
+                                        {
+                                            // Retreat over the walkmesh path (the corridor may join the trail only through stairs).
+                                            var retreat = yielder.Retreat;
+                                            var retreatAim = NavigateAim(view.Host.Walkmesh, view.Host, view.Interpreter, me, (int)retreat.X, (int)retreat.Z, -1, out _);
+                                            if (!NavWait)
+                                            {
+                                                double rx = retreatAim is { } r ? r.X - me.X / 65536.0 : way.X, rz = retreatAim is { } r2 ? r2.Z - me.Z / 65536.0 : way.Z;
+                                                want = NavigationDirection(view.Host.Walkmesh, view.Host, view.Interpreter, me, learned, rx, rz, 0, -1);
+                                                if (tick % 120 == 0) GD.Print($"DISC_OPENING route yield steer field={field} at=({me.X >> 16},{me.Z >> 16}) want={want ?? "none"} tick={tick} nav {NavNote}");
+                                                if (stillTicks >= 60 && Unstick(rx, rz, "yield-retreat")) { stuck = 0; goto RouteInputChosen; }
+                                            }
+                                            else if (tick % 120 == 0) GD.Print($"DISC_OPENING route yield wait field={field} at=({me.X >> 16},{me.Z >> 16}) tick={tick} nav {NavNote}");
+                                            NavWait = false;
+                                        }
+                                        stuck = 0;
+                                        if (yieldDone) { bestDistance = double.MaxValue; navTick = 0; navAim = null; GD.Print($"DISC_OPENING route yield end field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) {yieldNote} tick={tick}"); }
+                                        goto RouteInputChosen;
+                                    }
                                     want = NavigationDirection(view.Host.Walkmesh, view.Host, view.Interpreter, me,
                                         learned, aimDx, aimDz, stuck, targetActor);
+                                    if (NavWait && YieldTo("navigation-wait")) { NavWait = false; want = null; stuck = 0; goto RouteInputChosen; }
+                                    if (NavWait && Unstick(aimDx, aimDz, "navigation-wait")) { NavWait = false; want = null; goto RouteInputChosen; }
                                     if (NavWait)
                                     {
                                         inputWaitPoint = routeIndex; want = null; jumpWant = false; walking = false;
@@ -1697,6 +1751,21 @@ public partial class ValidateDiscOpening : Node
             // 80082620 adds a down-slope motion and sets the stand bit: a grounded pad does not control a steep surface.
             return !stable || host.PartyActorsSuspended || (entity.Flags4 & (1u << (layer + 3))) != 0 || (material & 0x400000) == 0;
         }
+        // Per-direction admission detail for the portal WAIT note: stride, pre-slide check, slide result and landing.
+        string DiagnoseStep(string button)
+        {
+            if (!StepFor(button, out var step, out int heading)) return $"{button}:nostride(mat={words.Material:x})";
+            if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
+            var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
+                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Material = words.Material, Triangles = (short[])words.Triangles.Clone() };
+            int check = surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended);
+            var slid = step; var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+            int slide = surface.Step(body, ref slid, heading, true, host.PartyActorsSuspended, ref edge);
+            body.Velocity = check == 0 ? step : slid;
+            int layerResult = surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _);
+            uint material = layerResult == 0 ? surface.MaterialOf(layer, triangle) : 0;
+            return $"{button}:h{heading:x}/step({step.X >> 12},{step.Z >> 12})/check{check}/slide{slide}({slid.X >> 12},{slid.Z >> 12})/layer{layerResult}/tri{triangle}/mat{material:x}";
+        }
         if (_navPortal is { } portal && ReferenceEquals(portal.Host, host) && portal.Actor == actor && portal.From >> 16 == layer)
         {
             int current = layer << 16 | (ushort)words.Triangles[layer];
@@ -1721,10 +1790,12 @@ public partial class ValidateDiscOpening : Node
                 double dz = near || across ? portal.Into.Z - position.Z / 65536.0 : aimZ;
                 bool advance = near || across || preferredNext >= 0 && Owned(preferredNext) && preferredNext != current;
                 // Keep every existing strictly admitted direction unchanged. Native wall sliding repairs only
-                // the case where the original finite-pad search found no owned continuation.
-                for (int pass = 0; pass < 2 && continuation == null; pass++)
+                // the case where the original finite-pad search found no owned continuation. A last pass accepts an
+                // admitted stride that stays in the current triangle: near a portal one stride (about five units) can
+                // fall short of the shared edge, and the next stride crosses it.
+                for (int pass = 0; pass < 3 && continuation == null; pass++)
                 {
-                    allowSliding = pass != 0;
+                    allowSliding = pass != 0; bool requireAdvance = pass < 2;
                     foreach (var pair in ways)
                     {
                         if (!Admitted(pair.Key, true, out int next, out var resolved)) continue;
@@ -1734,14 +1805,17 @@ public partial class ValidateDiscOpening : Node
                         if (length == 0) continue;
                         double dot = (rx * dx + rz * dz) / length;
                         if (dot <= 0 || dot <= score || !Owned(next) ||
-                            advance && next == current || across && next == portal.From) continue;
+                            requireAdvance && advance && next == current || across && next == portal.From) continue;
                         continuation = pair.Key; score = dot;
                     }
                 }
                 if (continuation == null)
                 {
                     if (across) { NavNote += " portal crossed; pause until the next graph query"; return null; }
-                    NavWait = true; NavNote += " portal has no admitted controlled pad continuation; WAIT"; return null;
+                    NavWait = true; NavNote += " portal has no admitted controlled pad continuation; WAIT";
+                    NavNote += $" current={current & 0xffff} near={near} owned=[{string.Join(",", portal.Nodes.Select(n => n & 0xffff))}] into=({portal.Into.X:0},{portal.Into.Z:0})";
+                    foreach (var pair in ways) NavNote += " " + DiagnoseStep(pair.Key);
+                    return null;
                 }
                 NavNote += $" portal-continuation={continuation}"; return continuation;
             }
