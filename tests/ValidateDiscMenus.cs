@@ -252,7 +252,7 @@ public partial class ValidateDiscMenus : Node
     private async Task TradeItems(TitleLoop loop)
     {
         var state=loop.Shop.State!;
-        var player=new RouteBattlePlayer.DiscMenuPlayer(Math.Max(0,_medicineItem),_medicineTarget,sellItem:Math.Max(0,_sellItem),sellKeep:_sellKeep);
+        var player=new RouteBattlePlayer.DiscMenuPlayer(_medicineItem>0?[(_medicineItem,_medicineTarget)]:null,sellItem:Math.Max(0,_sellItem),sellKeep:_sellKeep);
         int item=_medicineItem>=0?_medicineItem:_sellItem;
         var world=state.Campaign!;int before=world.Inventory.Quantity(item);uint gold=world.Gold;
         if(_sellItem>=0 && world.Inventory.Quantity(_sellItem)<=_sellKeep)throw new Exception("The sale UI fixture needs an actual owned surplus to exercise its transaction.");

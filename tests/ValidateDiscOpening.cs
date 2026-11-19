@@ -58,7 +58,7 @@ public partial class ValidateDiscOpening : Node
             var answers = new Queue<int>();
             var answerReadPause = new RouteDialogueReadPause();
             bool run = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
-            int medicineItem = 0, medicineTarget = 0, enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, framePilot = -1, frameTarget = 0, sellItem = 0, sellKeep = 0;
+            var medicine = new List<(int Item, int Target)>(); int enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, framePilot = -1, frameTarget = 0, sellItem = 0, sellKeep = 0;
             var equipmentPlan = new List<(int Character, int Row, int Item)>();
             bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -124,10 +124,15 @@ public partial class ValidateDiscOpening : Node
                 }
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal))
                 {
-                    var plan = arg[15..].Split(':');
-                    if (plan.Length != 2 || !int.TryParse(plan[0], out medicineItem) || !int.TryParse(plan[1], out medicineTarget) ||
-                        medicineItem is < 1 or > 47 || medicineTarget is < 1 or > 99)
-                        throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK requires item1..47 and stock1..99.");
+                    // --buy-medicine=ITEM:TARGET_STOCK[,ITEM:TARGET_STOCK...]: one basket, one confirmed purchase.
+                    foreach (string entry in arg[15..].Split(','))
+                    {
+                        var plan = entry.Split(':');
+                        if (plan.Length != 2 || !int.TryParse(plan[0], out int medicineItem) || !int.TryParse(plan[1], out int medicineTarget) ||
+                            medicineItem is < 1 or > 47 || medicineTarget is < 1 or > 99 || medicine.Exists(p => p.Item == medicineItem))
+                            throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK[,...] requires distinct item1..47 and stock1..99.");
+                        medicine.Add((medicineItem, medicineTarget));
+                    }
                 }
                 // --dump-windows=F (analysis only): with each window capture in field F, every drawn node (FootageDriver --dump-at).
                 else if (arg.StartsWith("--dump-windows=", StringComparison.Ordinal)) dumpField = int.Parse(arg[15..]);
@@ -709,7 +714,7 @@ public partial class ValidateDiscOpening : Node
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicineItem, medicineTarget, enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget, framePilot, frameTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicine.ToArray(), enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget, framePilot, frameTarget);
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");

@@ -8,7 +8,8 @@ public sealed partial class RouteBattlePlayer
     /// and use the shared affordable Gear service player. Item merchants follow explicit purchase or surplus-sale plans.</summary>
     public sealed class DiscMenuPlayer
     {
-        private readonly int _medicineItem, _medicineTarget, _enginePilot, _engineTarget, _sellItem, _sellKeep, _armorPilot, _armorTarget, _framePilot, _frameTarget;
+        private readonly (int Item, int Target)[] _medicine;
+        private readonly int _enginePilot, _engineTarget, _sellItem, _sellKeep, _armorPilot, _armorTarget, _framePilot, _frameTarget;
         private int _frames;
         private GearShopPlayer? _gear;
         private ShopPlayer? _shop;
@@ -20,9 +21,9 @@ public sealed partial class RouteBattlePlayer
         public string Decision { get; private set; } = "";
         public int GearPilotsChecked => _gear?.PilotsChecked ?? 0;
 
-        public DiscMenuPlayer(int medicineItem = 0, int medicineTarget = 0, int enginePilot = -1, int engineTarget = 0, int sellItem = 0, int sellKeep = 0, int armorPilot = -1, int armorTarget = 0, int framePilot = -1, int frameTarget = 0)
+        public DiscMenuPlayer((int Item, int Target)[]? medicine = null, int enginePilot = -1, int engineTarget = 0, int sellItem = 0, int sellKeep = 0, int armorPilot = -1, int armorTarget = 0, int framePilot = -1, int frameTarget = 0)
         {
-            _medicineItem = medicineItem; _medicineTarget = medicineTarget; _enginePilot = enginePilot; _engineTarget = engineTarget;
+            _medicine = medicine ?? []; _enginePilot = enginePilot; _engineTarget = engineTarget;
             _sellItem = sellItem; _sellKeep = sellKeep; _armorPilot = armorPilot; _armorTarget = armorTarget; _framePilot = framePilot; _frameTarget = frameTarget;
         }
 
@@ -74,12 +75,12 @@ public sealed partial class RouteBattlePlayer
                         string? action = _sale.Step(state, loop.Shop.Opening); Decision = _sale.Decision; return action;
                     }
                 }
-                if (_medicineItem == 0 && _sale?.Complete == true) return frame % 4 == 0 ? "ui_cancel" : null;
-                if (_medicineItem == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate trade plan is required.";
+                if (_medicine.Length == 0 && _sale?.Complete == true) return frame % 4 == 0 ? "ui_cancel" : null;
+                if (_medicine.Length == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate trade plan is required.";
                 else
                 {
-                    _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicineItem, _medicineTarget);
-                    Description = $"medicine item={_medicineItem} ({_shop.Name}) target={_medicineTarget} merchant={state.Catalog.Merchant}";
+                    _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicine);
+                    Description = $"medicine {string.Join(',', Array.ConvertAll(_medicine, plan => $"{plan.Item}:{plan.Target}"))} ({_shop.Name}) merchant={state.Catalog.Merchant}";
                     string? action = _shop.Step(state, loop.Shop.Opening); Decision = _shop.Decision; return action;
                 }
             }
@@ -104,8 +105,12 @@ public sealed partial class RouteBattlePlayer
                 Decision="The Gear menu closed before the explicit armor plan completed.";
             if (_gear != null && _framePilot>=0 && (loop.Campaign==null || !loop.Campaign.Roster.TryGet(_framePilot,out var framed) || framed.Gear.FrameId!=_frameTarget))
                 Decision="The Gear menu closed before the explicit frame plan completed.";
-            if (_shop != null && (loop.Campaign == null || loop.Campaign.Inventory.Quantity(_medicineItem) < _medicineTarget))
-                Decision = "The medicine menu closed below the explicit stock target.";
+            if (_shop != null)
+            {
+                var campaign = loop.Campaign;
+                if (campaign == null) Decision = "The medicine menu closed without a campaign.";
+                else if (_shop.Shortfall(item => campaign.Inventory.Quantity(item)) is { } shortfall) Decision = "The medicine menu closed below the explicit stock target: " + shortfall;
+            }
             if (_sale != null && (!_sale.Complete || loop.Campaign == null || loop.Campaign.Inventory.Quantity(_sellItem) > _sellKeep))
                 Decision = "The merchant closed before the explicit surplus sale completed.";
         }

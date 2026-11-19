@@ -79,10 +79,33 @@ internal static class ShopPlayerContracts
             if(other.Any(s=>world.Inventory.Quantity(s.Item)!=s.Count))throw new Exception("Medicine plan changed unrelated stock.");
             cases++;
         }
-        foreach(int invalid in new[]{6,50,0x101})
+        foreach(int invalid in new[]{50,0x101})
         {
             bool refused=false;try{_=new RouteBattlePlayer.ShopPlayer(catalogs.MainMenu,invalid,10);}catch(ArgumentException){refused=true;}
-            if(!refused)throw new Exception("Medicine player accepted EP-only, field-only or equipment stock.");cases++;
+            if(!refused)throw new Exception("Medicine player accepted field-only or equipment stock.");cases++;
+        }
+        {
+            bool refused=false;try{_=new RouteBattlePlayer.ShopPlayer(catalogs.MainMenu,[(1,10),(1,5)]);}catch(ArgumentException){refused=true;}
+            if(!refused)throw new Exception("Medicine player accepted a duplicated plan.");cases++;
+        }
+        {
+            // Two plans (HP and EP medicine) share one basket and one confirmed purchase.
+            var world=XenoNewGame.Create(disc);world.Gold=425;
+            var unrelated=stock.Where(s=>s.Item is not (1 or 6)).Select(s=>(s.Item,Count:world.Inventory.Quantity(s.Item))).ToArray();
+            uint price6=stock.First(s=>s.Item==6).Price;int owned1=world.Inventory.Quantity(1),owned6=world.Inventory.Quantity(6);
+            var state=new ShopState(merchant);state.Request(world,new PresentationReceipt(713,0,1),2);
+            var player=new RouteBattlePlayer.ShopPlayer(catalogs.MainMenu,[(1,10),(6,owned6+2)]);
+            for(int frame=0;frame<1000 && state.Page!=ShopPage.Closed && player.Decision=="";frame++)
+            {
+                string? action=player.Step(state,false);if(action==null)continue;
+                int code=action switch{"ui_right"=>0,"ui_down"=>1,"ui_left"=>2,"ui_up"=>3,"ui_accept"=>4,"ui_cancel"=>5,_=>throw new Exception(action)};
+                state.Press(code,world.PartyFrameMask);
+            }
+            uint expected=425-(uint)Math.Max(0,10-owned1)*20-2*price6;
+            if(player.Decision!="" || state.Page!=ShopPage.Closed || world.Inventory.Quantity(1)!=Math.Max(10,owned1) || world.Inventory.Quantity(6)!=owned6+2 || world.Gold!=expected ||
+               player.Shortfall(item=>world.Inventory.Quantity(item))!=null || unrelated.Any(s=>world.Inventory.Quantity(s.Item)!=s.Count))
+                throw new Exception($"Two-item medicine plan diverged: item1={world.Inventory.Quantity(1)} item6={world.Inventory.Quantity(6)} gold={world.Gold}/{expected} page={state.Page} decision={player.Decision}");
+            cases++;
         }
         {
             var world=XenoNewGame.Create(disc);world.Gold=425;var state=new ShopState(merchant);state.Request(world,new PresentationReceipt(711,0,1),2);state.Press(4,world.PartyFrameMask);
