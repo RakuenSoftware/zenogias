@@ -27,6 +27,17 @@ public sealed partial class RouteBattlePlayer
             for (int index = 0; index < plans.Length; index++)
             {
                 var (item, targetStock) = plans[index];
+                // Character equipment (encoded bank << 8 | id: 1 weapons, 2 accessories) is bought as the player picks it.
+                if (item >> 8 is 1 or 2)
+                {
+                    int id = item & 255;
+                    string gear = item >> 8 == 1 ? (id < catalog.Equipment.Weapons.Length ? catalog.Equipment.Weapons[id].Name : "") : (id < catalog.Equipment.Accessories.Length ? catalog.Equipment.Accessories[id].Name : "");
+                    if (id == 0 || gear == "") throw new ArgumentException($"Equipment {item:x} is not in the original tables.", nameof(plans));
+                    if (targetStock is < 1 or > 99) throw new ArgumentOutOfRangeException(nameof(plans));
+                    for (int other = 0; other < index; other++)
+                        if (_plans[other].Item == item) throw new ArgumentException("Each item may be planned once.", nameof(plans));
+                    _plans[index] = (item, targetStock, gear); continue;
+                }
                 if (item is < 1 or > 47 || item >= catalog.Items.Length) throw new ArgumentOutOfRangeException(nameof(plans), "Choose an original battle consumable, item 1..47.");
                 var definition = catalog.Items[item];
                 if ((definition.Availability & 0x40) == 0 || (definition.Flags & Restorative) == 0 || definition.Factor <= 0 || definition.Debug)

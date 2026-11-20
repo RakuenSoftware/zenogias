@@ -43,6 +43,10 @@ public sealed partial class RouteBattlePlayer
     private enum Intent { Attack, HealItem, HealEpItem, ReviveItem, HealEther, OffensiveEther, AccuracyEther, Guard, Combo, Escape }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
+    /// <summary>The HP share under which a member is healed (--heal-share, default 0.4), and an absolute HP under which a
+    /// member is healed whatever its share (--heal-below, default 0: a boss whose single hits take more than the share leaves).</summary>
+    public static double HealShare = 0.4;
+    public static int HealBelow;
     public static bool EscapeAll;
     /// <summary>How many of the cheapest learned HP cure an actor keeps in EP before casting damaging or accuracy-down
     /// Ether (--ether-reserve-heals, default 1); a party with no EP recovery in reach saves its cures.</summary>
@@ -220,13 +224,15 @@ public sealed partial class RouteBattlePlayer
         // A member under the escape share is cured first: refused escapes give the opponents free rounds, and walking
         // the next legs at a few HP loses the party to the next encounter.
         bool escapeAll = EscapeAll && !actor.Mounted && (actor.Character.CommandsEnabled & 0x80) == 0;
-        // The member to heal: the lowest HP share under 40%.
-        int low = -1; double share = Math.Max(0.4, EscapeShare);
+        // The member to heal: the lowest HP share among those under the heal share or under the absolute floor.
+        int low = -1; double share = Math.Max(HealShare, EscapeShare), lowest = double.MaxValue;
         for (int slot = 0; slot < 3; slot++)
         {
             var member = state[slot]; if (!member.Filled || member.Hidden || member.Hp <= 0 || member.MaxHp <= 0) continue;
-            double s = member.Hp / (double)member.MaxHp; if (s < share) { share = s; low = slot; }
+            double s = member.Hp / (double)member.MaxHp;
+            if ((s < Math.Max(HealShare, EscapeShare) || member.Hp < HealBelow) && s < lowest) { lowest = s; low = slot; }
         }
+        if (low >= 0) share = lowest;
         if (escapeAll && (low < 0 || share >= EscapeShare)) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape (escape-all)"); return; }
         if (low >= 0 && !actor.Mounted)
         {

@@ -34,7 +34,7 @@ public partial class ValidateDiscOpening : Node
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
             var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
-            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; bool autoEquipped = false, merchantsDumped = false; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
@@ -134,11 +134,28 @@ public partial class ValidateDiscOpening : Node
                         medicine.Add((medicineItem, medicineTarget));
                     }
                 }
+                // --buy-gear=aID:COUNT|wID:COUNT[,...]: character accessories (a) or weapons (w) a player buys at the merchant
+                // that stocks them, up to COUNT in the bag; one basket, one confirmed purchase per merchant.
+                else if (arg.StartsWith("--buy-gear=", StringComparison.Ordinal))
+                {
+                    foreach (string entry in arg[11..].Split(','))
+                    {
+                        var plan = entry.Split(':');
+                        int bank = plan.Length == 2 && plan[0].Length > 1 ? plan[0][0] switch { 'w' => 1, 'a' => 2, _ => 0 } : 0;
+                        if (bank == 0 || !int.TryParse(plan[0][1..], out int gearId) || !int.TryParse(plan[1], out int gearCount) || gearId is < 1 or > 199 || gearCount is < 1 or > 99 || medicine.Exists(p => p.Item == (bank << 8 | gearId)))
+                            throw new ArgumentException("--buy-gear=aID:COUNT|wID:COUNT[,...] requires distinct accessories/weapons 1..199 and counts 1..99.");
+                        medicine.Add((bank << 8 | gearId, gearCount));
+                    }
+                }
                 // --dump-windows=F (analysis only): with each window capture in field F, every drawn node (FootageDriver --dump-at).
                 else if (arg.StartsWith("--dump-windows=", StringComparison.Ordinal)) dumpField = int.Parse(arg[15..]);
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
                 else if (arg == "--escape-all") RouteBattlePlayer.EscapeAll = true;
+                else if (arg == "--auto-equip") AutoEquip = true;
+                else if (arg.StartsWith("--heal-share=", StringComparison.Ordinal)) RouteBattlePlayer.HealShare = double.Parse(arg[13..], System.Globalization.CultureInfo.InvariantCulture);
+                else if (arg.StartsWith("--heal-below=", StringComparison.Ordinal)) RouteBattlePlayer.HealBelow = int.Parse(arg[13..]);
+                else if (arg == "--dump-merchants") DumpMerchants = true;
                 // --ether-reserve-heals=N: EP kept for N cheapest HP cures before any damaging or accuracy-down Ether (default 1).
                 else if (arg.StartsWith("--ether-reserve-heals=", StringComparison.Ordinal)) RouteBattlePlayer.EtherReserveHeals = int.Parse(arg[22..]);
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
@@ -577,6 +594,11 @@ public partial class ValidateDiscOpening : Node
                     if (loop.Campaign != null) GD.Print($"DISC_OPENING battle_result field={loop.FieldId} progress={loop.Campaign.Variables.Read(0, false)} " + string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Id}:{c.Hp}/{c.MaxHp} abilities={c.Abilities0:x4}/{c.Abilities1:x4}/{c.Abilities2:x4}/{c.Abilities3:x4}{(c.Mounted ? $" gear {c.Gear.Hp}/{c.Gear.MaxHp}" : "")}" : "-")));
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
                     GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} planned_deathblows={battlePlayer.Deathblows} native_deathblows_current_turn={battleOf?.State.DeathblowsTriggered ?? 0} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
+                    if (loop.Campaign is { } grown)
+                    {
+                        var bagShown = System.Linq.Enumerable.Select(grown.Inventory.Categories, (bank, k) => $"c{k}:" + string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(bank, s => s.Item > 0 && s.Quantity > 0), s => $"{s.Item}x{s.Quantity}")));
+                        GD.Print($"DISC_OPENING growth levels={string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, grown.PartyCount), k => grown.PartyRecord(k) is { } c ? $"{c.Level}:{c.PhysicalExp}:ep{c.Ep}/{c.MaxEp}:atk{c.Attack}+{c.AttackBonus}:def{c.Defence}+{c.DefenceBonus}:arm{c.Armour}:wpn{c.WeaponId}:acc{string.Join('/', c.Accessories)}" : "-"))} bag=[{string.Join(" ", bagShown)}]");
+                    }
                     battlePlayer = null; battleOf = null;
                     if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); throw new InvalidOperationException("The route ended in game over."); }
                 }
@@ -830,6 +852,57 @@ public partial class ValidateDiscOpening : Node
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
                 // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
                 // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
+                // --dump-merchants: once, every item merchant's stock with what an equipment row gives and who wears it.
+                if (control && DumpMerchants && !merchantsDumped)
+                {
+                    merchantsDumped = true; var catalogs = DiscMenuCatalogs.For(loop.Disc); var menuCatalog = catalogs.MainMenu;
+                    for (int m = 0; m < catalogs.Merchants.Length; m++)
+                    {
+                        var rows = new List<string>();
+                        foreach (var entry in catalogs.Merchants[m].Stock)
+                        {
+                            int category = entry.Item >> 8, id = entry.Item & 255;
+                            string what = category switch
+                            {
+                                0 when id < menuCatalog.Items.Length => menuCatalog.Items[id].Name,
+                                1 when id < menuCatalog.Equipment.Weapons.Length => $"{menuCatalog.Equipment.Weapons[id].Name}/pow{menuCatalog.Equipment.Weapons[id].Power}/mask{menuCatalog.Equipment.Weapons[id].Mask:x}",
+                                2 when id < menuCatalog.Equipment.Accessories.Length => $"{menuCatalog.Equipment.Accessories[id].Name}/arm{menuCatalog.Equipment.Accessories[id].Armour}/eff{menuCatalog.Equipment.Accessories[id].Effect}:{menuCatalog.Equipment.Accessories[id].Value}/amt{menuCatalog.Equipment.Accessories[id].Amount}:{menuCatalog.Equipment.Accessories[id].Select:x}/grp{menuCatalog.Equipment.Accessories[id].Group:x}/mask{menuCatalog.Equipment.Accessories[id].Mask:x}",
+                                _ => "?"
+                            };
+                            rows.Add($"{category}:{id}={what}@{entry.Price}");
+                        }
+                        if (rows.Count > 0) GD.Print($"DISC_OPENING merchant {m}: {string.Join(" | ", rows)}");
+                    }
+                    var worn = new List<string>();
+                    for (int a = 1; a < menuCatalog.Equipment.Accessories.Length; a++) { var acc = menuCatalog.Equipment.Accessories[a]; if (acc.Name != "") worn.Add($"{a}={acc.Name}/arm{acc.Armour}/grp{acc.Group:x}/mask{acc.Mask:x}"); }
+                    GD.Print($"DISC_OPENING accessories {string.Join(" | ", worn)}");
+                    GD.Print($"DISC_OPENING gold={loop.Campaign?.Gold}");
+                    // Which actor of which field opens each merchant: fe 59 with an immediate operand (bit 15) in its scanScript.
+                    for (int scanField = 0; scanField < 800; scanField++)
+                    {
+                        Xeno.Disc.FieldArchive scanArchive;
+                        try { scanArchive = Xeno.Disc.FieldArchive.Load(loop.Disc, scanField); } catch { continue; }
+                        Xeno.Field.FieldScript scanScript;
+                        try { scanScript = new Xeno.Field.FieldScript(scanArchive.Script); } catch { continue; }
+                        var scanCode = scanScript.Code.Span; var scanFound = new List<string>();
+                        for (int scanPc = 0; scanPc + 3 < scanCode.Length; scanPc++)
+                        {
+                            if (scanCode[scanPc] != 0xfe || scanCode[scanPc + 1] != 0x59) continue;
+                            int scanWord = scanCode[scanPc + 2] | scanCode[scanPc + 3] << 8; if ((scanWord & 0x8000) == 0) continue;
+                            int scanOwner = -1, scanOwnerEntry = -1;
+                            for (int scanActor = 0; scanActor < scanScript.ActorCount; scanActor++) for (int scanSlot = 0; scanSlot < Xeno.Field.FieldScript.SlotsPerActor; scanSlot++) { int scanEntry = scanScript.Entry(scanActor, scanSlot); if (scanEntry <= scanPc && scanEntry > scanOwnerEntry) { scanOwnerEntry = scanEntry; scanOwner = scanActor; } }
+                            scanFound.Add($"a{scanOwner}:m{scanWord & 0xff}");
+                        }
+                        if (scanFound.Count > 0) GD.Print($"DISC_OPENING merchant_actors field={scanField} {string.Join(" ", scanFound)}");
+                    }
+                }
+                // --auto-equip: once, at the first field control, the party wears the best gear it carries.
+                if (control && !window && !onMap && AutoEquip && !autoEquipped && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    autoEquipped = true; await MenuEquipBest(loop);
+                    continue;
+                }
                 if (control && !window && !onMap && heals && !plannedSave && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && LowestMember(loop, out int healSlot) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
@@ -1245,6 +1318,71 @@ public partial class ValidateDiscOpening : Node
         return lowest;
     }
 
+    /// <summary>--auto-equip: at the first field control and at every save, each member wears the best gear the bags hold.</summary>
+    private static bool AutoEquip, DumpMerchants;
+
+    /// <summary>How a player weighs the Equip screen's shown values when comparing candidates.</summary>
+    private static int EquipScore(CharacterDisplayStats shown) =>
+        shown.Attack * 3 + shown.Defence * 2 + shown.Agility * 2 + shown.Ether + shown.EtherDefence + shown.Hit + shown.Evade;
+
+    /// <summary>
+    /// The main menu's Equip as a player compares gear: for every listed member and each of the four rows, open the
+    /// candidate list, move the cursor over every candidate (the screen previews it through the original recalculation and
+    /// shows the values), and confirm the one whose shown values score best when it beats what the row holds; otherwise
+    /// cancel, which restores the row. Opens the menu with the menu button when it is not already open.
+    /// </summary>
+    private async System.Threading.Tasks.Task MenuEquipBest(TitleLoop loop)
+    {
+        var menu = loop.MainMenu; bool alreadyOpen = menu.IsOpen;
+        if (!alreadyOpen) await Tap(loop, "battle_medium");
+        for (int frame = 0; frame < 120 && !menu.IsOpen; frame++) await Step(loop);
+        if (!menu.IsOpen) { GD.Print("DISC_OPENING auto_equip menu did not open"); return; }
+        for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Equip; tap++) await Tap(loop, "ui_up");
+        await Tap(loop, "ui_accept");
+        for (int frame = 0; frame < 120 && menu.Equip == null; frame++) await Step(loop);
+        if (menu.Equip is not { } screen) { GD.Print("DISC_OPENING auto_equip Equip did not open"); }
+        else
+        {
+            async System.Threading.Tasks.Task Settle() { for (int frame = 0; frame < 30 && screen.Settling; frame++) await Step(loop); }
+            var seen = new HashSet<int>();
+            for (int member = 0; member < MainMenuState.PartySlots && seen.Add(screen.Character.Id); member++)
+            {
+                await Settle();
+                if (screen.Page != 0) { await Tap(loop, "ui_left"); await Settle(); }
+                for (int row = 0; row < CharacterEquipRules.Rows; row++)
+                {
+                    for (int tap = 0; tap < CharacterEquipRules.Rows && screen.Row != row; tap++) await Tap(loop, "ui_down");
+                    await Settle();
+                    if (screen.Page != 0 || screen.Row != row) continue;
+                    int held = screen.Equipped(row);
+                    await Tap(loop, "ui_accept"); await Settle();
+                    if (!screen.ListOpen) continue;
+                    int before = EquipScore(screen.Before), best = -1, bestScore = before;
+                    for (int index = 0; index < screen.Count; index++)
+                    {
+                        for (int tap = 0; tap < CharacterEquipRules.Listed && screen.Top + screen.Cursor != index; tap++) { await Tap(loop, screen.Top + screen.Cursor < index ? "ui_down" : "ui_up"); await Settle(); }
+                        if (screen.Top + screen.Cursor != index) break;
+                        int score = EquipScore(screen.Shown);
+                        if (score > bestScore) { bestScore = score; best = index; }
+                    }
+                    if (best >= 0)
+                    {
+                        for (int tap = 0; tap < CharacterEquipRules.Listed && screen.Top + screen.Cursor != best; tap++) { await Tap(loop, screen.Top + screen.Cursor < best ? "ui_down" : "ui_up"); await Settle(); }
+                        await Tap(loop, "ui_accept"); await Settle();
+                        if (screen.Page != 0) { await Tap(loop, "ui_left"); await Settle(); }
+                        GD.Print($"DISC_OPENING auto_equip character={screen.Character.Id} row={row} item={held}->{screen.Equipped(row)} score={before}->{bestScore} attack={screen.Shown.Attack} defence={screen.Shown.Defence} ether_defence={screen.Shown.EtherDefence} agility={screen.Shown.Agility}");
+                    }
+                    else { await Tap(loop, "ui_cancel"); await Settle(); }
+                }
+                await Tap(loop, "ui_page_down"); await Settle();
+            }
+            for (int tap = 0; tap < 4 && menu.Equip != null; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        }
+        for (int tap = 0; tap < 10 && menu.IsOpen && !alreadyOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen && !alreadyOpen; frame++) await Step(loop);
+    }
+
     /// <summary>
     /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
     /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
@@ -1303,6 +1441,7 @@ public partial class ValidateDiscOpening : Node
             position = occupied.Count;
         }
         for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        if (AutoEquip) await MenuEquipBest(loop);
         if (equipment.Count > 0)
         {
             for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Equip; tap++) await Tap(loop, "ui_up");

@@ -79,7 +79,13 @@ public sealed partial class RouteBattlePlayer
                 if (_medicine.Length == 0) Decision = $"Merchant {state.Catalog.Merchant} opened with gold={state.MoneyOwned}; a deliberate trade plan is required.";
                 else
                 {
-                    _shop ??= new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, _medicine);
+                    // Each merchant serves the planned items it stocks; plans for other merchants wait for theirs.
+                    if (_shop == null)
+                    {
+                        var stocked = Array.FindAll(_medicine, plan => Array.Exists(state.Catalog.Stock.ToArray(), entry => entry.Item == plan.Item));
+                        if (stocked.Length == 0) { Description = $"no planned item at merchant={state.Catalog.Merchant}"; return frame % 4 == 0 && !loop.Shop.Opening ? "ui_cancel" : null; }
+                        _shop = new ShopPlayer(DiscMenuCatalogs.For(loop.Disc).MainMenu, stocked);
+                    }
                     Description = $"medicine {string.Join(',', Array.ConvertAll(_medicine, plan => $"{plan.Item}:{plan.Target}"))} ({_shop.Name}) merchant={state.Catalog.Merchant}";
                     string? action = _shop.Step(state, loop.Shop.Opening); Decision = _shop.Decision; return action;
                 }
