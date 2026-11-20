@@ -44,6 +44,9 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     public static bool EscapeAll;
+    /// <summary>How many of the cheapest learned HP cure an actor keeps in EP before casting damaging or accuracy-down
+    /// Ether (--ether-reserve-heals, default 1); a party with no EP recovery in reach saves its cures.</summary>
+    public static int EtherReserveHeals = 1;
     private Intent _intent; private int _wantIndex = -1, _wantTarget = -1, _listTries, _targetTries, _goalTries, _moves;
     private readonly List<int> _plan = new(); private int _planStep;
     // The last press, to see whether the battle took it.
@@ -208,9 +211,15 @@ public sealed partial class RouteBattlePlayer
             _log($"ethers slot={actor.Slot} character={actor.Character.Id} learned=0x{(actor.Mounted ? actor.Character.Abilities3 : actor.Character.Abilities1):x4} deathblows=0x{actor.Character.Abilities0:x4} {string.Join(" ", shown)}");
         }
         string who = $"slot={actor.Slot} hp={actor.Hp}/{actor.MaxHp} ep={actor.Character.Ep}/{actor.Character.CombatMaxEp} ap={state.RemainingAp}{(actor.Mounted ? $" fuel={actor.Character.Gear.Fuel}" : "")}";
+        // The opponents' remaining HP, so a lost boss shows how close the party came.
+        var foes = new List<string>();
+        for (int slot = 3; slot < BattleState.SlotCount; slot++) { var foe = state[slot]; if (foe.Filled && foe.MaxHp > 0) foes.Add($"{slot}:{foe.Hp}/{foe.MaxHp}"); }
+        if (foes.Count > 0) who += $" foes=[{string.Join(" ", foes)}]";
         // --escape-all: a player walking back to town runs from every battle whose formation leaves Escape enabled
         // (formation flag 80h sets the command-table bit 80h and greys it out, e.g. bosses).
-        if (EscapeAll && !actor.Mounted && (actor.Character.CommandsEnabled & 0x80) == 0) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape (escape-all)"); return; }
+        // A member under the escape share is cured first: refused escapes give the opponents free rounds, and walking
+        // the next legs at a few HP loses the party to the next encounter.
+        bool escapeAll = EscapeAll && !actor.Mounted && (actor.Character.CommandsEnabled & 0x80) == 0;
         // The member to heal: the lowest HP share under 40%.
         int low = -1; double share = Math.Max(0.4, EscapeShare);
         for (int slot = 0; slot < 3; slot++)
@@ -218,6 +227,7 @@ public sealed partial class RouteBattlePlayer
             var member = state[slot]; if (!member.Filled || member.Hidden || member.Hp <= 0 || member.MaxHp <= 0) continue;
             double s = member.Hp / (double)member.MaxHp; if (s < share) { share = s; low = slot; }
         }
+        if (escapeAll && (low < 0 || share >= EscapeShare)) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape (escape-all)"); return; }
         if (low >= 0 && !actor.Mounted)
         {
             // An Ether that restores HP (the Ether list: its target is the party and its record heals) ...
@@ -256,7 +266,7 @@ public sealed partial class RouteBattlePlayer
             // Nothing heals: the actor runs (the ring's Escape), as a player with no recovery does.
             // Above that share it still fights: an escape is a coin flip (XenogearsCombatRules: roll < 50) and each
             // refused one gives the opponents a free round, so a nearly won battle is better finished.
-            if (_intent == Intent.Attack && actor.Slot == low && share < EscapeShare) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
+            if (_intent == Intent.Attack && (escapeAll || actor.Slot == low && share < EscapeShare)) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape"); return; }
             if (_intent != Intent.Attack) { _wantTarget = low; _log($"turn {who}: heal slot {low} ({state[low].Hp}/{state[low].MaxHp}) with {(_intent == Intent.HealEther ? "ether" : "item")} #{_wantIndex}"); if (_intent == Intent.HealEther) Ethers++; else Items++; return; }
         }
         // The native Gear ring has its own Escape page. Respect the same retreat threshold when it is
@@ -284,7 +294,7 @@ public sealed partial class RouteBattlePlayer
             int reserve=int.MaxValue,best=-1;var techniques=encounter.Techniques;
             for(int ability=0;ability<techniques.Length;ability++)
                 if(techniques[ability] is { } t && encounter.TechniqueAvailable(ability) && HealingEther(t) && encounter.TechniqueRestoresHp(ability))reserve=Math.Min(reserve,t.Cost);
-            if(reserve==int.MaxValue)reserve=0;
+            reserve=reserve==int.MaxValue?0:reserve*EtherReserveHeals;
             for(int ability=0;ability<techniques.Length;ability++)
                 if(techniques[ability] is { } t && encounter.TechniqueAvailable(ability) && encounter.TechniqueLowersPhysicalAccuracy(ability) &&
                    (t.Descriptor&7)==0 && RouteFootEtherPolicy.OpponentSelectable(t.Descriptor) && RouteFootEtherPolicy.Affordable(actor.Character.Ep,t.Cost,reserve) &&
@@ -306,7 +316,7 @@ public sealed partial class RouteBattlePlayer
             var techniques = encounter.Techniques;
             for (int ability = 0; ability < techniques.Length; ability++)
                 if (techniques[ability] is { } healing && encounter.TechniqueAvailable(ability) && HealingEther(healing) && encounter.TechniqueRestoresHp(ability)) cheapest = Math.Min(cheapest, healing.Cost);
-            if (cheapest != int.MaxValue) reserve = cheapest;
+            if (cheapest != int.MaxValue) reserve = cheapest * EtherReserveHeals;
             int best = -1;
             for (int ability = 0; ability < techniques.Length; ability++)
                 if (techniques[ability] is { } damage && encounter.TechniqueAvailable(ability) &&

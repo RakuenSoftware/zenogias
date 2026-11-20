@@ -11,7 +11,7 @@ namespace Xeno.Tests;
 /// </summary>
 internal sealed class RouteFieldYield
 {
-    private const int TrailEvery = 30, TrailKeep = 64, MaxYieldsPerPoint = 4, BackTicks = 900, HoldTicks = 600;
+    private const int TrailEvery = 30, TrailKeep = 64, MaxYieldsPerPoint = 12, BackTicks = 900, HoldTicks = 600;
     private readonly List<(double X, double Z)> _trail = new();
     private int _field = -1, _point = -1, _yields, _phase, _phaseTicks, _blocker = -1;
     private (double X, double Z) _retreat, _blockerAt, _aim;

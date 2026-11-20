@@ -34,7 +34,7 @@ public partial class ValidateDiscOpening : Node
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
             var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
-            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
@@ -139,6 +139,8 @@ public partial class ValidateDiscOpening : Node
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
                 else if (arg == "--escape-all") RouteBattlePlayer.EscapeAll = true;
+                // --ether-reserve-heals=N: EP kept for N cheapest HP cures before any damaging or accuracy-down Ether (default 1).
+                else if (arg.StartsWith("--ether-reserve-heals=", StringComparison.Ordinal)) RouteBattlePlayer.EtherReserveHeals = int.Parse(arg[22..]);
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--save-dir=", StringComparison.Ordinal)) saveDir = arg[11..];
                 else if (arg.StartsWith("--continue=", StringComparison.Ordinal)) continueSlot = int.Parse(arg[11..]);
@@ -600,10 +602,10 @@ public partial class ValidateDiscOpening : Node
                     bool saving = RouteFieldInteraction.ShouldSaveMenu(savePoint == routeIndex && plannedSave, loop.MainMenu.State.RequestMode);
                     if (!saving) { GD.Print($"DISC_OPENING menu opened off the route field={loop.FieldId} tick={tick}: cancelled"); for (int tap = 0; tap < 10 && loop.MainMenu.IsOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); } continue; }
                     if (route[routeIndex].X != SaveStep) routeIndex++;
-                    if (heals && loop.Campaign?.PartyRecord(0) is { } resting && resting.Hp * 10 < resting.MaxHp * 9)
+                    if (heals && LowestMember(loop, out int restSlot) is { } resting && resting.Hp * 10 < resting.MaxHp * 9)
                     {
                         long hp = resting.Hp, ep = resting.Ep;
-                        string used = await MenuHeal(loop, resting);
+                        string used = await MenuHeal(loop, resting, restSlot);
                         GD.Print($"DISC_OPENING save_menu_heal tick={tick} field={loop.FieldId} {used} hp={hp}->{resting.Hp}/{resting.MaxHp} ep={ep}->{resting.Ep}/{resting.MaxEp}");
                     }
                     var before = new byte[]?[TitleLoop.SaveSlots];
@@ -828,11 +830,11 @@ public partial class ValidateDiscOpening : Node
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
                 // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
                 // stack, confirm twice, confirm on the member, then cancel out (MenuHeal).
-                if (control && !window && !onMap && heals && !plannedSave && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign?.PartyRecord(0) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
+                if (control && !window && !onMap && heals && !plannedSave && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && LowestMember(loop, out int healSlot) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
-                    long before = leader.Hp; string used = await MenuHeal(loop, leader);
-                    GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
+                    long before = leader.Hp; string used = await MenuHeal(loop, leader, healSlot);
+                    GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} slot={healSlot} {used} hp={before}->{leader.Hp}/{leader.MaxHp}");
                     healRetry = leader.Hp * 4 < leader.MaxHp * 3 ? tick + 3600 : 0;
                     continue;
                 }
@@ -1033,7 +1035,12 @@ public partial class ValidateDiscOpening : Node
                             bool inQuad = quad >= 0 && view != null && RouteFieldTrigger.Contains(view.Host.TriggerBlock, quad,
                                 me.X >> 16, me.Y >> 16, me.Z >> 16, view.Host.Actor(view.Host.ControlledActor).Height,
                                 navQuadGoal?.Height ?? RouteFieldTrigger.Mode(view.Interpreter.Script, quad) is RouteFieldTrigger.HeightMode.Height or RouteFieldTrigger.HeightMode.Mixed);
-                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
+                            // Progress is the straight distance or, while navigating, a shorter walkmesh path: a detour around a channel or
+                            // across a bridge leads away from the goal while still advancing along the planned path.
+                            if (bestDistance == double.MaxValue) bestPath = int.MaxValue;
+                            bool pathProgress = navigate && NavPathTriangles >= 0 && NavPathTriangles < bestPath;
+                            if (pathProgress) bestPath = NavPathTriangles;
+                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (pathProgress) stuck = 0; else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
@@ -1106,6 +1113,21 @@ public partial class ValidateDiscOpening : Node
                                         return true;
                                     }
                                     if (!yielder.Active && !unstick.Active && stuck >= 240 && !YieldTo("stuck") && stillTicks >= 60) Unstick(aimDx, aimDz, "stuck");
+                                    // Probing past a wall while yielding still runs the yield's clocks; the probe ends once the yield
+                                    // holds (retreat reached, timed out or the blocker passed) or carries the body away from the retreat.
+                                    if (unstick.Active && yielder.Active)
+                                    {
+                                        var back = yielder.Step(view.Host, me, out bool yieldDone, out string yieldNote);
+                                        double rdx = yielder.Retreat.X - me.X / 65536.0, rdz = yielder.Retreat.Z - me.Z / 65536.0, rd = Math.Sqrt(rdx * rdx + rdz * rdz);
+                                        if (rd < yieldUnstickBest) yieldUnstickBest = rd;
+                                        if (back == null || yieldDone || rd > yieldUnstickBest + 16)
+                                        {
+                                            unstick.Cancel(); yieldUnstickBest = double.MaxValue;
+                                            GD.Print($"DISC_OPENING route unstick cancelled for yield field={field} at=({me.X >> 16},{me.Z >> 16}) retreat_distance={rd:0} {(yieldDone ? yieldNote : "")} tick={tick}");
+                                            if (yieldDone) { bestDistance = double.MaxValue; navTick = 0; navAim = null; GD.Print($"DISC_OPENING route yield end field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) {yieldNote} tick={tick}"); }
+                                            want = null; stuck = 0; goto RouteInputChosen;
+                                        }
+                                    }
                                     if (unstick.Active)
                                     {
                                         want = unstick.Step(me, out string unstickNote);
@@ -1128,7 +1150,7 @@ public partial class ValidateDiscOpening : Node
                                                 double rx = retreatAim is { } r ? r.X - me.X / 65536.0 : way.X, rz = retreatAim is { } r2 ? r2.Z - me.Z / 65536.0 : way.Z;
                                                 want = NavigationDirection(view.Host.Walkmesh, view.Host, view.Interpreter, me, learned, rx, rz, 0, -1);
                                                 if (tick % 120 == 0) GD.Print($"DISC_OPENING route yield steer field={field} at=({me.X >> 16},{me.Z >> 16}) want={want ?? "none"} tick={tick} nav {NavNote}");
-                                                if (stillTicks >= 60 && Unstick(rx, rz, "yield-retreat")) { stuck = 0; goto RouteInputChosen; }
+                                                if (stillTicks >= 60 && Unstick(rx, rz, "yield-retreat")) { stuck = 0; yieldUnstickBest = double.MaxValue; goto RouteInputChosen; }
                                             }
                                             else if (tick % 120 == 0) GD.Print($"DISC_OPENING route yield wait field={field} at=({me.X >> 16},{me.Z >> 16}) tick={tick} nav {NavNote}");
                                             NavWait = false;
@@ -1158,7 +1180,9 @@ public partial class ValidateDiscOpening : Node
                                         distance > 128 && aimDx * aimDx + aimDz * aimDz > 128 * 128) &&
                                     (view.Interpreter.Entities[view.Host.ControlledActor].ObjectFlags & 0xf80) == 0x200)
                                     want += "+ui_cancel";
-                                jumpWant = (jumps.Contains(routeIndex) && distance < 130 || navigate && view != null && NavJump) && tick % 6 < 3;
+                                // A :j point jumps within 130 units, or from as far as 260 once the walk stops closing in (a ledge lip or wall
+                                // short of the gap holds the body back, as a player then jumps from where they stand).
+                                jumpWant = (jumps.Contains(routeIndex) && (distance < 130 || stuck > 60 && distance < 260) || navigate && view != null && NavJump) && tick % 6 < 3;
                             }
                         }
                     }
@@ -1212,13 +1236,22 @@ public partial class ValidateDiscOpening : Node
         RouteBattlePlayer.PressInput(action,false); await Step(loop, 4);
     }
 
+    /// <summary>The party member (slot 0..2) with the lowest HP share, the one a player heals first.</summary>
+    private static CharacterState? LowestMember(TitleLoop loop, out int slot)
+    {
+        slot = -1; CharacterState? lowest = null;
+        for (int member = 0; member < 3; member++)
+            if (loop.Campaign?.PartyRecord(member) is { MaxHp: > 0 } record && (lowest == null || record.Hp * lowest.MaxHp < lowest.Hp * record.MaxHp)) { lowest = record; slot = member; }
+        return lowest;
+    }
+
     /// <summary>
     /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
     /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
     /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 90% or
     /// the stack is gone; then cancel out. Returns what was used.
     /// </summary>
-    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader)
+    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader, int slot = 0)
     {
         var menu = loop.MainMenu; string used = "nothing"; bool alreadyOpen = menu.IsOpen;
         if (!alreadyOpen) await Tap(loop, "battle_medium");
@@ -1239,7 +1272,9 @@ public partial class ValidateDiscOpening : Node
                 for (int tap = 0; tap < 200 && items.Index != target; tap++)
                     await Tap(loop, target - items.Index >= 2 ? "ui_down" : target > items.Index ? "ui_right" : items.Index - target >= 2 ? "ui_up" : "ui_left");
                 await Tap(loop, "ui_accept"); await Tap(loop, "ui_accept");
-                for (int tap = 0; tap < 12 && items.Targeting && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
+                // Targeting starts on the leader; the pad steps through the party to the member being healed.
+                for (int tap = 0; tap < 6 && items.Targeting && items.Member != slot; tap++) await Tap(loop, tap < 3 ? "ui_down" : "ui_up");
+                for (int tap = 0; tap < 12 && items.Targeting && items.Member == slot && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
             }
         }
         for (int tap = 0; tap < 10 && menu.IsOpen && (!alreadyOpen || menu.Items != null); tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
@@ -1349,6 +1384,8 @@ public partial class ValidateDiscOpening : Node
     /// path's triangles. NavWait distinguishes a blocked plan from direct steering; blocked plans pause ordinary input.
     /// </summary>
     private static string NavNote = "";
+    /// <summary>Walkmesh triangles left on the last planned path, -1 when no path was planned.</summary>
+    private static int NavPathTriangles = -1;
     private readonly record struct NavigationPortal(Xeno.Field.IFieldHost Host, int Actor, int From, int To, (double X, double Z) Point, (double X, double Z) Into, int[] Nodes, bool Targeted = false);
     private static NavigationPortal? _navPortal;
     /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
@@ -1370,7 +1407,7 @@ public partial class ValidateDiscOpening : Node
     internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
         int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
-        NavNote = "no walkmesh"; NavJump = NavWait = false; _navPortal = null; resolvedQuad = null;
+        NavNote = "no walkmesh"; NavPathTriangles = -1; NavJump = NavWait = false; _navPortal = null; resolvedQuad = null;
         (double X, double Z)? Wait(string reason) { NavWait = true; NavNote += " " + reason; return null; }
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return Wait("no navigation surface");
@@ -1646,6 +1683,7 @@ public partial class ValidateDiscOpening : Node
             if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], points[^1], (portalCenter.X, portalCenter.Z), path.Skip(first).Take(13).ToArray()); }
         }
         if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
+        NavPathTriangles = path.Count;
         NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
         bool Line(double fx, double fz, (double X, double Z) to)
         {
