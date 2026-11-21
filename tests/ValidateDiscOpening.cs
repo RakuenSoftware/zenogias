@@ -155,7 +155,10 @@ public partial class ValidateDiscOpening : Node
                 else if (arg == "--auto-equip") AutoEquip = true;
                 else if (arg.StartsWith("--heal-share=", StringComparison.Ordinal)) RouteBattlePlayer.HealShare = double.Parse(arg[13..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--heal-below=", StringComparison.Ordinal)) RouteBattlePlayer.HealBelow = int.Parse(arg[13..]);
+                else if (arg == "--no-offensive-ether") RouteBattlePlayer.NoOffensiveEther = true;
+                else if (arg == "--dump-battle") DumpBattle = true;
                 else if (arg == "--dump-merchants") DumpMerchants = true;
+                else if (arg.StartsWith("--scan-var=")) foreach (var v in arg["--scan-var=".Length..].Split(',')) ScanVariables.Add(Convert.ToInt32(v, 16));
                 else if (arg.StartsWith("--scan-progress=")) { var range = arg["--scan-progress=".Length..].Split(':'); ScanProgress = (int.Parse(range[0]), int.Parse(range[1])); }
                 // --ether-reserve-heals=N: EP kept for N cheapest HP cures before any damaging or accuracy-down Ether (default 1).
                 else if (arg.StartsWith("--ether-reserve-heals=", StringComparison.Ordinal)) RouteBattlePlayer.EtherReserveHeals = int.Parse(arg[22..]);
@@ -573,6 +576,7 @@ public partial class ValidateDiscOpening : Node
                     string? tap;
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
+                        if (DumpBattle && battleOf != encounter) DumpBattleSource(loop, encounter);
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); }
                         tap = manualUiPadOwner ? manualUiAction : cautiousBattles ? unreachablePlayer!.Override(encounter,battlePlayer,()=>battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction))
                             : battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
@@ -930,6 +934,28 @@ public partial class ValidateDiscOpening : Node
                         if (scanFound.Count > 0) GD.Print($"DISC_OPENING progress_refs field={scanField} {string.Join(" ", scanFound)}");
                     }
                     GD.Print($"DISC_OPENING progress_scan fields={scannedFields} tests=" + string.Join(" ", seen.Select(kv => $"{kv.Key}x{kv.Value}")));
+                    // --scan-var=0xNNN[,...]: every test (02), store/arithmetic (35..3f) and packed bit set/clear (fe 0a / fe 0b) of
+                    // those variables in every field, with the owning actor and slot.
+                    foreach (int variable in ScanVariables)
+                        for (int scanField = 0; scanField < 800; scanField++)
+                        {
+                            Xeno.Field.FieldScript varScript;
+                            try { varScript = new Xeno.Field.FieldScript(Xeno.Disc.FieldArchive.Load(loop.Disc, scanField).Script); } catch { continue; }
+                            var varCode = varScript.Code.Span; var varFound = new List<string>();
+                            for (int pc = 0; pc + 5 < varCode.Length; pc++)
+                            {
+                                byte op = varCode[pc]; string? what = null;
+                                if ((op == 0x02 || op >= 0x35 && op <= 0x3f) && (varCode[pc + 1] | varCode[pc + 2] << 8) == variable)
+                                    what = op == 0x02 ? $"if{varCode[pc + 5]:x2}:{(short)(varCode[pc + 3] | varCode[pc + 4] << 8)}" : $"op{op:x2}:{(short)(varCode[pc + 3] | varCode[pc + 4] << 8)}";
+                                else if (op == 0xfe && (varCode[pc + 1] == 0x0a || varCode[pc + 1] == 0x0b) && (varCode[pc + 2] | varCode[pc + 3] << 8) >> 4 == variable)
+                                    what = $"{(varCode[pc + 1] == 0x0a ? "setbit" : "clrbit")}{(varCode[pc + 2] & 15)}";
+                                if (what == null) continue;
+                                int owner = -1, ownerSlot = -1, ownerEntry = -1;
+                                for (int actor = 0; actor < varScript.ActorCount; actor++) for (int slot = 0; slot < Xeno.Field.FieldScript.SlotsPerActor; slot++) { int entry = varScript.Entry(actor, slot); if (entry <= pc && entry > ownerEntry) { ownerEntry = entry; owner = actor; ownerSlot = slot; } }
+                                varFound.Add($"a{owner}s{ownerSlot}@{pc:x4}:{what}");
+                            }
+                            if (varFound.Count > 0) GD.Print($"DISC_OPENING var_refs var={variable:x3} field={scanField} {string.Join(" ", varFound)}");
+                        }
                 }
                 // --auto-equip: once, at the first field control, the party wears the best gear it carries.
                 if (control && !window && !onMap && AutoEquip && !autoEquipped && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled)
@@ -1356,6 +1382,33 @@ public partial class ValidateDiscOpening : Node
     /// <summary>--auto-equip: at the first field control and at every save, each member wears the best gear the bags hold.</summary>
     private static bool AutoEquip, DumpMerchants;
     private static (int Lo, int Hi)? ScanProgress;
+    private static bool DumpBattle;
+
+    /// <summary>--dump-battle: at each battle's start, its formation row, battle event program and every enemy type's AI
+    /// programs (turn, 1, reaction, end of turn) as four-byte instructions up to the first end byte (fd / ff).</summary>
+    private static void DumpBattleSource(TitleLoop loop, Xeno.Combat.BattleEncounter encounter)
+    {
+        if (loop.DiscBattleRequest is not { } request) return;
+        var row = Xeno.Disc.BattleArenaSource.Formation(request.EncounterBlock(loop.Disc), request.Formation);
+        var formation = new Xeno.Disc.BattleFormation(row);
+        GD.Print($"DISC_OPENING battle_source field={request.Field} formation={request.Formation} row={Convert.ToHexString(row)} flags={formation.Flags:x2} event_enabled={formation.EventEnabled} event={formation.Event} enemy_set={formation.EnemySet} event_program={(encounter.EventProgram is { } installed ? installed.File.Length : -1)} event_messages={encounter.EventMessages.Length}");
+        if (encounter.EventProgram is { } eventProgram) GD.Print($"DISC_OPENING battle_event_bytes {Convert.ToHexString(eventProgram.File.Span)}");
+        var script = new Xeno.Combat.EnemyAiScript(loop.Disc.DirectoryFile(Xeno.Disc.BattleSource.EnemyDirectory, formation.EnemySet * 2));
+        for (int type = 0; type < Xeno.Combat.EnemyAiScript.Types; type++)
+            for (int program = 0; program < 4; program++)
+            {
+                int start; try { start = script.Start(type, program); } catch { continue; }
+                if (start < 0) continue;
+                var code = script.Code; var words = new List<string>();
+                for (int pc = start; pc + 4 <= code.Length && words.Count < 400; pc += 4)
+                {
+                    words.Add($"{pc:x4}:{code[pc]:x2}{code[pc + 1]:x2}{code[pc + 2]:x2}{code[pc + 3]:x2}");
+                    if (code[pc] is 0xfd or 0xff) break;
+                }
+                GD.Print($"DISC_OPENING battle_ai type={type} program={program} " + string.Join(" ", words));
+            }
+    }
+    private static readonly List<int> ScanVariables = new();
 
     /// <summary>How a player weighs the Equip screen's shown values when comparing candidates.</summary>
     private static int EquipScore(CharacterDisplayStats shown) =>

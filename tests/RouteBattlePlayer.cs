@@ -46,6 +46,7 @@ public sealed partial class RouteBattlePlayer
     /// <summary>The HP share under which a member is healed (--heal-share, default 0.4), and an absolute HP under which a
     /// member is healed whatever its share (--heal-below, default 0: a boss whose single hits take more than the share leaves).</summary>
     public static double HealShare = 0.4;
+    public static bool NoOffensiveEther;
     public static int HealBelow;
     public static bool EscapeAll;
     /// <summary>How many of the cheapest learned HP cure an actor keeps in EP before casting damaging or accuracy-down
@@ -316,7 +317,8 @@ public sealed partial class RouteBattlePlayer
         Span<int> physicalPlan = stackalloc int[7];
         var (bestRow, length) = PlanFootAttack(encounter, actor, state.RemainingAp, physicalPlan);
         _footEther.PreparePhysicalPlan(actor.Slot, actor.Character, actor.Character.Abilities0, state.RemainingAp, physicalPlan[..length]);
-        if (!physicalOpening && _footEther.EtherTurn(actor.Slot) && (actor.CommandTable & 0x20) == 0)
+        // --no-offensive-ether: every on-foot turn is physical, keeping EP for healing Ethers (a foe that shrugs off Ether).
+        if (!NoOffensiveEther && !physicalOpening && _footEther.EtherTurn(actor.Slot) && (actor.CommandTable & 0x20) == 0)
         {
             int reserve = 0, cheapest = int.MaxValue;
             var techniques = encounter.Techniques;
