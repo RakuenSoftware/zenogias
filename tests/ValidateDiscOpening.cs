@@ -34,7 +34,7 @@ public partial class ValidateDiscOpening : Node
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
             var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
-            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; bool autoEquipped = false, merchantsDumped = false; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; bool autoEquipped = false, merchantsDumped = false, progressScanned = false; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
@@ -156,6 +156,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--heal-share=", StringComparison.Ordinal)) RouteBattlePlayer.HealShare = double.Parse(arg[13..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--heal-below=", StringComparison.Ordinal)) RouteBattlePlayer.HealBelow = int.Parse(arg[13..]);
                 else if (arg == "--dump-merchants") DumpMerchants = true;
+                else if (arg.StartsWith("--scan-progress=")) { var range = arg["--scan-progress=".Length..].Split(':'); ScanProgress = (int.Parse(range[0]), int.Parse(range[1])); }
                 // --ether-reserve-heals=N: EP kept for N cheapest HP cures before any damaging or accuracy-down Ether (default 1).
                 else if (arg.StartsWith("--ether-reserve-heals=", StringComparison.Ordinal)) RouteBattlePlayer.EtherReserveHeals = int.Parse(arg[22..]);
                 else if (arg.StartsWith("--escape-share=", StringComparison.Ordinal)) RouteBattlePlayer.EscapeShare = double.Parse(arg[15..], System.Globalization.CultureInfo.InvariantCulture);
@@ -664,6 +665,11 @@ public partial class ValidateDiscOpening : Node
                     {
                         lastView = view; shown = ""; quiet = 0;
                         GD.Print($"DISC_OPENING field={view.FieldId} field_word={view.State.Control.Field:x4} entry={loop.FieldEntry} actors={view.Interpreter.Entities.Length} startup_executed={view.Interpreter.Executed} tick={tick}");
+                        // Trigger quads (exits and scene floor areas) with their centers, for planning FIELD:qN steps.
+                        var quads = new List<string>();
+                        for (int q = 0; view.Host.TriggerBlock != null && (q + 1) * FieldInterpreter.TriggerQuadSize <= view.Host.TriggerBlock.Length; q++)
+                        { var c = RouteFieldTrigger.Center(view.Host.TriggerBlock, q); quads.Add($"q{q}:({c.X},{c.Z})"); }
+                        GD.Print($"DISC_OPENING quads field={view.FieldId} " + string.Join(" ", quads));
                     }
                     if (tick % 600 == 0)
                     {
@@ -895,6 +901,35 @@ public partial class ValidateDiscOpening : Node
                         }
                         if (scanFound.Count > 0) GD.Print($"DISC_OPENING merchant_actors field={scanField} {string.Join(" ", scanFound)}");
                     }
+                }
+                // --scan-progress=LO:HI: once, every field script's tests (02 var0 const ctrl) and stores (35 var0 const ctrl) of
+                // story progress (variable 0) against a constant in LO..HI, with the owning actor and slot, then how often
+                // each constant is tested against it across all fields.
+                if (control && ScanProgress is { } progressRange && !progressScanned)
+                {
+                    progressScanned = true; int scannedFields = 0; var seen = new SortedDictionary<int, int>();
+                    for (int scanField = 0; scanField < 800; scanField++)
+                    {
+                        Xeno.Disc.FieldArchive scanArchive;
+                        try { scanArchive = Xeno.Disc.FieldArchive.Load(loop.Disc, scanField); } catch { continue; }
+                        Xeno.Field.FieldScript scanScript;
+                        try { scanScript = new Xeno.Field.FieldScript(scanArchive.Script); } catch { continue; }
+                        scannedFields++; var scanCode = scanScript.Code.Span; var scanFound = new List<string>();
+                        for (int scanPc = 0; scanPc + 5 < scanCode.Length; scanPc++)
+                        {
+                            byte op = scanCode[scanPc]; if (op != 0x02 && op != 0x35 || scanCode[scanPc + 1] != 0 || scanCode[scanPc + 2] != 0) continue;
+                            int scanControl = scanCode[scanPc + 5], scanValue = (short)(scanCode[scanPc + 3] | scanCode[scanPc + 4] << 8);
+                            if (op == 0x02 && (scanControl & 0xf0) != 0x40 || op == 0x35 && (scanControl & 0x40) == 0) continue;
+                            if (op == 0x02) seen[scanValue] = seen.GetValueOrDefault(scanValue) + 1;
+                            if (scanValue < progressRange.Lo || scanValue > progressRange.Hi) continue;
+                            int scanOwner = -1, scanOwnerSlot = -1, scanOwnerEntry = -1;
+                            for (int scanActor = 0; scanActor < scanScript.ActorCount; scanActor++) for (int scanSlot = 0; scanSlot < Xeno.Field.FieldScript.SlotsPerActor; scanSlot++) { int scanEntry = scanScript.Entry(scanActor, scanSlot); if (scanEntry <= scanPc && scanEntry > scanOwnerEntry) { scanOwnerEntry = scanEntry; scanOwner = scanActor; scanOwnerSlot = scanSlot; } }
+                            string what = op == 0x35 ? "set" : (scanControl & 0xf) switch { 0 => "==", 1 => "!=", 2 => ">", 3 => "<", 4 => ">=", 5 => "<=", _ => $"c{scanControl & 0xf}" };
+                            scanFound.Add($"a{scanOwner}s{scanOwnerSlot}@{scanPc:x4}:{what}{scanValue}");
+                        }
+                        if (scanFound.Count > 0) GD.Print($"DISC_OPENING progress_refs field={scanField} {string.Join(" ", scanFound)}");
+                    }
+                    GD.Print($"DISC_OPENING progress_scan fields={scannedFields} tests=" + string.Join(" ", seen.Select(kv => $"{kv.Key}x{kv.Value}")));
                 }
                 // --auto-equip: once, at the first field control, the party wears the best gear it carries.
                 if (control && !window && !onMap && AutoEquip && !autoEquipped && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled)
@@ -1320,6 +1355,7 @@ public partial class ValidateDiscOpening : Node
 
     /// <summary>--auto-equip: at the first field control and at every save, each member wears the best gear the bags hold.</summary>
     private static bool AutoEquip, DumpMerchants;
+    private static (int Lo, int Hi)? ScanProgress;
 
     /// <summary>How a player weighs the Equip screen's shown values when comparing candidates.</summary>
     private static int EquipScore(CharacterDisplayStats shown) =>
