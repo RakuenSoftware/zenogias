@@ -28,12 +28,12 @@ public static class BattleEncounterSource
     /// <summary>Result delivery: drop class n goes to inventory bank DropCategories[n] (the Result commit 801e42c4).</summary>
     public static readonly int[] DropCategories = [1, 2, 0, 3, 4];
 
-    public static JsonDocument Build(XenoDisc disc, int field, int formationIndex, IReadOnlyList<BattleFighter> fighters) =>
-        Build(disc, field, FieldArchive.Load(disc, field).Encounters, formationIndex, fighters);
+    public static JsonDocument Build(XenoDisc disc, int field, int formationIndex, IReadOnlyList<BattleFighter> fighters, Func<int, byte?>? aboveUnpack = null) =>
+        Build(disc, field, FieldArchive.Load(disc, field).Encounters, formationIndex, fighters, aboveUnpack);
 
     /// <summary>The same over the formation buffer 800658dc as its starter filled it (a field's encounter section, a world-map
     /// region's block); <paramref name="field"/> only names the battle.</summary>
-    public static JsonDocument Build(XenoDisc disc, int field, byte[] encounters, int formationIndex, IReadOnlyList<BattleFighter> fighters)
+    public static JsonDocument Build(XenoDisc disc, int field, byte[] encounters, int formationIndex, IReadOnlyList<BattleFighter> fighters, Func<int, byte?>? aboveUnpack = null)
     {
         var source = BattleSource.Load(disc, BattleArenaSource.Formation(encounters, formationIndex));
         var f = source.Formation; bool escort = (f.Flags & EscortFlag) != 0;
@@ -62,6 +62,7 @@ public static class BattleEncounterSource
             var seen = new HashSet<(int, int)>();
             foreach (var (character, gear) in kits) if (seen.Add((character, gear))) WriteKit(w, overlay, chain, character, gear, gear >= 0 ? bank.GearAttacks(gear) : bank.CharacterAttacks(character));
             w.WriteEndArray();
+            WriteRecordDelays(w, bank, fighters, escort, aboveUnpack);
             w.WriteStartArray("attack_chain"); foreach (byte entry in chain) w.WriteNumberValue(entry); w.WriteEndArray();
             var (patterns, rows) = overlay.DeathblowPatterns();
             w.WriteStartObject("deathblow_patterns");
@@ -155,6 +156,57 @@ public static class BattleEncounterSource
         if (mounted) WriteRecords(w, "enemy_gear_attacks", "enemy_gear_attack_descriptors", common, DecodeAll(common, true));
     }
 
+    /// <summary>
+    /// "record_delays": byte 27h (signed) of the 240 attack records 801e54e0..801e5600 copies for the three party slots: each
+    /// seated character's on-foot bank (5f0h bytes from bank part 4 + character) to [800c34b0] + 1058h + slot*5f0h, and the
+    /// Gear bank of the entity's Gear byte (an ff byte reads Gear 0, 801e5554..801e5568; party slots 1 and 2 of a guest-Gear
+    /// formation take Gear 11h, 801e5520..801e5548) to + 2228h + slot*690h. A slot without a character (7fh) is skipped and
+    /// keeps the battle BSS's zero (0). The reload 80098af8 reads them (XenogearsCombatRules.ReloadValue).
+    /// </summary>
+    private static void WriteRecordDelays(Utf8JsonWriter w, BattleBank bank, IReadOnlyList<BattleFighter> fighters, bool escort, Func<int, byte?>? above)
+    {
+        const int Foot = 38, Gear = 42, Size = BattleAttackRecord.Size;
+        var delays = new sbyte?[BattleRecordDelayLayout.RecordDelayCount];
+        for (int slot = 0; slot < 3; slot++)
+        {
+            // 801e5488..801e54ac: a guest-Gear formation seats the guest character in party slots 1 and 2.
+            int character = slot < fighters.Count ? fighters[slot].Character : escort ? EscortCharacter : -1;
+            if (character < 0)
+            {
+                // 801e54e8: an empty slot (7fh) is skipped; its two copies keep the battle BSS's zero (the module clear
+                // 80019560; the retail sandbox's loader run on 247.15 with two fighters leaves slot 2's banks all zero).
+                for (int record = 0; record < Foot; record++) delays[slot * Foot + record] = 0;
+                for (int record = 0; record < Gear; record++) delays[3 * Foot + slot * Gear + record] = 0;
+                continue;
+            }
+            int gear = escort && slot > 0 ? EscortGear : slot < fighters.Count && fighters[slot].Gear is >= 0 and < 0xff ? fighters[slot].Gear : 0;
+            byte[] foot = bank.CharacterAttacks(character), gears = bank.GearAttacks(gear);
+            for (int record = 0; record < Foot; record++) delays[slot * Foot + record] = CopiedByte(foot, record * Size + 0x27, above);
+            for (int record = 0; record < Gear; record++) delays[3 * Foot + slot * Gear + record] = CopiedByte(gears, record * Size + 0x27, above);
+        }
+        // 801e561c..801e5640: the common attack bank (directory word +10h, bank part 3) copied 1f40h bytes to + 35d8h, right
+        // after the Gear banks (800d02c0).
+        byte[] common = bank.CommonAttacks;
+        for (int record = 0; record < BattleRecordDelayLayout.CommonRecords; record++)
+            delays[BattleRecordDelayLayout.PartyRecordDelays + record] = CopiedByte(common, record * Size + 0x27, above);
+        w.WriteStartArray("record_delays"); foreach (sbyte? delay in delays) { if (delay is { } known) w.WriteNumberValue(known); else w.WriteNullValue(); } w.WriteEndArray();
+    }
+
+    /// <summary>
+    /// Byte <paramref name="at"/> of the loader's fixed-size copy (5f0h, 690h, 1f40h) of an unpacked bank. 80032e88 unpacks
+    /// into a mode-1 block of the unpacked length (rounded to 4) taken from the top of the free heap, right under the
+    /// entry's piece buffer (retail sandbox, 247.15 / 268.14), so past the bank the copy reads the rounding (an earlier
+    /// unpack's bytes), the 8-byte heap header (absolute addresses), then the block above: <paramref name="above"/> gives
+    /// its byte at an offset (the standard entry's piece buffer, Xeno.Combat.BattleEntryCapture.Byte; null when the battle
+    /// start laid none out or the byte is not decided). Null where none of that is modelled; the reload 80098af8 refuses it.
+    /// </summary>
+    private static sbyte? CopiedByte(byte[] bank, int at, Func<int, byte?>? above)
+    {
+        if (at < bank.Length) return unchecked((sbyte)bank[at]);
+        int past = at - ((bank.Length + 3) & ~3) - 8;
+        return past >= 0 && above?.Invoke(past) is { } value ? unchecked((sbyte)value) : null;
+    }
+
     private static void WriteKit(Utf8JsonWriter w, BattleOverlayTables overlay, byte[] chain, int character, int gear, byte[] records)
     {
         bool mounted = gear >= 0; var decoded = DecodeAll(records, mounted); int count = decoded.Length;
@@ -199,6 +251,9 @@ public static class BattleEncounterSource
             w.WriteStartArray("gear_attacks");
             for (int index = 0; index < 15; index++) { w.WriteStartObject(); w.WriteNumber("record", index); w.WriteNumber("animation", Byte(index, 2)); w.WriteNumber("fuel", U16(index, 0x24)); w.WriteEndObject(); }
             w.WriteEndArray();
+            // Records 15..17: the basic records 0..2 and the mode-4 records 12..14 against a recipient on foot (8009ca90);
+            // their animation byte +2 becomes the action's kind (8009c418..8009c428 -> 800d2c98 -> 80087e24).
+            if (count >= 18) { w.WriteStartArray("gear_foot_animations"); for (int index = 15; index < 18; index++) w.WriteNumberValue(Byte(index, 2)); w.WriteEndArray(); }
         }
         else
         {
@@ -307,4 +362,12 @@ public static class BattleEncounterSource
         w.WriteEndObject();
         w.WriteEndObject();
     }
+}
+
+/// <summary>Layout of the reload-delay table (byte 27h of each copied attack record): per party slot the on-foot bank
+/// (5f0h copy, 38 records) and the Gear bank (690h copy, 42 records), then the common attack bank (200 records at 800d02c0).</summary>
+public static class BattleRecordDelayLayout
+{
+    public const int FootRecords = 38, GearRecords = 42, CommonRecords = 200, PartyRecordDelays = 3 * (FootRecords + GearRecords),
+        RecordDelayCount = PartyRecordDelays + CommonRecords;
 }

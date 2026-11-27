@@ -75,6 +75,7 @@ public sealed class BattleDamageDisplays : Xeno.Battle.IKernelUpdateObjects
 
     /// <summary>800d2d68 != 0: the total object is in the lists; its order, and whether its digits were built (+64).</summary>
     public bool TotalShown { get; private set; }
+    bool Xeno.Battle.IKernelUpdateObjects.HoldsAllowedTask => TotalShown;
     public long TotalOrder { get; private set; }
     public bool TotalBuilt { get; private set; }
     /// <summary>800c3d38 / 800d3630: the total and kind 800bd1fc set last; 800d3680 the one built (-1 none).</summary>

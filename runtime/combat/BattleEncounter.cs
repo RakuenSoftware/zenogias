@@ -20,6 +20,8 @@ public sealed partial class BattleEncounter
     private readonly BattleItem[] _items=new BattleItem[48];
     private readonly BattlePlayerAttack[,,,] _playerAttacks=new BattlePlayerAttack[3,2,8,3];
     private readonly BattleGearAttack[]?[] _gearAttacks=new BattleGearAttack[]?[3];
+    /// <summary>Each mounted slot's Gear records 15..17 animation bytes (+2), the ones 8009ca90 substitutes against a recipient on foot.</summary>
+    private readonly int[]?[] _gearFootAnimations=new int[]?[3];
     private readonly BattleFootDeathblow[]?[] _footDeathblows=new BattleFootDeathblow[]?[3];
     private readonly FootDeathblowPatterns? _footPatterns;
     private readonly BattleTechnique?[][][] _techniques=[[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]],[new BattleTechnique?[16],new BattleTechnique?[16]]];
@@ -150,6 +152,8 @@ public sealed partial class BattleEncounter
                 // holding any learned Gear Deathblow (bits 1c00h, 380h, 70h of the character's third ability word).
                 int learned=State[slot].Character.Abilities2;
                 State[slot].AttackLevel=0;State[slot].MaxAttackLevel=(learned&0x70)!=0?3:(learned&0x380)!=0?2:(learned&0x1c00)!=0?1:0;
+                // 800986d8..800987b8: the same pass rebuilds a command-loadout-7 entity's Gear from the entity.
+                if(entity.CommandLoadout==7)XenogearsCombatRules.RebuildLoadoutSevenGear(entity);
             }
             if (escort)
             {
@@ -181,7 +185,10 @@ public sealed partial class BattleEncounter
             for (int slot=0;slot<BattleState.SlotCount;slot++)
             {
                 var actor=State[slot];if (!actor.Filled) continue;
-                if ((uint)actor.Row>=(actor.Mounted?8:4)) throw new ArgumentException("Invalid original formation row.");
+                // Retail 801e4258..801e4628 takes each row byte as it is (formation +4/+18h, & 7Fh) and counts the actor into
+                // 800d301c + (row [+8 enemy] [+10h Gear])*4; the arena configuration has eight rows of spots for both kinds
+                // (+4 + row*20h, +100h + row*8), so an on-foot enemy may stand in rows 4..7 (formation 423.10's troops).
+                if ((uint)actor.Row>=8) throw new ArgumentException("Invalid original formation row.");
                 if(actor.Mounted && !source.TryGetProperty("gear_positions",out _))throw new ArgumentException("Mounted enemy has no original Gear formation positions.");
                 ref var row=ref State.Formations[actor.Row+(slot<3?0:8)+(actor.Mounted?16:0)];
                 int member=actor.Mounted?0:row.Count;if (member>=(slot<3?3:5)) throw new ArgumentException("The source formation exceeds its row capacity.");
@@ -208,6 +215,13 @@ public sealed partial class BattleEncounter
             var partySlots=new int[partyCount];var enemySlots=new int[enemyCount];for (int index=0;index<partyCount;index++) partySlots[index]=party[index].Slot;for (int index=0;index<enemyCount;index++) enemySlots[index]=enemies[index].Slot;
             State.Cycle=new() { Party=partySlots,Enemies=enemySlots };
             var partyProfiles=source.GetProperty("party_attacks");
+            // Byte 27h of the party's copied attack banks (BattleEncounterSource.WriteRecordDelays), for the reload 80098af8.
+            if(source.TryGetProperty("record_delays",out var recordDelays))
+            {
+                if(recordDelays.GetArrayLength()!=BattleState.RecordDelayCount)throw new ArgumentException("Invalid original attack record delay count.");
+                for(int index=0;index<BattleState.RecordDelayCount;index++)
+                    State.RecordDelays[index]=recordDelays[index].ValueKind==JsonValueKind.Null?BattleState.UnknownDelay:recordDelays[index].GetSByte();
+            }
             for (int slot=0;slot<11;slot++)
             {
                 var actor=State[slot];if (!actor.Filled) continue;
@@ -242,6 +256,12 @@ public sealed partial class BattleEncounter
                                     table[entryIndex]=new(entryRecord,entryAnimation,entryFuel,!entry.TryGetProperty("installed",out var installed) || installed.GetBoolean());
                                 }
                                 _gearAttacks[slot]=table;
+                                if(profile.TryGetProperty("gear_foot_animations",out var footAnimations))
+                                {
+                                    if(footAnimations.GetArrayLength()!=3)throw new ArgumentException("Invalid original Gear foot-recipient animations.");
+                                    var animations=new int[3];for(int foot=0;foot<3;foot++)animations[foot]=footAnimations[foot].GetInt32();
+                                    _gearFootAnimations[slot]=animations;
+                                }
                             }
                             if(gear>=0 && profile.TryGetProperty("special_options",out var specialOptions))LoadSpecialOptions(slot,actor,profile.GetProperty("records"),specialOptions);
                             if(gear<0 && profile.TryGetProperty("foot_deathblows",out var footDeathblows))

@@ -190,6 +190,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 foreach (int slot in battle.Cycle.Party)
                 {
                     var participant = battle[slot]; if (!participant.Filled) continue; var actor = participant.Character;
+                    ReturnLoadoutSevenHp(participant);
                     actor.Hp = Math.Min(actor.Hp, actor.MaxHp); actor.Ep = Math.Min(actor.Ep, actor.MaxEp);
                     if ((actor.Status7c & 0xc000) != 0) actor.Hp = 1;
                     var gear=actor.Gear;
@@ -362,7 +363,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 }
                 if (action.Kind==BattleActionKind.Item)
                 {
-                    battle.DefeatedMask=0;
+                    // 80085c48 (from the item input 8008ba04): 800c48e8 = 0 and the hit mask 800d2c94 = the item's target mask.
+                    battle.DefeatedMask=0; battle.PlayerHitMask=action.TargetMask&0xffff;
                     var use=executor.ExecuteChild(world,new CombatCommand(CombatOperation.ItemTransaction,participant,Target:battle[action.Target],Mask:action.TargetMask,Variable:action.Argument,ModifierTarget:battle[action.Target],Item:action.Item));
                     if (!use.Succeeded) return use;
                     for (int slot=0;slot<BattleState.SlotCount;slot++) action.Impact[slot]=battle.Damage[slot];
@@ -386,8 +388,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (!copied.Filled || source < 3 || participant.Slot < 3) return new(false, $"CopyEnemy of slot {participant.Slot} names slot {source}, which holds no enemy program words (800d3400 + (slot-3)*40h).");
                     participant.EnemyType = copied.EnemyType; participant.ReactionProgram = copied.ReactionProgram; participant.EndTurnProgram = copied.EndTurnProgram;
                     actor.CopyEntity(copied.Character);
-                    // Entity bytes the participant owns: +54h, +148h, +149h and the Gear's armour loss (+a4h + 99h).
+                    // Entity bytes the participant owns: +54h, +148h, +149h, +162h and the Gear's armour loss (+a4h + 99h).
                     participant.HyperGauge = copied.HyperGauge; participant.AttackLevel = copied.AttackLevel; participant.MaxAttackLevel = copied.MaxAttackLevel; participant.GearDefenceLoss = copied.GearDefenceLoss;
+                    participant.Mode4Turns = copied.Mode4Turns;
                     action.Target = source; continue;
                 }
                 if (action.Kind != BattleActionKind.Attack) continue;
@@ -396,13 +399,19 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 for (int targetSlot=0;targetSlot<11;targetSlot++) if ((action.TargetMask&(1<<targetSlot))!=0) { action.Target=targetSlot;break; }
                 if(action.TargetMask!=0)participant.CurrentTarget=action.Target;
                 aggregate.Clear(); for (int i = 0; i < aggregate.Length; i++) aggregate[i].Type = -1;
-                battle.DefeatedMask = 0; int evaluated = action.DamageRecord;
-                // 80094310 calls 80096824 once before the recipient loop for a loadout-1 Ether caster.
-                // Kind 2's 80095a78 does not read the failed-cast byte: selector and duration still execute.
-                if (!participant.Mounted && actor.CommandLoadout == 1 &&
-                    (uint)action.DamageRecord < profile.StatusEtherCastBonuses.Length &&
-                    profile.StatusEtherCastBonuses[action.DamageRecord] is >= 0 and var castBonus)
-                    if (world.NextRandom() % 100 >= actor.CombatEther + castBonus) battle.ConditionMessage = 0x38;
+                // 80085ccc, the start of every evaluation (an attack input 80087da8, a Combo input 8008c6d4, an ability input
+                // 8008af64, an enemy context row 800789f8): 800c48e8 = 0 and the hit mask 800d2c94 = the evaluation's target mask.
+                // The party turn's post pass (80072118..8007214c) marks each enemy of 800d2c94 hit (800c3d1a) for its
+                // end-of-turn program (80079c24), so an Ether or Special Option hit runs it as a physical hit does.
+                battle.DefeatedMask = 0; battle.PlayerHitMask = action.TargetMask & 0xffff; int evaluated = action.DamageRecord;
+                // 80094310 (on foot) and 8009c28c (a Gear) clear the failed-cast byte 800d2dc4 and call 80096824 once before
+                // the recipient loop for a loadout-1 Ether caster. Kind 2's 80095a78 does not read the failed-cast byte:
+                // selector and duration still execute; the Gear physical handler divides by three (8009d2b4).
+                battle.EtherCastFailed = false;
+                if (actor.CommandLoadout == 1 &&
+                    (uint)action.DamageRecord < profile.EtherCastBonuses.Length &&
+                    profile.EtherCastBonuses[action.DamageRecord] is >= 0 and var castBonus)
+                    if (world.NextRandom() % 100 >= actor.CombatEther + castBonus) { battle.ConditionMessage = 0x38; battle.EtherCastFailed = true; }
                 foreach (var target in arguments.Targets)
                 {
                     if ((action.TargetMask & (1 << target.Slot)) == 0) continue;
@@ -421,6 +430,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (participant.Mounted) AdvanceAttackLevel(battle, participant, action.DamageRecord);
                     for (int slot = 0; slot < BattleState.SlotCount; slot++) if (battle.Damage[slot].Type != -1) aggregate[slot] = battle.Damage[slot];
                 }
+                // 8009c474..8009c494: after the recipient loop a command-loadout-4 Gear attacker spends ammunition (8009e788).
+                if (participant.Mounted && actor.CommandLoadout == 4) ConsumeGearAmmunition(world, actor.Gear, action.DamageRecord);
                 aggregate.CopyTo(battle.Damage);
                 DescribeAttack(battle, participant, profile, evaluated, action.DamageRecord);
                 if (queue.Program == BattleProgram.PlayerAttack && participant.Slot < 3)
@@ -561,11 +572,29 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                             // 8007ff14 -> 8009a5ec..8009a618: a Gear turn with an empty tank ends the Booster.
                             var gear = actor.Gear; (gear.Status80, actor.Status84) = EmptyTankBooster(gear.Fuel, gear.Status80, actor.Status84);
                         }
-                        if (participant.Mounted && participant.AttackLevel == 3 && world.AdvancedDeathblows)
+                        if (participant.Mounted && participant.AttackLevel == 4)
                         {
-                            // 8009a6cc..8009a728 rolls for mode 4 here. Its chance needs pilot level 50 (8009a4dc).
-                            if (actor.Level >= 50) return new(false, "Unconverted Gear mode-4 entry.");
-                            Roll(world);
+                            // 8009a63c..8009a6ac: at level 4 the turn counts entity +162h down; at zero the Gear loses +80h bit
+                            // 4000h, the level (+148h) and the Hyper gauge (entity +54h) return to 0.
+                            participant.Mode4Turns = (participant.Mode4Turns - 1) & 255;
+                            if (participant.Mode4Turns == 0) { actor.Gear.Status80 &= 0xbfff; participant.AttackLevel = 0; participant.HyperGauge = 0; }
+                        }
+                        else if (participant.Mounted && participant.AttackLevel == 3 && world.AdvancedDeathblows)
+                        {
+                            // 8009a6cc..8009a794: with 8006f8ea bit 4000h set, rand() % 100 (8003fa38) below the Infinity chance the
+                            // same call latched for the panel (8009a45c..8009a52c, GearCommandPanel.Latch: zero below pilot level 50)
+                            // enters mode 4: Gear +80h |= 4000h, entity +162h = 3 turns (6 when entity +32h has bit 40h,
+                            // 8009a75c..8009a784), entity +148h + 1.
+                            var gearState = actor.Gear;
+                            if (!GearCommandPanel.Latch(out var panel, slot, gearState.Status7c, gearState.Status80, unchecked((int)gearState.Fuel), unchecked((int)gearState.MaxFuel), 0, 0, 0, 0, 0, 0, 0,
+                                    unchecked((uint)gearState.Hp), unchecked((uint)gearState.MaxHp), participant.HyperGauge, world.AdvancedDeathblows, actor.Level, gearState.Id, participant.AttackLevel))
+                                return new(false, $"8009a484: Gear max HP {gearState.MaxHp} below 10 divides by zero in the Infinity chance.");
+                            if (Roll(world) % 100 < panel.InfinityChance)
+                            {
+                                gearState.Status80 |= 0x4000;
+                                participant.Mode4Turns = (actor.Status32 & 0x40) != 0 ? 6 : 3;
+                                participant.AttackLevel = (participant.AttackLevel + 1) & 255;
+                            }
                         }
                     }
                     else if (slot >= 3)
@@ -647,6 +676,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         {
             var actor=arguments.Attacker;var cycle=battle.Cycle;
             if (actor==null || actor.Slot is <0 or >2 || !ReferenceEquals(battle[actor.Slot],actor) || cycle.Slot!=actor.Slot || battle.Phase!=BattlePhase.Player || cycle.Stage!=TurnStage.Active || cycle.Requested==cycle.Completed || battle.Queue.Requested!=battle.Queue.Completed || battle.FormationCommitted || !actor.Filled || actor.Hp<=0 || (actor.Status7c&0x8000)!=0 || (actor.CommandTable&0x80)!=0) return new(false,"The current player cannot attempt escape.");
+            // 8009a9d0..8009a9e4: the escape roll first clears the last attack's record index 800d2caa (block +5fc2h).
+            battle.LastAttack=battle.LastAttack with { Record=0 };
             uint seed=world.NextSeed();
             battle.EscapeRoll=(int)((seed>>16)&32767)%100;battle.EscapeSucceeded=battle.EscapeRoll<50;battle.Timing.Enabled=false;
             // 800835b4: a successful escape sets the end byte (0x40) and closes the command phase like any other, so it counts.
@@ -787,7 +818,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         }
         if (arguments.Operation == CombatOperation.TickReadiness)
         {
-            if (battle.Timing.Enabled)
+            // 8007171c runs inside the HUD tick 8008a9c0 (once per vertical blank, BattleFrameClock.HudTicks) only in HUD
+            // mode 1 (800c3e4c, 8008a9c8..8008aa18 -> 8008a274), and steps only while 800d3298 is set.
+            if (battle.Timing.Enabled && battle.Script is not { CameraMode: not 1 })
                 for (int slot = 0; slot < BattleState.SlotCount; slot++)
                 {
                     var participant = battle[slot]; if (!participant.Filled || participant.ReadinessReady != 0) continue;
@@ -840,19 +873,20 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         {
             var participant = arguments.Target;
             if (participant == null || !ReferenceEquals(battle[participant.Slot], participant) || !participant.Filled) return new(false, "Invalid battle turn participant.");
-            battle.Timing.ReloadValue = ReloadValue(world, participant);
+            if (!ReloadValue(world, battle, participant, out int reload, out var reloadError)) return new(false, reloadError);
+            battle.Timing.ReloadValue = reload;
             battle.Timing.ReloadCompletedSlot = participant.Slot; battle.Timing.ReloadTarget = null; return CommandResult.Success;
         }
         if (arguments.Operation == CombatOperation.ReloadAllReadiness)
         {
             // Enemy command 74 (8007e934 -> 80078508): the reload loop alone. The turn order, its
             // cursor, the clock and the pending end-of-turn reload request are not touched.
-            ReloadAll(world, battle); return CommandResult.Success;
+            return ReloadAll(world, battle, out var reloadAllError) ? CommandResult.Success : new(false, reloadAllError);
         }
         if (arguments.Operation == CombatOperation.InitializeReadiness)
         {
             var timing = battle.Timing; timing.Enabled = false; timing.Cursor = 0;
-            ReloadAll(world, battle);
+            if (!ReloadAll(world, battle, out var initializeError)) return new(false, initializeError);
             uint seed = world.RandomSeed; int used = 0, draws = 0, count = 0;
             while (count < BattleState.SlotCount)
             {
@@ -943,7 +977,7 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             if((mask&0x08)!=0)actor.Status8c=0;
             return CommandResult.Success;
         }
-        if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair or CombatOperation.GearFrameRepair)
+        if(arguments.Operation is CombatOperation.Healing or CombatOperation.ResourceDamage or CombatOperation.Recovery or CombatOperation.GearRepair or CombatOperation.GearFrameRepair or CombatOperation.GearEtherRepair)
         {
             var attacker=arguments.Attacker;var target=arguments.Target;
             if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
@@ -951,8 +985,17 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             ref var packet=ref battle.Damage[target.Slot];var a=attacker.Character;var t=target.Character;
             if(arguments.Operation==CombatOperation.Recovery)
             {
-                // Retail800957d8: clear the five active pilot status banks;
-                // its amount uses the pilot maximum even for a mounted target.
+                // Retail 800957d8..80095818: a recipient of command loadout 2 (entity +56h) first gets 8009ac48(slot, 1), which
+                // acts only for an ether record (flag 100h, 8009ac5c..8009ac6c): with the recipient's entity +88h bit 400h on
+                // foot (8009acb4) the descriptors of its on-foot records 22 and 24..32 become 2000h (8009ad4c..8009ad84, as the
+                // item path does) and the bit is cleared; mounted, with entity +124h (Gear +80h) bit 2000h, its Gear records 21
+                // and 23..28 get 2000h (8009acfc..8009ad34) and that bit is cleared (8009ad38..8009ad48).
+                if(t.CommandLoadout==2 && (arguments.AttackFlags&0x100)!=0)
+                {
+                    if(target.Mounted){if((t.Gear.Status80&0x2000)!=0){target.GearAbilityTargets[21]=0x2000;for(int index=23;index<=28;index++)target.GearAbilityTargets[index]=0x2000;t.Gear.Status80&=0xdfff;}}
+                    else if((t.Status88&0x400)!=0){for(int index=22;index<=32;index++)if(index!=23)target.AbilityTargets[index]=0x2000;t.Status88&=0xfbff;}
+                }
+                // Then clear the five active pilot status banks; the amount uses the pilot maximum even for a mounted target.
                 t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
                 packet.Type=2;packet.Amount=unchecked((ushort)t.CombatMaxHp)*arguments.Power/10;
                 battle.RecoveryMask|=1<<target.Slot;
@@ -961,9 +1004,14 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             {
                 // Retail 8009e278 (Gear result kind 3, Fix Frame HP): the recipient Gear's special-options byte times its
                 // maximum HP, over ten. The records carry the ether flag, which only feeds the driver's cast roll
-                // (8009c28c -> 80096824) for a command-loadout-1 attacker.
-                if(a.CommandLoadout==1)return new(false,"Unconverted Gear Ether division.");
+                // (8009c28c -> 80096824) for a command-loadout-1 attacker; 8009e278 never reads the failed-cast byte.
                 packet.Type=2;packet.Amount=GearSpecialOptions.FrameRepairAmount(t.Gear.SpecialOptions,t.Gear.MaxHp);
+            }
+            else if(arguments.Operation==CombatOperation.GearEtherRepair)
+            {
+                // Retail 8009e364 (Gear result kind 10): type 2, the attacker entity's Ether byte (+5bh) times the power byte,
+                // stored as a word; no failed-cast or status read.
+                packet.Type=2;packet.Amount=unchecked((uint)(a.CombatEther&255)*(uint)(arguments.Power&255));
             }
             else if(arguments.Operation==CombatOperation.GearRepair)
             {
@@ -1017,6 +1065,39 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             }
             return CommandResult.Success;
         }
+        if (arguments.Operation == CombatOperation.GearDefenceRestore)
+        {
+            // Retail 8009e268 (Gear result kind 2): the target Gear's armour-loss byte +99h is cleared and no result is stored,
+            // so no number is shown and ApplyDamage changes nothing.
+            var attacker = arguments.Attacker; var target = arguments.Target;
+            if (attacker == null || target == null || (uint)attacker.Slot >= BattleState.SlotCount || (uint)target.Slot >= BattleState.SlotCount || !ReferenceEquals(battle[attacker.Slot], attacker) || !ReferenceEquals(battle[target.Slot], target) || !attacker.Filled || !target.Filled)
+                return new(false, "Invalid combat participant.");
+            foreach (ref var damage in battle.Damage.AsSpan()) { damage.Type = -1; damage.Amount = 0; }
+            target.GearDefenceLoss = 0;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.GearStatusClear)
+        {
+            // Retail 8009e508 (Gear result kind 8): the target Gear's conditions +7ch &= f80bh and its pilot entity's command
+            // word +7ah (800c3e34) &= ffdfh; like kind 2 it stores no result.
+            var attacker = arguments.Attacker; var target = arguments.Target;
+            if (attacker == null || target == null || (uint)attacker.Slot >= BattleState.SlotCount || (uint)target.Slot >= BattleState.SlotCount || !ReferenceEquals(battle[attacker.Slot], attacker) || !ReferenceEquals(battle[target.Slot], target) || !attacker.Filled || !target.Filled)
+                return new(false, "Invalid combat participant.");
+            foreach (ref var damage in battle.Damage.AsSpan()) { damage.Type = -1; damage.Amount = 0; }
+            target.Character.Gear.Status7c &= 0xf80b; target.Character.CommandsEnabled &= 0xffdf;
+            return CommandResult.Success;
+        }
+        if (arguments.Operation == CombatOperation.GearMode4)
+        {
+            // Retail 8009e3c8 (Gear result kind 5): the target's attack level (entity +148h, 800c3d60) = 4 and its mode-4 turn
+            // count (entity +162h) = 3; like kind 2 it stores no result.
+            var attacker = arguments.Attacker; var target = arguments.Target;
+            if (attacker == null || target == null || (uint)attacker.Slot >= BattleState.SlotCount || (uint)target.Slot >= BattleState.SlotCount || !ReferenceEquals(battle[attacker.Slot], attacker) || !ReferenceEquals(battle[target.Slot], target) || !attacker.Filled || !target.Filled)
+                return new(false, "Invalid combat participant.");
+            foreach (ref var damage in battle.Damage.AsSpan()) { damage.Type = -1; damage.Amount = 0; }
+            target.AttackLevel = 4; target.Mode4Turns = 3;
+            return CommandResult.Success;
+        }
         if (arguments.Operation == CombatOperation.GearStatus) return ExecuteGearStatus(world, battle, arguments);
         if (arguments.Operation == CombatOperation.GearFuel) return ExecuteGearFuel(battle, arguments);
         if (arguments.Operation == CombatOperation.Physical)
@@ -1036,7 +1117,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             int aElement = a.Status8c | a.Status8e, tElement = t.Status8c | t.Status8e;
             int aStatus = a.Status7c, tStatus = t.Status7c;
             uint seed = world.RandomSeed; int hit;
-            if ((arguments.AttackFlags&0x1000)!=0 || (tAccuracy & 0x100) != 0) hit = 3;
+            // 80096aec..80096b38: record flag 40h misses (3) a recipient whose entity flags +15ah hold 80h, before any draw.
+            if ((arguments.AttackFlags&0x40)!=0 && (t.EntityFlags & 0x80) != 0) hit = 3;
+            else if ((arguments.AttackFlags&0x1000)!=0 || (tAccuracy & 0x100) != 0) hit = 3;
             else if ((tStatus & 0x2000) != 0 || (t.Status80 & 0x1000) != 0 || (arguments.AttackFlags&0x8000)!=0) hit = 1;
             else
             {
@@ -1086,6 +1169,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
             else if (hit == 2) { amount /= 2; packet.Type = 5; }
             else if (hit == 3) { amount = 0; packet.Type = 4; }
             else packet.Type = 2;
+            // 800955f0..8009563c: after a failed cast (800d2dc4) an ether record's nonzero amount is divided by three.
+            if (battle.EtherCastFailed && ether && amount != 0) amount /= 3;
             packet.Amount = Math.Min(9999, amount);
             return CommandResult.Success;
         }
@@ -1134,6 +1219,9 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                     if (((seed >> 16) & 32767) % 100 < 70) status80 &= 0xdfff;
                 }
                 t.Status80 = status80;
+                // 8009481c..800948d8: an ether record (flag 100h) heals instead (result 2) when the recipient's entity +36h
+                // has 4000h, or 2000h and the record's element (+22h) low nibble is 0.
+                if ((arguments.AttackFlags & 0x100) != 0 && ((t.Status36 & 0x4000) != 0 || (t.Status36 & 0x2000) != 0 && (arguments.Element & 0xf) == 0)) packet.Type = 2;
                 if ((t.Status32 & 0x80) != 0)
                 {
                     seed = world.NextSeed();
@@ -1218,29 +1306,84 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
         return CommandResult.Success;
     }
 
-    /// <summary>Retail 80098af8: one RNG draw. Enemies use agility +5a; a party member subtracts the action modifier.</summary>
-    private static int ReloadValue(XenoWorld world, BattleParticipant participant)
+    /// <summary>
+    /// Retail 80098af8(slot): the readiness a combatant reloads with. An enemy scores its agility (+5ah) times 9. A party
+    /// member (+15ah bit 80h: the Gear's agility +13ch) subtracts byte 27h (signed) of record 800d2caa of its own bank
+    /// (80098b5c..80098b98 on foot from [800c34b0] + 1058h + slot*5f0h, 80098bac..80098bf4 mounted from + 2228h + slot*690h:
+    /// <see cref="BattleState.RecordDelays"/>); an agility not above that byte scores 9, any other the difference times 9.
+    /// A score above a5h becomes a0h; the reload is a5h - score - (rand() % 8 - 4) (one draw, 8003fa38), as a byte. Then
+    /// 80094d24 runs (<see cref="ReleasePartyControl"/>).
+    /// </summary>
+    private static bool ReloadValue(XenoWorld world, BattleState battle, BattleParticipant participant, out int value, out string? error)
     {
-        var actor = participant.Character; int slot = participant.Slot;
-        int score = slot < 3 && participant.Mounted ? GearAgility(participant) : actor.CombatAgility;
-        if (slot < 3) score = unchecked(score - participant.ActionModifier);
-        score = slot < 3 && score <= 0 ? 9 : unchecked(score * 9);
-        if (score > 165) score = 160;
+        var actor = participant.Character; int slot = participant.Slot; value = 0; error = null;
+        int score;
+        if (slot < 3)
+        {
+            int agility = participant.Mounted ? GearAgility(participant) : actor.CombatAgility, record = battle.LastAttack.Record;
+            // The record index is a byte; past the slot's bank the read goes on in the contiguous copy: the later banks, from
+            // 35d8h the common bank (enemies' records), and past its 200 records (5518h) the copied item table.
+            int index = (participant.Mounted ? 3 * BattleState.FootRecords + slot * BattleState.GearRecords : slot * BattleState.FootRecords) + record;
+            if ((uint)index >= BattleState.RecordDelayCount)
+            {
+                error = $"80098b90/80098be4: slot {slot} {(participant.Mounted ? "Gear" : "on-foot")} reload reads byte 27h of record {record} past the party's and the common attack banks ([800c34b0] + 1058h..5518h).";
+                return false;
+            }
+            int delay = battle.RecordDelays[index];
+            if (delay == BattleState.UnknownDelay)
+            {
+                error = $"80098b90/80098be4: slot {slot} {(participant.Mounted ? "Gear" : "on-foot")} reload reads byte 27h of record {record} (copied bank index {index}), past the unpacked attack bank the loader copied (801e55c4 / 801e55f0): the copy reads on into the heap above the unpack buffer, which no modelled state decides there (no standard entry's piece buffer 800b73ec, its self pointers, the heap header, or an earlier unpack's bytes).";
+                return false;
+            }
+            score = delay < agility ? unchecked((agility - delay) * 9) : 9;
+        }
+        else score = unchecked(actor.CombatAgility * 9);
+        if ((score & 0xffff) > 165) score = 160;
         uint seed = world.NextSeed();
-        return (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
+        value = (165 - score - ((int)((seed >> 16) & 7) - 4)) & 255;
+        ReleasePartyControl(battle);
+        return true;
+    }
+
+    /// <summary>
+    /// Retail 80094d24, run by every reload: over party slots 0..2 it counts the entities with +7ch &amp; c000h (down) and
+    /// with +7ch bit 2 (the status that takes control). When one member is down and two are controlled, or two are down
+    /// and one is controlled, every party entity with bit 2 loses it and gets its command word +7ah back from 800c3aa4
+    /// (the loader's copy, <see cref="CharacterState.CommandsDefault"/>). An empty slot's entity is the battle BSS's zero.
+    /// </summary>
+    private static void ReleasePartyControl(BattleState battle)
+    {
+        int down = 0, controlled = 0;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            if (!battle[slot].Filled) continue;
+            int status = battle[slot].Character.Status7c;
+            if ((status & 0xc000) != 0) down++;
+            if ((status & 2) != 0) controlled++;
+        }
+        if (!(down == 1 && controlled == 2 || down == 2 && controlled == 1)) return;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            if (!battle[slot].Filled) continue;
+            var entity = battle[slot].Character;
+            if ((entity.Status7c & 2) == 0) continue;
+            entity.Status7c &= 0xfffd; entity.CommandsEnabled = entity.CommandsDefault;
+        }
     }
 
     /// <summary>Retail 80078508: for slots 0..10 in order, a filled slot (800d2dcc) reloads its readiness
     /// (800d2e06) and saved readiness (800d2df0) with one draw each and an empty slot stores 0xff; every
     /// ready byte (800d2de4) and half-step word (800d2e1c) is cleared.</summary>
-    private static void ReloadAll(XenoWorld world, BattleState battle)
+    private static bool ReloadAll(XenoWorld world, BattleState battle, out string? error)
     {
+        error = null;
         for (int slot = 0; slot < BattleState.SlotCount; slot++)
         {
-            var participant = battle[slot];
-            int delay = participant.Filled ? ReloadValue(world, participant) : 255;
+            var participant = battle[slot]; int delay = 255;
+            if (participant.Filled && !ReloadValue(world, battle, participant, out delay, out error)) return false;
             participant.Readiness = delay; participant.ReadinessSaved = delay; participant.ReadinessReady = 0; participant.ReadinessHalf = 0;
         }
+        return true;
     }
 
     /// <summary>Retail 80097964: roll and apply one status selector to the calculation target (on foot only).</summary>

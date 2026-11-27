@@ -45,5 +45,23 @@ public sealed class AbilityTargets
     public int Count,CandidateCount,Default=-1;
     /// <summary>800c3d64, the last ability selection's target mask (<see cref="XenoWorld.AbilityTargetMask"/>).</summary>
     public int Mask { get=>_world.AbilityTargetMask; set=>_world.AbilityTargetMask=value&0xffff; }
+    /// <summary>
+    /// 80085100..800851a4: the slots a selection whose cursor is on <paramref name="target"/> takes, by the descriptor's low
+    /// nibble: 0 the cursor target, 1 every candidate (800c3d64), 2 the candidates whose row byte (800c3eb4) is the cursor
+    /// target's (80084d28). <see cref="XenogearsCombatRules"/> refuses any other scope when the selection opens.
+    /// </summary>
+    public int Scope(BattleState battle,int descriptor,int target)
+    {
+        if((uint)target>=BattleState.SlotCount)return 0;
+        switch(descriptor&0xf)
+        {
+            case 1:return Mask;
+            case 2:
+                int mask=0,row=battle[target].Row;
+                for(int slot=0;slot<BattleState.SlotCount;slot++)if((Mask&(1<<slot))!=0 && battle[slot].Row==row)mask|=1<<slot;
+                return mask;
+            default:return 1<<target;
+        }
+    }
     public bool Candidate(BattleParticipant actor,bool revival)=>actor.Filled && !actor.Hidden && (revival || ((actor.Mounted?actor.Character.Gear.Status7c:actor.Character.Status7c)&0xc001)==0);
 }

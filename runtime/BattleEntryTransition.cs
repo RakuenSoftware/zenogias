@@ -24,9 +24,8 @@ public enum BattleEntryBlend : byte { Opaque, Add, Average }
 /// sin(phase + 2 d), phase 700 + a0 n, amplitude 400 + 80 n until frame 67 and then darkens by 18 per frame, and
 /// approaches by 3c per frame.</item>
 /// </list>
-/// The standard pieces draw from the kernel generator rand() (8003fa38) at its running state: the caller hands in the
-/// campaign's one generator (<see cref="XenoWorld.NextRandom"/>). SquareRoot0's table approximation is replaced by the
-/// exact root (at most 0.2% apart).</summary>
+/// The standard pieces start as 800b7424 lays them out at the battle's start (<see cref="Xeno.Combat.BattleEntryCapture"/>,
+/// which draws their rand() and which the battle loader reads); this steps them from there.</summary>
 public sealed class BattleEntryTransition
 {
     public const int SourceHz=30, Width=320, Height=224;
@@ -63,11 +62,9 @@ public sealed class BattleEntryTransition
     private readonly int[] _distance;
     private int _brightness, _phase, _amplitude, _step, _depth, _buffer;
     private readonly byte[] _clear=new byte[2];
-    private readonly Func<int> _random;
-
-    public BattleEntryTransition(BattleEntryMode mode, Func<int> random)
+    public BattleEntryTransition(BattleEntryMode mode, Xeno.Combat.BattleEntryCapture? pieces)
     {
-        Mode=mode; _random=random;
+        Mode=mode;
         bool standard=mode is BattleEntryMode.Encounter or BattleEntryMode.Scripted, tiles=mode is BattleEntryMode.Zoom or BattleEntryMode.Fade;
         if (!standard && !tiles && mode is not (BattleEntryMode.Bulge or BattleEntryMode.Ripple)) throw new ArgumentOutOfRangeException(nameof(mode));
         int columns=tiles?10:20, rows=tiles?7:14, cell=tiles?32:16;
@@ -103,21 +100,15 @@ public sealed class BattleEntryTransition
             _vx=new int[TriangleCount]; _vy=new int[TriangleCount]; _vz=new int[TriangleCount]; _gravity=new int[TriangleCount]; _delay=new int[TriangleCount];
             _rx=new short[TriangleCount]; _ry=new short[TriangleCount]; _rz=new short[TriangleCount]; _sx=new short[TriangleCount]; _sy=new short[TriangleCount]; _sz=new short[TriangleCount];
             _shade0=new byte[TriangleCount]; _shade1=new byte[TriangleCount];
-            int reach=(int)Math.Sqrt(0x9500)<<10;
+            if (pieces==null) throw new ArgumentNullException(nameof(pieces),"The standard entry steps the pieces 800b7424 laid out.");
             for (index=0;index<TriangleCount;index++)
             {
-                // 800b7424: launch speed, start delay, heading, tilt, gravity and spin, in the routine's draw order.
-                int speed=(-500-Random()%1000)<<16;
-                int distance=(int)Math.Sqrt((double)_px[index]*_px[index]+(double)_py[index]*_py[index]);
-                _delay[index]=distance>>10;
-                int heading=(int)Math.Truncate(Math.Atan2(_py[index],_px[index])*4096/Math.Tau)+0x600+Random()%1024;
-                int tilt=(distance<<11)/reach-0x20+Random()%64;
-                // RotMatrix (8004abbc) composes z * y * x; its third column carries the 0,0,speed vector (8004947c).
-                _vx[index]=(int)((long)(Cos(heading)*Sin(tilt)>>12)*speed>>12);
-                _vy[index]=(int)((long)(Sin(heading)*Sin(tilt)>>12)*speed>>12);
-                _vz[index]=(int)((long)Cos(tilt)*speed>>12);
-                _gravity[index]=0x70800-(Random()%1600<<8);
-                _sx[index]=(short)((Random()&0xff)-0x7f); _sy[index]=(short)((Random()&0xff)-0x7f); _sz[index]=(short)((Random()&0x1ff)-0xff);
+                // 800b7424's piece: start, launch velocity, delay, gravity and spin (the angles start 0).
+                var piece=pieces[index];
+                if (piece.X!=_px[index] || piece.Y!=_py[index] || piece.Z!=_pz[index]) throw new InvalidOperationException($"Entry piece {index} starts elsewhere than its corner table.");
+                _vx[index]=piece.VelocityX; _vy[index]=piece.VelocityY; _vz[index]=piece.VelocityZ;
+                _delay[index]=piece.Delay; _gravity[index]=piece.Gravity;
+                _sx[index]=piece.SpinX; _sy[index]=piece.SpinY; _sz[index]=piece.SpinZ;
                 _shade0[index]=_shade1[index]=0xff;
             }
             _clear[0]=_clear[1]=0xff;
@@ -141,8 +132,6 @@ public sealed class BattleEntryTransition
     public Piece PieceAt(int index)=>Blend==BattleEntryBlend.Average?throw new InvalidOperationException("The wave routine has no pieces."):
         new(_px[index],_py[index],_pz[index],_rx.Length==0?(short)0:_rx[index],_ry.Length==0?(short)0:_ry[index],_rz.Length==0?(short)0:_rz[index],_shade0[index],_shade1[index]);
     private void Local(int corner,int x,int y,int u,int v) { _localX[corner]=(short)x; _localY[corner]=(short)y; U[corner]=u; V[corner]=v; }
-    /// <summary>The C library generator at 8003fa38.</summary>
-    private int Random()=>_random();
     private static byte Saturate(int value)=>(byte)Math.Clamp(value,0,255);
     private static int Drag(int value)=>value-((value<0?value+15:value)>>4);
 

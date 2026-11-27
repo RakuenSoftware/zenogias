@@ -285,6 +285,10 @@ public static class LabelRaster
         while (position < encoded.Length)
         {
             int code = encoded[position++], lead = 0;
+            // 80034eac makes one pass of the text engine 80033df0, and these controls end that pass before any later
+            // character: 01 (80033ff4: cursor = 100, return), 02 (80034498: wait flags 48h, return), 03 (80033fd0: flag 8,
+            // return). The label keeps the advance drawn before them (800345a0 stores it per glyph; 80034f84 returns it).
+            if (code is 1 or 2 or 3) break;
             if (code < font.Base || code > font.Highest) throw new InvalidDataException($"Label code {code:#x} is a control or outside the font.");
             int advance = font.Advance(code);
             if (font.Lead != 0 && code >= font.Lead)

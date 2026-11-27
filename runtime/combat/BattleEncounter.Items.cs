@@ -30,13 +30,17 @@ public sealed partial class BattleEncounter
     /// <summary>Whether the installed record restores HP, rather than merely allowing a party target.</summary>
     public bool TechniqueRestoresHp(int ability) => TechniqueOperation(ability, damage: false);
     public bool TechniqueRestoresHp(BattleParticipant actor,int ability) => TechniqueOperation(actor,ability,damage:false);
+    /// <summary>Whether the current mounted actor's installed Gear Ether record restores Gear HP (8009e2ec Gear repair or
+    /// 8009e278 Fix Frame HP). A pilot's healing Ether cast from a Gear is one of these; an on-foot Healing record gives a
+    /// mounted target nothing. Command metadata only.</summary>
+    public bool TechniqueRepairsGear(int ability) => State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && TechniqueOperation(State[State.Cycle.Slot],ability,damage:false,repair:true);
     /// <summary>Supported original Ether status metadata that lowers normal physical accuracy (no target-state reads).</summary>
     public bool TechniqueLowersPhysicalAccuracy(int ability) => TechniqueOperation(ability, damage: false, accuracy: true);
     private bool TechniqueOperation(int ability, bool damage, bool accuracy=false)
     {
         return State.Cycle.Slot is >=0 and <3 && TechniqueOperation(State[State.Cycle.Slot],ability,damage,accuracy);
     }
-    private bool TechniqueOperation(BattleParticipant actor,int ability,bool damage,bool accuracy=false)
+    private bool TechniqueOperation(BattleParticipant actor,int ability,bool damage,bool accuracy=false,bool repair=false)
     {
         var techniques=TechniquesFor(actor);
         if ((uint)ability >= techniques.Length || techniques[ability] is not { } technique) return false;
@@ -50,6 +54,7 @@ public sealed partial class BattleEncounter
                 foreach (var step in commands)
                 {
                     var command = step.Command;
+                    if (repair) { if (command.Operation is CombatOperation.GearRepair or CombatOperation.GearFrameRepair or CombatOperation.GearEtherRepair) return true; continue; }
                     if (!damage && !accuracy && command.Operation == CombatOperation.Healing) return true;
                     if (accuracy && command.Operation == CombatOperation.Status && (command.AttackFlags & 0x100) != 0 && command.Group == 0 && command.Mask == 0x400) return true;
                     if (damage && command.Operation == CombatOperation.Physical && (command.AttackFlags & 0x100) != 0 &&
@@ -127,7 +132,7 @@ public sealed partial class BattleEncounter
             }
             else if (confirm)
             {
-                int mask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
+                int mask=State.AbilityTargets.Scope(State,selection.Descriptor,selection.Target);
                 if(mask==0 || (mask&State.AbilityTargets.Mask)!=mask)return false;
                 if(selection.Kind==BattleSelectionKind.SpecialOptions)return CommitSpecialOption(mask);
                 if(selection.Kind==BattleSelectionKind.Techniques)
@@ -149,7 +154,7 @@ public sealed partial class BattleEncounter
             }
             else return false;
         }
-        controls.CameraActor=-1;controls.CameraTarget=selection.Target;controls.TargetMask=(selection.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<selection.Target;
+        controls.CameraActor=-1;controls.CameraTarget=selection.Target;controls.TargetMask=State.AbilityTargets.Scope(State,selection.Descriptor,selection.Target);
         return true;
     }
 }

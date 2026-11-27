@@ -13,12 +13,15 @@ public sealed partial class XenogearsCombatRules
     // (70+=40, 72+=42, 9c+=4c, 9f+=4d, 9e+=54, 98+=4e-4a, 3f=74+56). Enemy records are used as stored.
     // +3f is replaced, not added to: 80098460..800984ac store +74 (the Gear's own power attribute, which no routine
     // writes) plus +56, so the value a recalculation left in +3f (801d6150: the engine's byte 14) never reaches a party Gear's offence.
-    internal static int GearArmour(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.Armour+actor.Character.Gear.ArmourBonus)):actor.Character.Gear.Armour;
-    internal static int GearEtherDefence(BattleParticipant actor)=>actor.Slot<3?unchecked((ushort)(actor.Character.Gear.EtherDefence+actor.Character.Gear.EtherDefenceBonus)):actor.Character.Gear.EtherDefence;
+    /// <summary>Whether the setup fold of +70h / +72h / +98h stands: party slots only, and not for command loadout 7, whose
+    /// Gear 800986d8..800987b8 rebuilds after the fold (<see cref="RebuildLoadoutSevenGear"/>).</summary>
+    internal static bool FoldsGearParts(BattleParticipant actor)=>actor.Slot<3 && actor.Character.CommandLoadout!=7;
+    internal static int GearArmour(BattleParticipant actor)=>FoldsGearParts(actor)?unchecked((ushort)(actor.Character.Gear.Armour+actor.Character.Gear.ArmourBonus)):actor.Character.Gear.Armour;
+    internal static int GearEtherDefence(BattleParticipant actor)=>FoldsGearParts(actor)?unchecked((ushort)(actor.Character.Gear.EtherDefence+actor.Character.Gear.EtherDefenceBonus)):actor.Character.Gear.EtherDefence;
     private static int GearAttribute74(GearState gear)=>gear.Attribute74>=0?gear.Attribute74:throw new InvalidOperationException($"Gear {gear.Id} has no +74 power attribute: its save predates the field and no kernel block has been read (GearKernelRecords).");
     internal static int GearPowerScale(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(GearAttribute74(actor.Character.Gear)+actor.Character.Gear.Attribute56)):actor.Character.Gear.PowerScale;
     /// <summary>800982bc..800982d0: Gear +98 gains +4e less the weight penalty +4a; 80098af8 reads it for the reload roll.</summary>
-    internal static int GearAgility(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.Agility+actor.Character.Gear.Attribute4e-actor.Character.Gear.WeightPenalty)):actor.Character.Gear.Agility;
+    internal static int GearAgility(BattleParticipant actor)=>FoldsGearParts(actor)?unchecked((byte)(actor.Character.Gear.Agility+actor.Character.Gear.Attribute4e-actor.Character.Gear.WeightPenalty)):actor.Character.Gear.Agility;
     internal static int GearAim(BattleParticipant actor)=>unchecked((sbyte)(actor.Slot<3?actor.Character.Gear.FrameAttribute9f+actor.Character.Gear.PowerBonus:actor.Character.Gear.FrameAttribute9f));
     internal static int GearGrazeGuard(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9c+actor.Character.Gear.AccuracyBonus)):actor.Character.Gear.FrameAttribute9c;
     internal static int GearEtherAmplifier(BattleParticipant actor)=>actor.Slot<3?unchecked((byte)(actor.Character.Gear.FrameAttribute9e+actor.Character.Gear.Attribute54)):actor.Character.Gear.FrameAttribute9e;
@@ -44,7 +47,10 @@ public sealed partial class XenogearsCombatRules
         int components=arguments.PowerComponents,componentPower=0;
         if(components!=0)
         {
-            if((components&(attacker.Mounted?0x18:0x08))!=0){error="Unsupported physical power component selector.";return false;}
+            // 80096fbc: bits 08h (on foot) and 18h (mounted) add stack bytes the routine never filled; the sum is used only by
+            // power mode 0 (800973cc) and a non-ether mode 2 (800973a0). Mode 1 and an ether mode 2 discard it (80097340, 80097394).
+            bool sumUsed=arguments.PowerMode==0 || arguments.PowerMode==2 && !ether;
+            if(sumUsed && (components&(attacker.Mounted?0x18:0x08))!=0){error="Unsupported physical power component selector.";return false;}
             if((components&0x80)!=0)componentPower+=attacker.Mounted?gear.PowerTrait0:a.PowerTrait0;
             if((components&0x40)!=0)componentPower+=attacker.Mounted?gear.PowerTrait1:a.PowerTrait1;
             if((components&0x20)!=0)componentPower+=attacker.Mounted?gear.PowerTrait2:a.PowerTrait2;
@@ -58,7 +64,21 @@ public sealed partial class XenogearsCombatRules
             if(ether)offence=offence*(etherFactor&255)/4*((aPower&0x2000)!=0?2:1);
             componentPower=0;
         }
-        offence=unchecked((ushort)(arguments.PowerMode==2?(offence+componentPower)*arguments.Power/20:offence+componentPower));
+        else if(arguments.PowerMode==2)
+        {
+            // Power mode 2 (80097348..800973c8, record +1ah): an attacker entity (800c3e00) of command loadout 4 (a gun) takes six tenths of its weapon
+            // powers (componentPower*6/10, 0x66666667 >> 2 of 6x); an ether record (flag 100h) scales the Ether term
+            // (800971a4..80097210: Ether * (4 + 8000h - 400h) / 4, doubled by 2000h) instead of attack plus weapons.
+            if(a.CommandLoadout==4)componentPower=(componentPower&0xffff)*6/10;
+            if(ether)
+            {
+                int etherFactor=4+((aPower&0x8000)!=0?1:0)-((a.Status80&0x400)!=0?1:0);
+                int term=(a.CombatEther&0xffff)*(etherFactor&255)/4;if((aPower&0x2000)!=0)term=(term&0xffff)<<1;
+                offence=unchecked((ushort)((term&0xffff)*arguments.Power/20));
+            }
+            else offence=unchecked((ushort)(((offence+componentPower)&0xffff)*arguments.Power/20));
+        }
+        else offence=unchecked((ushort)(arguments.PowerMode==2?(offence+componentPower)*arguments.Power/20:offence+componentPower));
         if(!arguments.Party)return true;
         // Party-only tail (800973d0..800975fc): record element bits 20h/10h against the target's weakness word.
         if((arguments.Element&0x20)!=0)
@@ -79,7 +99,8 @@ public sealed partial class XenogearsCombatRules
     {
         var t=target.Character;bool ether=(arguments.AttackFlags&0x100)!=0;
         int defence=target.Mounted?GearArmour(target):t.CombatDefence+t.Armour;
-        if(!target.Mounted && ((t.Status84|t.Status86)&0x100)!=0)defence=t.CombatDefence*3/2+t.Armour;
+        // 80097698..8009772c: the +84h bit 100h boost of the defence byte applies only to a record without the ether flag.
+        if(!ether && !target.Mounted && ((t.Status84|t.Status86)&0x100)!=0)defence=t.CombatDefence*3/2+t.Armour;
         if(arguments.DefenceMode==1)defence=t.CombatEtherDefence*(ether && ((t.Status88|t.Status8a)&0x4000)!=0?3:2)/2;
         defence=unchecked((ushort)defence);
         int dead=0;
@@ -127,10 +148,18 @@ public sealed partial class XenogearsCombatRules
         if((flags&0x200)!=0 && (t.Status34&8)!=0)return 3;
         if((flags&0x1000)!=0 || ((t.Status84|t.Status86)&0x100)!=0)return 3;
         if((t.Status7c&0x2000)!=0 || (t.Status80&0x1000)!=0 || (flags&0x8000)!=0)return 1;
-        // 8006f8ea+id is the save's ammunition table; id0 reads the progression flag low byte, always zero.
-        if(aGear.PrimaryWeaponId!=0 || a.CommandLoadout==4){error="Unconverted Gear ammunition weapon.";return 0;}
-        int hit=a.CombatHit+GearAim(attacker),evade=t.CombatEvade,targetAim=GearAim(target);
+        // 8009d474..8009d4ac: 8006f8ea + id is the save's Gear ammunition table (save +22b6h + id; id 0 reads the record
+        // flags' low byte, always zero). The Gear's aim +9fh joins the pilot's hit only while the primary weapon's (+4) byte is 0.
+        int ammunition=world.AmmunitionByte(0x22b6+aGear.PrimaryWeaponId);
+        int hit=a.CombatHit+(ammunition==0?GearAim(attacker):0),evade=t.CombatEvade,targetAim=GearAim(target);
         if(targetAim!=0)evade+=unchecked((int)((uint)(targetAim+(targetAim<0?1:0))>>1));
+        // 8009d4e0..8009d550: a command-loadout-4 pilot misses when the record's power component 80h (the primary weapon)
+        // has no ammunition, or component 20h (the tertiary weapon, Gear +7).
+        if(a.CommandLoadout==4)
+        {
+            if((arguments.PowerComponents&0x80)!=0 && ammunition==0)return 3;
+            if((arguments.PowerComponents&0x20)!=0 && world.AmmunitionByte(0x22b6+aGear.TertiaryWeaponId)==0)return 3;
+        }
         if(((aGear.Status80|aGear.Status82)&0x800)!=0){int half=unchecked((short)hit);hit+=(half+(half<0?1:0))>>1;}
         int blind=(aGear.Status7c&0x10)!=0?0x3c:0,exposed=0;
         if(target.Mounted)
@@ -161,10 +190,11 @@ public sealed partial class XenogearsCombatRules
     /// otherwise the group selects (groups the switch does not name change nothing and still count as applied):
     /// 0 conditions of Gear +7c (refused when Gear +7e holds the mask), 1 Gear +80 (a raise cancels the opposite lowering,
     /// masks 5 / 0ah), 3 Gear +84 against +86, 0ah clears Gear +84 bits, 0bh the armour loss +99h, 0eh clears +80/+84 (mask
-    /// 1 also +82/+86), 0fh / 10h clear / set Gear +7c bit 1 with pilot +7c bit 80h. Groups 0ch / 0dh write the battle
-    /// table 800c34b0 + 5f6ch (Gear +60h / mask), which is not modelled.
+    /// 1 also +82/+86), 0fh / 10h clear / set Gear +7c bit 1 with pilot +7c bit 80h. Groups 0ch / 0dh store a damage result
+    /// in the recipient's packet (800c34b0 + 5fa0h + slot = 0, + 5f6ch + slot*4 = the unsigned Gear HP +60h / mask, or
+    /// Gear HP - 1).
     /// </summary>
-    private static bool GearStatus(XenoWorld world,BattleParticipant target,int accuracy,int group,int mask,int duration,out string? error)
+    private static bool GearStatus(XenoWorld world,BattleParticipant target,ref DamagePacket packet,int accuracy,int group,int mask,int duration,out string? error)
     {
         error=null;if(!target.Mounted)return false;
         if(unchecked((sbyte)accuracy)<Roll(world)%100)return false;
@@ -204,8 +234,13 @@ public sealed partial class XenogearsCombatRules
                 // 8009e074..8009e0cc: an unprotected Gear loses that percentage of armour, capped at 99.
                 if((gear.Status7e&0x40)==0)target.GearDefenceLoss=Math.Min(99,(target.GearDefenceLoss+mask)&255);
                 break;
-            case 0x0c: case 0x0d:
-                error=$"Gear status group {group:x2}h writes the battle table 800c34b0 + 5f6ch (Gear +60h / mask, 8009e0e0..8009e184), which is not modelled.";return false;
+            case 0x0c:
+                // 8009e0e0..8009e130: divu Gear +60h by the mask (a zero mask has no defined quotient; the decoder refuses it).
+                if(mask==0){error="Gear status group 0ch divides by a zero mask (8009e110).";return false;}
+                packet.Type=0;packet.Amount=unchecked((uint)gear.Hp)/(uint)mask;break;
+            case 0x0d:
+                // 8009e140..8009e184: Gear +60h - 1, an unsigned word.
+                packet.Type=0;packet.Amount=unchecked((uint)gear.Hp-1u);break;
             case 0x0e:
                 gear.Status80=0;gear.Status84=0;if(mask==1){gear.Status82=0;gear.Status86=0;}break;
             case 0x0f:gear.Status7c&=0xfffe;pilot.Status7c&=0xff7f;break;
@@ -220,7 +255,7 @@ public sealed partial class XenogearsCombatRules
         if(attacker==null || target==null || !ReferenceEquals(battle[attacker.Slot],attacker) || !ReferenceEquals(battle[target.Slot],target) || !attacker.Filled || !target.Filled)return new(false,"Invalid combat participant.");
         foreach(ref var damage in battle.Damage.AsSpan()){damage.Type=-1;damage.Amount=0;}
         // Retail 8009d354: an unapplied status publishes result 6.
-        bool applied=GearStatus(world,target,arguments.Accuracy,arguments.Group,arguments.Mask,arguments.Power,out var error);
+        bool applied=GearStatus(world,target,ref battle.Damage[target.Slot],arguments.Accuracy,arguments.Group,arguments.Mask,arguments.Power,out var error);
         if(error!=null)return new(false,error);
         if(!applied)battle.Damage[target.Slot].Type=6;
         return CommandResult.Success;
@@ -288,12 +323,29 @@ public sealed partial class XenogearsCombatRules
         return CommandResult.Success;
     }
 
+    /// <summary>
+    /// Retail 8009e788 (jump table 800704cc by the evaluated record 800c34b0 + 5fc2h): the ammunition byte (save +22b6h + id)
+    /// of the primary weapon (Gear +4) for records 0 and 3..15, of the tertiary weapon (Gear +7) for records 2, 3..14 and 17,
+    /// loses one unless it is already zero; records 1, 16 and 18 or above spend nothing.
+    /// </summary>
+    private static void ConsumeGearAmmunition(XenoWorld world,GearState gear,int record)
+    {
+        if((uint)record>=18)return;
+        if(record is 0 or >=3 and <=15)Spend(gear.PrimaryWeaponId);
+        if(record is 2 or 17 or >=3 and <=14)Spend(gear.TertiaryWeaponId);
+        void Spend(int id)
+        {
+            int count=world.AmmunitionByte(0x22b6+id);if(count==0)return;
+            world.AmmunitionCounters[0x22b6+id-0x22b8]=count-1;
+        }
+    }
+
     /// <summary>Retail 8009cbc4, plus the driver's weapon rider (8009c3e4..8009c414).</summary>
     private CommandResult ExecuteGearPhysical(XenoWorld world,BattleState battle,in CombatCommand arguments,BattleParticipant attacker,BattleParticipant target)
     {
         var a=attacker.Character;var t=target.Character;var aGear=a.Gear;var tGear=t.Gear;int flags=arguments.AttackFlags;bool ether=(flags&0x100)!=0;
-        if((aGear.Status84&0x2000)!=0)return new(false,"Unconverted Gear accuracy boost.");
-        if(ether && a.CommandLoadout==1)return new(false,"Unconverted Gear Ether division.");
+        // A Gear's +84h bits 1000h..8000h are its weapon element (80096494 reads them >> 12); the accuracy factor of 80096fbc
+        // (+84h bit 2000h) is read from the pilot entity on the on-foot branch only (80097254, skipped when mounted).
         ref var packet=ref battle.Damage[target.Slot];
         int power=arguments.Power,hit=GearHit(world,arguments,attacker,target,out var error);if(error!=null)return new(false,error);
         if(!Offence(arguments,attacker,target,out int offence,out error))return new(false,error!);
@@ -354,10 +406,12 @@ public sealed partial class XenogearsCombatRules
             case 3:amount=0;packet.Type=4;break;
             case 4:packet.Type=2;break;
         }
+        // 8009d2b4..8009d300: after a failed cast (800d2dc4) an ether record's nonzero amount is divided by three.
+        if(battle.EtherCastFailed && ether && amount!=0)amount/=3;
         packet.Amount=Math.Clamp(amount,0,9999);
         if(packet.Type==0 && (flags&0x800)!=0)
         {
-            GearStatus(world,target,unchecked((sbyte)aGear.WeaponAccuracy0),aGear.WeaponStatusChance0,aGear.WeaponStatusMask0,5,out error);
+            GearStatus(world,target,ref packet,unchecked((sbyte)aGear.WeaponAccuracy0),aGear.WeaponStatusChance0,aGear.WeaponStatusMask0,5,out error);
             if(error!=null)return new(false,error);
         }
         else if(packet.Type==0 && (flags&0x4000)!=0)return new(false,"Unconverted Gear record status rider.");

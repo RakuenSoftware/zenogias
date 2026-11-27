@@ -22,14 +22,15 @@ public sealed partial class AttackProfile
             }
         }
         var attacks=new CommandStep<XenoWorld,CombatCommand>[records.GetArrayLength()][][];
-        var statusCastBonuses=new int[attacks.Length];Array.Fill(statusCastBonuses,-1);
+        var etherCastBonuses=new int[attacks.Length];Array.Fill(etherCastBonuses,-1);
         for (int index=0;index<attacks.Length;index++)
         {
             var record=records[index];if (record.ValueKind==JsonValueKind.Null) continue;
             string operation=record.GetProperty("operation").GetString()!;
-            if(operation=="status" && record.TryGetProperty("cast_bonus",out var castBonus))statusCastBonuses[index]=castBonus.GetInt32();
+            // +14h of an ether record the cast roll 80096824 reads (on foot 80094310, a Gear 8009c28c), for any result kind.
+            if(record.TryGetProperty("cast_bonus",out var castBonus))etherCastBonuses[index]=castBonus.GetInt32();
             foreach (var field in record.EnumerateObject())
-                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask" or "post_group" or "post_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation=="status" && field.Name is "attack_flags" or "cast_bonus") && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
+                if (field.Name is not ("operation" or "power") && !(operation=="physical" && field.Name is "hit_modifier" or "attack_flags" or "power_components" or "power_mode" or "defence_mode" or "element" or "resist_mask" or "post_group" or "post_mask") && !(operation is "status" or "gear_status" && field.Name is "accuracy" or "group" or "mask") && !(operation is "status" or "recovery" && field.Name=="attack_flags") && field.Name!="cast_bonus" && !(operation=="status_clear" && field.Name is "accuracy" or "mask") && !(operation is "drain" or "resource_damage" or "maximum_hp_damage" && field.Name is "accuracy" or "accuracy_mode" or "stat_selector") && !(operation=="gear_fuel" && field.Name=="stat_selector")) throw new ArgumentException("Unbound native attack field: "+field.Name);
             attacks[index]=new CommandStep<XenoWorld,CombatCommand>[BattleState.SlotCount][];
             foreach (var target in targets)
             {
@@ -40,19 +41,23 @@ public sealed partial class AttackProfile
                     "status"=>new CombatCommand(CombatOperation.Status,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),Group:record.GetProperty("group").GetInt32(),Mask:record.GetProperty("mask").GetInt32(),AttackFlags:record.TryGetProperty("attack_flags",out var statusFlags)?statusFlags.GetInt32():0),
                     "status_clear"=>new CombatCommand(CombatOperation.ClearStatus,actor,target,Accuracy:record.GetProperty("accuracy").GetByte(),Mask:record.GetProperty("mask").GetByte()),
                     "healing"=>new CombatCommand(CombatOperation.Healing,actor,target,Power:record.GetProperty("power").GetInt32()),
-                    "recovery"=>new CombatCommand(CombatOperation.Recovery,actor,target,Power:record.GetProperty("power").GetInt32()),
+                    "recovery"=>new CombatCommand(CombatOperation.Recovery,actor,target,Power:record.GetProperty("power").GetInt32(),AttackFlags:record.TryGetProperty("attack_flags",out var recoveryFlags)?recoveryFlags.GetInt32():0),
                     "gear_fuel"=>new CombatCommand(CombatOperation.GearFuel,actor,target,Power:record.GetProperty("power").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     "gear_repair"=>new CombatCommand(CombatOperation.GearRepair,actor,target,Power:record.GetProperty("power").GetInt32()),
                     "gear_frame_repair"=>new CombatCommand(CombatOperation.GearFrameRepair,actor,target),
+                    "gear_ether_repair"=>new CombatCommand(CombatOperation.GearEtherRepair,actor,target,Power:record.GetProperty("power").GetInt32()),
+                    "gear_defence_restore"=>new CombatCommand(CombatOperation.GearDefenceRestore,actor,target),
+                    "gear_status_clear"=>new CombatCommand(CombatOperation.GearStatusClear,actor,target),
+                    "gear_mode4"=>new CombatCommand(CombatOperation.GearMode4,actor,target),
                     "resource_damage" or "maximum_hp_damage"=>new CombatCommand(CombatOperation.ResourceDamage,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.TryGetProperty("stat_selector",out var resourceStat)?resourceStat.GetInt32():6),
                     "drain"=>new CombatCommand(CombatOperation.Drain,actor,target,Power:record.GetProperty("power").GetInt32(),Accuracy:record.GetProperty("accuracy").GetInt32(),AccuracyMode:record.GetProperty("accuracy_mode").GetInt32(),StatSelector:record.GetProperty("stat_selector").GetInt32()),
                     _=>throw new ArgumentException("Unconverted native attack operation.")
                 };
                 // Physical flag 800h's weapon status runs after the post-hit step with the record's duration selector.
                 int postFlags=operation=="physical" && record.TryGetProperty("post_group",out _)?command.AttackFlags&0x800:0;
-                attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target,AttackFlags:postFlags,Group:postFlags!=0?record.GetProperty("post_group").GetInt32():0,Mask:postFlags!=0?record.GetProperty("post_mask").GetInt32():0))];
+                attacks[index][target.Slot]=[new(command),new(new CombatCommand(CombatOperation.PostAttack,actor,target,Party:actor.Slot<3,Distinct:actor!=target,AttackFlags:postFlags|command.AttackFlags&0x100,Element:command.Element,Group:postFlags!=0?record.GetProperty("post_group").GetInt32():0,Mask:postFlags!=0?record.GetProperty("post_mask").GetInt32():0))];
             }
         }
-        return new() { Character=character,Gear=gear,Records=attacks,Descriptors=published,StatusEtherCastBonuses=statusCastBonuses };
+        return new() { Character=character,Gear=gear,Records=attacks,Descriptors=published,EtherCastBonuses=etherCastBonuses };
     }
 }

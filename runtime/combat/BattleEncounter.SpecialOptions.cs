@@ -15,9 +15,10 @@ public sealed partial class BattleEncounter
         {
             var entry=options[option];if(entry.ValueKind==JsonValueKind.Null)continue;
             int record=entry.GetProperty("record").GetInt32(),animation=entry.GetProperty("animation").GetInt32(),descriptor=entry.GetProperty("descriptor").GetInt32(),cost=entry.GetProperty("cost").GetInt32(),disable=entry.GetProperty("disable").GetInt32();
-            bool installed=entry.TryGetProperty("installed",out var flag) && flag.GetBoolean();
+            // The installer writes "installed": false (with its reason) only for an option whose record has no modelled handler.
+            bool installed=!entry.TryGetProperty("installed",out var flag) || flag.GetBoolean();
             if(entry.GetProperty("option").GetInt32()!=option || record!=GearSpecialOptions.FirstRecord+option || (uint)cost>65535 || (uint)disable>65535 || (uint)descriptor>65535 || animation<0
-                || installed && ((uint)record>=records.GetArrayLength() || records[record].ValueKind==JsonValueKind.Null || (descriptor&~0xf001)!=0))throw new ArgumentException("Invalid original Special Option definition.");
+                || installed && ((uint)record>=records.GetArrayLength() || records[record].ValueKind==JsonValueKind.Null || (descriptor&~0xf003)!=0 || (descriptor&3)==3))throw new ArgumentException("Invalid original Special Option definition.");
             // 80097d5c replaces option 0's fuel at battle setup when the Gear has special options.
             if(option==0)cost=GearSpecialOptions.FrameRepairCost(gear.MaxHp,gear.SpecialOptions,gear.Id,cost);
             table[option]=new(option,record,animation,descriptor,cost,disable,installed);

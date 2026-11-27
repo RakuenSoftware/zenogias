@@ -62,6 +62,11 @@ public static class EntityRecordFields
             (GearRecord + 0x12, 1) => g.PowerTrait0,
             (GearRecord + 0x3c, 1) => g.EngineOutput,
             (GearRecord + 0x3f, 1) => g.PowerScale,
+            // Gear +5ch..+5fh, the weapon flag bytes (800ae34c's timeline effect number reads +5dh + n).
+            (GearRecord + 0x5c, 1) => g.WeaponFlags0,
+            (GearRecord + 0x5d, 1) => g.WeaponFlags1,
+            (GearRecord + 0x5e, 1) => g.WeaponFlags2,
+            (GearRecord + 0x5f, 1) => g.WeaponFlags3,
             (GearRecord + 0x98, 1) => g.Agility,
             (GearRecord + 0x9c, 1) => g.FrameAttribute9c,
             (GearRecord + 0x9d, 1) => g.FrameAttribute9d,
