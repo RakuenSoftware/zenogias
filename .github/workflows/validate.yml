@@ -6,17 +6,18 @@ permissions:
   contents: read
 jobs:
   validate:
-    runs-on: ubuntu-latest
+    # Same-repository pull requests only: the self-hosted runner never runs code from forks.
+    if: ${{ github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.full_name == github.repository }}
+    runs-on: [self-hosted, linux, x64]
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-python@v6
-        with:
-          python-version: '3.11'
       - name: Install conversion dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg curl unzip patch
-          python -m pip install -r requirements.txt
+          sudo apt-get install -y --no-install-recommends python3 python3-venv ffmpeg curl unzip patch
+          python3 -m venv /tmp/xeno-ci
+          /tmp/xeno-ci/bin/pip install -r requirements.txt
+          echo /tmp/xeno-ci/bin >> "$GITHUB_PATH"
       - name: Check offline conversion contracts without retail assets
         run: python -m unittest discover -s tests -p 'test_*.py'
       - name: Verify the vendored engine SDK
@@ -35,9 +36,12 @@ jobs:
               assert not (name.endswith('.cs') and data.strip()), 'engine source in ' + name
           print('XENO_ENGINE_SDK_PASS', vendor['commit'])
           PY
-      - uses: actions/setup-dotnet@v5
-        with:
-          global-json-file: global.json
+      - name: Install the pinned .NET SDK
+        run: |
+          curl --fail --location https://dot.net/v1/dotnet-install.sh --output /tmp/dotnet-install.sh
+          bash /tmp/dotnet-install.sh --jsonfile global.json --install-dir /tmp/xeno-dotnet --no-path
+          echo /tmp/xeno-dotnet >> "$GITHUB_PATH"
+          echo DOTNET_ROOT=/tmp/xeno-dotnet >> "$GITHUB_ENV"
       - name: Build game and shared C# owners
         run: dotnet build --nologo
       - name: Verify the managed export includes the corrected API
