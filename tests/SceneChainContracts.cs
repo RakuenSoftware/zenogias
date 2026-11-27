@@ -6,10 +6,10 @@ namespace Xeno.Tests;
 
 /// <summary>A chained battle (event OP24) replaces the finished battle scene while the field that launched the first
 /// battle stays suspended beneath it, and the chained battle's return resumes that same field
-/// (SceneManager.SceneChangeMode.ReplaceActive; mirrors the engine's SceneTransitionContracts).</summary>
+/// (SceneManager.SceneChangeMode.ReplaceActive).</summary>
 public partial class SceneChainContracts : Node
 {
-    private const string Fixture="res://addons/wol_engine/scripts/scene_transition_fixture.tscn";
+    private const string Fixture="res://tests/scene_chain_fixture.tscn";
     public override async void _Ready()
     {
         await ToSignal(GetTree(),SceneTree.SignalName.ProcessFrame);

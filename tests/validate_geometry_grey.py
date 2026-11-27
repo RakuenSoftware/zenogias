@@ -6,8 +6,8 @@
 - the battle overlay's background colour transform 800a6884 (mode 3, mean at 800a697c) on 8-bit colours, compared
   exactly with c' = g + trunc((c - g) * W / 32).
 Mode 0 with zero offsets (the colour itself as the target) is checked to keep every palette entry.
---cases-out=PATH writes retail input/output samples for tests/geometry_tint_contracts.tscn (-- --retail-cases=PATH),
-which checks the engine's GeometryTint.Desaturate and DesaturateColor against them.
+--cases-out=PATH writes retail input/output samples for wol-engine's geometry tint contract (-- --retail-cases=PATH, run
+in the engine's own project), which checks GeometryTint.Desaturate and DesaturateColor against them.
 
 Usage: validate_geometry_grey.py --executable=SLUS_006.64 --disc=disc1.bin [--cases-out=cases.json]
 """
