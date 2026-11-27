@@ -72,7 +72,8 @@ public sealed class FieldParticleBank
 }
 
 /// <summary>
-/// The field's particle words: the eight emitter templates (800b02cc..800b068c) and the selection words the
+/// The field's particle words: the eight emitter templates (800b02cc..800b068c), the memory after them that a bank of 8 or
+/// more writes (<see cref="Spill"/>), and the selection words the
 /// script handlers keep between instructions (800b2374..800b2384, 800adb40, 800b0044). Running groups are the
 /// engine's (fe 96 hands it the templates, fe 97 stops an actor's groups).
 /// </summary>
@@ -94,11 +95,55 @@ public sealed class FieldParticles
     /// <summary>800b0044: cleared by the reset (800a94a4); no reader found in the field overlay.</summary>
     public int Word44;
 
-    public FieldParticles() { for (int bank = 0; bank < Banks; bank++) Bank[bank] = new FieldParticleBank(); }
+    /// <summary>
+    /// Banks past the eighth. The handlers index 800b02cc + 0x78 * 800b2384 without a bound (fe 90 at 80089004 stores the
+    /// operand and writes through it at once), but the group start 800a99a8 copies only 0x3c0 bytes (800a9a24, eight banks)
+    /// and walks eight (800a9aec), and the reset 800a94a4 resets eight: a bank of 8 or more never emits, its writes land in
+    /// the words after the templates. Field 442's actor 13 fills banks 8, 9 and 10 (script 0x74e, 0x7ac, 0x80a) before its
+    /// fe 96. Banks 8..22 lie in 800b068c..800b0d74, words the runtime models only in part: bank 8 covers the movie frame
+    /// 800b06a0 (+0x14 / +0x16) and the portrait cache 800b06a4..800b06b5 (+0x18..+0x28, see <see cref="LoadOverlap"/>);
+    /// the rest (800b068c.., 800b069c, 800b06b6, and the compass quads 800b06bc + 0x70 * n set by 8007a7f4) have no
+    /// runtime reader and stay in these banks. 800b06b8 (bank 8 +0x2c) is written by no particle opcode.
+    /// </summary>
+    public const int SpillBanks = 15;
+    public readonly FieldParticleBank[] Spill = new FieldParticleBank[SpillBanks];
 
-    /// <summary>The bank 800b2384 selects; retail indexes memory with any value, the runtime only the eight banks.</summary>
+    public FieldParticles()
+    {
+        for (int bank = 0; bank < Banks; bank++) Bank[bank] = new FieldParticleBank();
+        for (int bank = 0; bank < SpillBanks; bank++) Spill[bank] = new FieldParticleBank();
+    }
+
+    /// <summary>The bank 800b2384 selects: one of the eight templates or, past them, the memory that follows (<see cref="Spill"/>).</summary>
     public FieldParticleBank Current => (uint)Selected < Banks ? Bank[Selected]
-        : throw new InvalidOperationException($"Particle bank {Selected} (800b2384) is outside the eight banks at 800b02cc.");
+        : (uint)(Selected - Banks) < SpillBanks ? Spill[Selected - Banks]
+        : throw new InvalidOperationException($"Particle bank {Selected} (800b2384) addresses {0x800b02ccu + 0x78u * (uint)Selected:x8}, past the words modelled after the eight banks at 800b02cc.");
+
+    /// <summary>800b2384 selects bank 8, the one past the templates whose words alias runtime state.</summary>
+    public bool OverlapSelected => Selected == Banks;
+
+    /// <summary>Bank 8's aliased words read from their owners before a particle opcode writes it: +0x14 / +0x16 the low and
+    /// high halves of the movie frame 800b06a0, +0x18.. the portrait slots 800b06a4 + 6 * slot (id, state, second picture;
+    /// 8009c154, 80070c84): +0x18 id 0, +0x1c second 0, +0x1e id 1, +0x20 state 1, +0x24 id 2, +0x26 state 2, +0x28 second 2
+    /// (state 0 at +0x1a and second 1 at +0x22 are fields no particle opcode writes).</summary>
+    public void LoadOverlap(FieldMovie movie, FieldPortraits portraits)
+    {
+        var bank = Spill[0];
+        bank.EndX = (short)movie.Frame; bank.EndY = (short)(movie.Frame >> 16);
+        bank.EndZ = portraits.Ids[0]; bank.GravityX = portraits.Seconds[0];
+        bank.GravityY = portraits.Ids[1]; bank.GravityZ = portraits.States[1];
+        bank.SpeedScale = portraits.Ids[2]; bank.StartRange = portraits.States[2]; bank.EndRange = portraits.Seconds[2];
+    }
+
+    /// <summary>Bank 8's aliased words written back after the opcode (<see cref="LoadOverlap"/>).</summary>
+    public void StoreOverlap(FieldMovie movie, FieldPortraits portraits)
+    {
+        var bank = Spill[0];
+        movie.Frame = (ushort)bank.EndX | bank.EndY << 16;
+        portraits.Ids[0] = bank.EndZ; portraits.Seconds[0] = bank.GravityX;
+        portraits.Ids[1] = bank.GravityY; portraits.States[1] = bank.GravityZ;
+        portraits.Ids[2] = bank.SpeedScale; portraits.States[2] = bank.StartRange; portraits.Seconds[2] = bank.EndRange;
+    }
 
     /// <summary>800a94a4(actor): 800b0044 = 0, every bank reset for the actor.</summary>
     public void Reset(int actor)

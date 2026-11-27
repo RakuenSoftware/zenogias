@@ -257,7 +257,7 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
     private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
     {
-        PreparePartySpriteBanks();
+        // 80076ac0 draws from the slot's buffer as field init (800780f4), fe 1e or a menu return last prepared it.
         int drawing = Field.PartyDrawings[slot];
         if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
         return Field.PartySpriteBanks.TryGet(slot, out var loaded) && loaded.Drawing == drawing ? loaded.Bank : LoadPartyBank(slot, drawing);
@@ -272,7 +272,9 @@ public sealed partial class XenoFieldHost : IFieldHost
         foreach (var task in _spriteTasks.Values) { if (ReferenceEquals(task.Code, previous)) task.Code = bank.Data; if (ReferenceEquals(task.Model, previous)) task.Model = bank.Data; }
         PartyBankChanged(bank);
     }
-    /// <summary>8001b044 / 8001b3a8: same-mode handoffs keep bytes; changed modes restore each occupied slot.</summary>
+    /// <summary>8001b044 / 8001b3a8: same-mode handoffs keep bytes; changed modes restore each occupied slot. Retail runs it
+    /// only at field init (800780f4), fe 1e (8009fbbc), menu return (8007a33c) and the leaving step (800a5e98 / 800a5f9c),
+    /// never per drawn frame.</summary>
     public void PreparePartySpriteBanks(bool force = false)
     {
         int mode = (CurrentField & 0xc000) == 0 ? 1 : 2;
@@ -285,12 +287,13 @@ public sealed partial class XenoFieldHost : IFieldHost
         }
         Field.PartySpriteBanks.Prepare(mode, drawings, ReadPartyBank, PartyBankReplaced, force);
     }
-    /// <summary>8007a370 / restarted field module: decode the party files again into their retained slot owners.</summary>
+    /// <summary>8007a370 / restarted field module (8001b158(0)): decode the party files again into their retained slot
+    /// owners from the slots' drawings (8006fabc), including explicit script replacements; the prepared mode 8004f31c (which
+    /// the main loop's exit cleared, 80078b20) is not set again. The party organization (<paramref name="stageParty"/>)
+    /// restages the slots from the party list (8001b044 -> 8001ad4c / 8001aeb8).</summary>
     public void RestorePartySpriteBanks(bool stageParty = false)
     {
-        if (stageParty || Field.PartySpriteBanks.Mode == 0) { PreparePartySpriteBanks(force: true); return; }
-        // 8007a370 uses the already staged drawing IDs, including explicit script replacements.
-        Field.PartySpriteBanks.Prepare(Field.PartySpriteBanks.Mode, Field.PartyDrawings, ReadPartyBank, PartyBankReplaced, force: true);
+        if (stageParty || !Field.PartySpriteBanks.Restore(ReadPartyBank, PartyBankReplaced)) PreparePartySpriteBanks(force: true);
     }
 
     /// <summary>800a3074 stores without a bank bound check. Field init first locks the common sound file (80085890,

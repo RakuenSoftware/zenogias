@@ -315,8 +315,11 @@ public sealed partial class FieldInterpreter
     /// <summary>800a3018: reads variable byte offset <paramref name="variable"/>, unsigned when the script's bitmap says so.</summary>
     public int Get(int variable) => Variables.Read(variable, Script.IsUnsigned(variable));
     /// <summary>800a3074: stores the low 16 bits.</summary>
+    /// <summary>Diagnostic (route lane only): sees each script store as (actor, pc, variable, value).</summary>
+    public static Action<int, int, int, int>? StoreWatch;
     public void Set(int variable, int value)
     {
+        StoreWatch?.Invoke(Actor, Entity.Pc, variable, value);
         if ((uint)variable >= FieldVariableBank.Length && Host.WriteOutsideVariables(variable, value)) return;
         Variables.Write(variable, value);
     }

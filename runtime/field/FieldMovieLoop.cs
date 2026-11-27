@@ -76,6 +76,7 @@ public sealed class FieldMovieLoop
         if (_movie.CueList != 0xff) _sound.StartMovieCues(_movie.CueList);
         bool silent = _movie.CueList != 0xff || (_movie.Flags & 0x40) != 0;
         Channel = silent ? -2 : 1;
+        _movie.Frame = 0;                                                                                   // 800a7228: the stream start clears 800b06a0
         _screen.Play(_movie.File + 2, _movie.Sector, _movie.FirstFrame, Channel, _movie);
         _movie.Started = 1;
         Running = true; Skipped = false; _skipWait = 0;

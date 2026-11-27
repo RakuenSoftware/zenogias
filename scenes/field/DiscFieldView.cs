@@ -336,7 +336,12 @@ public partial class DiscFieldView : Node3D
     /// is out of the scene tree here (it re-enters after), so the title loop hands in its battle return mode.</summary>
     public void Restarted(BattleReturnMode returnMode)
     {
-        Host.RestorePartySpriteBanks(stageParty: true);
+        // 80077f80..80077fac: with 8004f30c set the restarted field keeps the slot drawings 8006fabc (only a fresh field
+        // init fills them with ff); 800780f4 8001b044 then reads those retained drawings back (8001b07c -> 8001b158(0):
+        // file 8006fabc[slot] + 5 for each slot not ff) and 800780fc 8001b3a8 decodes them into the slot buffers. Nothing
+        // on this path restages the slots from the party list (8001ad4c / 8001aeb8 read +1d34): the running sprite
+        // programs keep their cursors into the same drawings they started from.
+        Host.RestorePartySpriteBanks();
         Host.Control.Restart();
         SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)returnMode)); // 80078d64 .. 8007923c
         _leftMode = false;

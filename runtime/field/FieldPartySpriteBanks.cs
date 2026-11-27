@@ -39,6 +39,22 @@ public sealed class FieldPartySpriteBanks
         Mode = mode;
     }
 
+    /// <summary>8001b158(0) on a restarted field (8004f30c set, 8001b044 -> 8001b07c) and 8007a370 after a menu: each slot's
+    /// retained drawing (8006fabc, not ff) is read back into its own buffer and decoded there (8001b3a8 -> 80032eb4). The
+    /// party list (+1d34) is not consulted and the prepared mode (8004f31c) is left as it is. False when no slot holds a
+    /// drawing (nothing was prepared in this module lifetime).</summary>
+    public bool Restore(Func<int, byte[]> read, Action<SpriteBank, byte[]> replaced)
+    {
+        bool any = false;
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int drawing = Drawings[slot];
+            if (drawing == 0xff || !_banks.ContainsKey(slot)) continue;
+            Load(slot, drawing, read(drawing), replaced); any = true;
+        }
+        return any;
+    }
+
     /// <summary>8008bf38: later members move into the previous fixed buffer (8008bfe4 copies 14000h bytes), then ids shift.</summary>
     public void RemoveSlot(int slot, Action<SpriteBank, byte[]> replaced)
     {

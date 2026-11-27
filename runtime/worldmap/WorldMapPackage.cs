@@ -334,10 +334,17 @@ public sealed class WorldMapPackage
         return [.. regions];
     }
 
+    /// <summary>80093e8c: the point's material cell. The chunk is (short)((z &gt;&gt; 20) / 8 * the record's chunks in x 8009d160 +
+    /// (x &gt;&gt; 20) / 8) of the chunk table 8009c184 (80093e94..80093f00, division rounding toward zero), the cell inside it bits
+    /// 19..22 of x and z (80093ec4..80093ef4: (z &amp; 0x7ff000) &gt;&gt; 19 rows of 16, (x &amp; 0x7ff000) &gt;&gt; 19), the halfword at +0x510.
+    /// Nothing bounds the point: the ship's sea state tests the mover's output 1f800090 (8008f64c -> 80093f18), which after a
+    /// second refusal is the slide vector, a small and possibly negative pair that lands in chunk 0.</summary>
     private int Cell(int x, int z)
     {
-        int column = x >> 19, row = z >> 19;
-        if ((uint)column >= (uint)Width || (uint)row >= (uint)Depth) throw new ArgumentOutOfRangeException(nameof(x), "The point is outside the world map.");
+        var record = Program.MapRecords[Configuration];
+        int chunk = unchecked((short)((z >> 20) / 8 * record.ChunksX + (x >> 20) / 8));
+        if ((uint)chunk >= 256u) throw new ArgumentOutOfRangeException(nameof(x), $"The point ({x:x}, {z:x}) lies outside the record's chunk table.");
+        int row = chunk / 16 * 16 + ((z & 0x7ff000) >> 19), column = chunk % 16 * 16 + ((x & 0x7ff000) >> 19);
         return (row * Width + column) * 4;
     }
 
@@ -453,7 +460,9 @@ public sealed class WorldMapPackage
     public int TerrainType(int x, int z)
     {
         int cell = Cell(x, z), shape = _cells[cell];
-        int side = ((((x >> 3) & 0xffff) - _originX[shape]) * _normalX[shape] >> 12) + ((((z >> 3) & 0xffff) - _originZ[shape]) * _normalZ[shape] >> 12);
+        // 80093f38..80093f4c / 80093f64..80093f88: x / 8 and z / 8 rounding toward zero (the slide vector may be negative), low halfword.
+        int u = ((x < 0 ? x + 7 : x) >> 3) & 0xffff, v = ((z < 0 ? z + 7 : z) >> 3) & 0xffff;
+        int side = unchecked(((u - _originX[shape]) * _normalX[shape] >> 12) + ((v - _originZ[shape]) * _normalZ[shape] >> 12));
         return side > 0 ? _cells[cell + 1] : _cells[cell + 2];
     }
 

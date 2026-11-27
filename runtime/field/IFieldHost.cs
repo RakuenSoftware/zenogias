@@ -20,6 +20,8 @@ public interface IFieldHost
     bool WriteOutsideVariables(int offset, int value);
     /// <summary>8007a370: restore all nonempty party drawing buffers after a menu module returns.</summary>
     void RestorePartySpriteBanks(bool stageParty = false);
+    /// <summary>8001b044 / 8001b3a8: reload the party's drawing buffers when the field word's graphics mode changed.</summary>
+    void PreparePartySpriteBanks(bool force = false);
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -478,6 +480,7 @@ public class UnboundFieldHost : IFieldHost
 {
     public virtual bool WriteOutsideVariables(int offset, int value) => false;
     public virtual void RestorePartySpriteBanks(bool stageParty = false) { }
+    public virtual void PreparePartySpriteBanks(bool force = false) { }
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public FieldMovie Movie { get; } = new();

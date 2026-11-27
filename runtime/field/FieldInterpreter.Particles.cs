@@ -29,7 +29,7 @@ public sealed partial class FieldInterpreter
         {
             var particles = vm.Host.Particles;
             particles.Selected = vm.ImmediateOrVariable(2);
-            var bank = particles.Current;
+            var bank = vm.BeginParticleBank();
             bank.SpeedScale = 1;
             bank.Actor = (short)particles.ResetActor;
             bank.Word00 = 0;
@@ -39,61 +39,69 @@ public sealed partial class FieldInterpreter
             bank.Delay = (short)vm.ImmediateOrVariable(6);
             bank.EmissionTicks = (short)vm.ImmediateOrVariable(8);
             System.Array.Clear(bank.Views);                                                                        // 8008861c
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(10);
         });
         Register(0x191, static vm =>                                                                               // 80089174
         {
-            var bank = vm.Host.Particles.Current; int flags = vm.U8(14);
+            var bank = vm.BeginParticleBank(); int flags = vm.U8(14);
             bank.StartX = (short)vm.Operand(2, flags, 0x80); bank.StartY = (short)vm.Operand(4, flags, 0x40); bank.StartZ = (short)vm.Operand(6, flags, 0x20);
             bank.EndX = (short)vm.Operand(8, flags, 0x10); bank.EndY = (short)vm.Operand(10, flags, 0x08); bank.EndZ = (short)vm.Operand(12, flags, 0x04);
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(15);
         });
         Register(0x192, static vm =>                                                                               // 80089374
         {
-            var bank = vm.Host.Particles.Current; int flags = vm.U8(14);
+            var bank = vm.BeginParticleBank(); int flags = vm.U8(14);
             bank.Speed = vm.Operand(2, flags, 0x80);
             bank.GravityX = (short)vm.Operand(4, flags, 0x40); bank.GravityY = (short)vm.Operand(6, flags, 0x20); bank.GravityZ = (short)vm.Operand(8, flags, 0x10);
             bank.StartRange = (short)vm.Operand(10, flags, 0x08); bank.EndRange = (short)vm.Operand(12, flags, 0x04);
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(15);
         });
         Register(0x193, static vm =>                                                                               // 80089574
         {
-            var particles = vm.Host.Particles; var bank = particles.Current;
+            var particles = vm.Host.Particles; var bank = vm.BeginParticleBank();
             bank.StartDelay = (short)vm.ImmediateOrVariable(2);
             bank.EndDelay = (short)vm.ImmediateOrVariable(4);
             bank.Shape = (short)vm.ImmediateOrVariable(6);
             int rotation = vm.ImmediateOrVariable(8), order = vm.ImmediateOrVariable(10);
             bank.Flags = (ushort)(rotation | order << 1 | particles.Mode);
             bank.Rig = (short)particles.Rig; bank.Bone = (short)particles.Bone;
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(12);
         });
         Register(0x194, static vm =>                                                                               // 800896d4
         {
-            var bank = vm.Host.Particles.Current; int flags = vm.U8(10);
+            var bank = vm.BeginParticleBank(); int flags = vm.U8(10);
             bank.Width = (short)vm.Operand(2, flags, 0x80); bank.Height = (short)vm.Operand(4, flags, 0x40); bank.Depth = 0;
             bank.WidthDelta = (short)vm.Operand(6, flags, 0x20); bank.HeightDelta = (short)vm.Operand(8, flags, 0x10); bank.DepthDelta = 0;
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(11);
         });
         Register(0x195, static vm =>                                                                               // 80089880
         {
-            var bank = vm.Host.Particles.Current; int flags = vm.U8(14);
+            var bank = vm.BeginParticleBank(); int flags = vm.U8(14);
             bank.Red = (byte)vm.Operand(2, flags, 0x80); bank.Green = (byte)vm.Operand(4, flags, 0x40); bank.Blue = (byte)vm.Operand(6, flags, 0x20);
             bank.RedDelta = (byte)vm.Operand(8, flags, 0x10); bank.GreenDelta = (byte)vm.Operand(10, flags, 0x08); bank.BlueDelta = (byte)vm.Operand(12, flags, 0x04);
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(15);
         });
         Register(0x1a5, static vm =>                                                                               // 80088c1c
         {
-            var bank = vm.Host.Particles.Current;
+            var bank = vm.BeginParticleBank();
             bank.SpeedScale = (short)vm.ImmediateOrVariable(2);
             bank.Flags |= (ushort)(vm.ImmediateOrVariable(4) << 8);
             bank.Angle = (short)vm.ImmediateOrVariable(6);
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(8);
         });
         // fe bd (80088b68): 1 ORs the circle spread (0x80), 2 the line spread (0x40) into the flags; any other value ORs 0.
         Register(0x1bd, static vm =>
         {
             int spread = vm.ImmediateOrVariable(2) switch { 1 => 0x80, 2 => 0x40, _ => 0 };
-            vm.Host.Particles.Current.Flags |= (ushort)spread;
+            vm.BeginParticleBank().Flags |= (ushort)spread;
+            vm.EndParticleBank();
             vm.Budget += 4; vm.Advance(8);
         });
         Register(0x1c8, static vm => vm.ParticleViews(0));                                                          // 80088cf8
@@ -116,6 +124,22 @@ public sealed partial class FieldInterpreter
         });
     }
 
+    /// <summary>The bank 800b2384 selects, for a handler to write (<see cref="FieldParticles.Current"/>). Bank 8 lies over
+    /// runtime words (the movie frame and the portrait cache, <see cref="FieldParticles.LoadOverlap"/>): they are read into it
+    /// here and written back by <see cref="EndParticleBank"/>, so the handler writes them as retail's stores do.</summary>
+    private FieldParticleBank BeginParticleBank()
+    {
+        var particles = Host.Particles; var bank = particles.Current;
+        if (particles.OverlapSelected) particles.LoadOverlap(Host.Movie, Host.DialogueWindows.Portraits);
+        return bank;
+    }
+
+    private void EndParticleBank()
+    {
+        var particles = Host.Particles;
+        if (particles.OverlapSelected) particles.StoreOverlap(Host.Movie, Host.DialogueWindows.Portraits);
+    }
+
     /// <summary>fe 8f / fe c2 after their operands: 800b2374 = <paramref name="recorded"/>, mode, rig and bone from the
     /// three operands after the actor, 800a94a4(<paramref name="actor"/>), the mode mapped to its flag bits.</summary>
     private void ResetParticles(int actor, int recorded, int first)
@@ -133,8 +157,9 @@ public sealed partial class FieldInterpreter
     /// <summary>fe c8 / fe c9 (80088d38): four view offsets (x, z) from <paramref name="first"/>, the flags byte at +0x12.</summary>
     private void ParticleViews(int first)
     {
-        var views = Host.Particles.Current.Views; int flags = U8(18);
+        var views = BeginParticleBank().Views; int flags = U8(18);
         for (int index = 0; index < 8; index++) views[first * 2 + index] = (short)Operand(2 + 2 * index, flags, 0x80 >> index);
+        EndParticleBank();
         Budget += 4; Advance(19);
     }
 }

@@ -271,9 +271,10 @@ public sealed partial class FieldInterpreter
         });
         Register(0x11e, static vm =>                                                         // fe 1e, 8009fb98: the field's Gear graphics mode
         {
-            // 8004f34c |= 0xc000; the kernel then waits for the disc and reloads the party's banks for the mode (8001ad1c,
-            // 8001b044, 8001b3a8): drawings are decoded on demand here, so the mode words are the whole effect.
+            // 8004f34c |= 0xc000; the kernel then waits for the disc and reloads the party's banks for the mode (8009fbb4
+            // 8001ad1c, 8009fbbc 8001b044, 8009fbc4 8001b3a8).
             vm.Host.Control.Field |= 0xc000;
+            vm.Host.PreparePartySpriteBanks();
             vm.Host.PartyGearGraphics = vm.U8(2) != 0;                                         // 800b2268 = byte +2
             vm.Host.PartyGearMode = vm.U8(2);
             vm.Advance(3);

@@ -62,7 +62,11 @@ public sealed partial class WorldMapTasks
         _field = field; _scene = scene; _owner = owner; _map = owner.Package;
         var program = _map.Program;
         foreach (var exit in _map.FieldExits()) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
-        if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
+        if (_map.Yggdrasil is { } ygg)
+        {
+            foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
+            foreach (var sea in WorldMapYggdrasil.SeaDestinations(_map)) _changes.Add(sea);   // arrival modes 4 and 5
+        }
         foreach (var exit in WorldMapSeaObjectSet.Exits(program)) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
         _changes.Add(program.BridgeReturn);
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
@@ -420,6 +424,9 @@ public sealed partial class WorldMapTasks
     {
         if (!_changes.Contains((target, entry))) throw new InvalidOperationException($"The map has no exit to {target}:{entry}.");
         Prompt(world, -1);
+        // The playable map's free routine stops every sound and releases the record's set (800729d0 80039ff8, 800729e0
+        // 8003852c on [8006259c]) before the field's own set is registered; a cutscene's free routine did so already.
+        if (_soundSet is { } set) { _music.Sound.StopAllSounds(); _music.Sound.UnregisterSet(set.Handle); _soundSet = null; }
         // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames. Every leave
         // (80071160..8007118c, the departures 8008ff38 / 80090210 / 800905bc, the cutscenes' free routines) stores the camera
         // yaw 8009bd3a at 8006f950, and the field's start writes variable 8 (8006ef6c) = that half >> 9 (80078064..8007808c);

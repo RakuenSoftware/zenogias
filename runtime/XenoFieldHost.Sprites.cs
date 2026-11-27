@@ -20,7 +20,7 @@ public sealed partial class XenoFieldHost
     /// <summary>The one sprite interpreter as the field runs it.</summary>
     public BattleEffectVm SpriteVm => _spriteVm ??= new BattleEffectVm(new SpriteObjects(this))
     {
-        OverlayStep = false, FrameSkip = 1, Arctangent = Arctangent, PictureSlots = World.PictureSlots,
+        OverlayStep = false, KernelStepCallerDuration = 0xff, FrameSkip = 1, Arctangent = Arctangent, PictureSlots = World.PictureSlots,
         UploadVram = (x, y, w, h, words) => (Vram ?? throw new InvalidOperationException("Field sprite program fc uploads to VRAM, and the field has no VRAM owner.")).Words.Write(x, y, w, h, words),
     };
     private readonly Dictionary<int, BattleEffectTask> _spriteTasks = new();
@@ -116,13 +116,15 @@ public sealed partial class XenoFieldHost
         if (setup.ClutBank != 0) state.Height = 0x40;
         else
         {
+            // 8001f5bc reads without a bound: a first frame number past the bank's frames (field 334's bank member 0 names
+            // frame 0xbe of 3) reads on into the loaded section and the heap after it (SpriteBank.LoadedByte).
             int animations = bank.AnimationTable, frames = bank.FrameTable;
-            int first = animations + bank.U16(animations + 2);
-            int frame = bank.U8(first + 4 + bank.U16(first + 4));
+            long first = animations + bank.LoadedU16(animations + 2);
+            int frame = bank.LoadedByte(first + 4 + bank.LoadedU16(first + 4));
             int index = frame != 0 ? frame - 1 : 0;
-            if (bank.U16(frames + index * 2) < index) index = 0;
-            int bounds = frames + bank.U16(frames + 2 + index * 2);
-            state.Height = (ushort)(bank.U8(bounds + 3) * 2);
+            if (bank.LoadedU16(frames + index * 2) < index) index = 0;
+            long bounds = frames + bank.LoadedU16(frames + 2 + index * 2);
+            state.Height = (ushort)(bank.LoadedByte(bounds + 3) * 2);
         }
         SpriteVm.StartAnimation(task, 0);                                                               // 80076f38
         SpriteVm.SetHeading(task, 0);                                                                   // 80076f44
@@ -162,8 +164,17 @@ public sealed partial class XenoFieldHost
     {
         var (asset, _) = Drawings!.Bank(placement, Scene.PresentationHz, task.Alternate, task.Pages, _spriteSetups.TryGetValue(actor, out var drawn) && drawn.Party ? drawn.Bank : null);
         _spriteAssets[actor] = asset;
+        // 8001d8b8 builds the parts again from the changed set; the draw pass (80075b44) then draws the object's frame +0x34
+        // from them, and nothing keeps the picture drawn before. The kept presentation therefore takes the clip of the
+        // program's current frame before the drawing is bound (the clip shown earlier may not exist in the rebuilt set: a
+        // party bank's raw stores can shorten its frame table). Frame 0 draws nothing and keeps the scene's clip.
+        if (task.Frame != 0)
+        {
+            var selected = Scene.SetActorAnimation(Id(actor), FrameClip(task));
+            if (selected is not (Error.Ok or Error.Unavailable)) throw new InvalidOperationException($"Field actor {actor} cannot select frame clip {FrameClip(task)} before its drawing is rebuilt: {selected}");
+        }
         var error = Scene.SetCharacter(Id(actor), asset, preservePresentation: true);
-        if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set: {error}");
+        if (error != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot take its drawing with the alternate set at frame clip {(task.Frame != 0 ? FrameClip(task) : "(frame 0)")}: {error}");
         _shownFrames.Remove(actor); _spritesDrew.Add(actor);
     }
 
@@ -257,7 +268,8 @@ public sealed partial class XenoFieldHost
     public void SpriteFrame()
     {
         if (Interpreter is not { } vm) return;
-        PreparePartySpriteBanks();
+        // 800752c8 never reloads the party's buffers: a field word written with 0xc000 for the next field (an exit request)
+        // leaves this field drawing from the buffers it has until 800a5c40 leaves it (800a5f9c -> 8001b044 / 8001b3a8).
         if (Control.DrawHeld) return;   // 800752d0: while 800adb05 holds the field's drawing, 800752c8 returns at once
         _linkedPieces.Clear();
         BuildActorFrames();   // 80075318 -> 8001d468 (the children's frames were built at the end of their last pass)
@@ -337,7 +349,7 @@ public sealed partial class XenoFieldHost
         foreach (int actor in _spritesDrew)
         {
             if (!_spriteTasks.TryGetValue(actor, out var task) || task.Frame == 0) continue;
-            string clip = $"{(task.OnAlternate && task.Alternate != null ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+            string clip = FrameClip(task);
             if (_shownFrames.GetValueOrDefault(actor) == clip) continue;
             ProgramMirror(Scene, Id(actor));
             var shown = Scene.SetActorAnimation(Id(actor), clip);
@@ -347,6 +359,10 @@ public sealed partial class XenoFieldHost
         _spritesDrew.Clear();
     }
     private readonly Dictionary<int, bool> _framedSprites = new();
+
+    /// <summary>The clip of a sprite object's frame +0x34 ("frame.N" or "alternate.N" on the alternate set, ".m" mirrored by
+    /// +0x3c bit 3).</summary>
+    private static string FrameClip(BattleEffectTask task) => $"{(task.OnAlternate && task.Alternate != null ? "alternate" : "frame")}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
 
     /// <summary>What the sprite interpreter asks of the field: the drawings that changed; nothing of a battle.</summary>
     private sealed class SpriteObjects(XenoFieldHost host) : IBattleEffectHost

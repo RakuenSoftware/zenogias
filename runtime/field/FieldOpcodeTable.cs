@@ -24,7 +24,7 @@ public static partial class FieldOpcodes
         new(0x00f, 0x800923e4, 1, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),
         new(0x010, 0x80098c00, 0, OpcodeFlow.Next, -1, Evidence.Manual, "80098c00 -> 80098cac: byte +1 == 0 starts the move (operands +2,+4,+6, flags +8; 9 bytes, 80098d84), otherwise the 2-byte continuation (sandbox: 9 with byte1 0, 2 otherwise)"),
         new(0x011, 0x80098c3c, 0, OpcodeFlow.Next, -1, Evidence.Manual, "80098c3c -> 80098cac: byte +1 == 0 starts the move (9 bytes); otherwise the continuation with its tick count u16 at +2 (4 bytes; read as +0xb from the start, 80098c6c)"),
-        new(0x012, 0x80093200, 4, OpcodeFlow.Next, -1, Evidence.Static, "static: handler adds the length to +0xcc"),
+        new(0x012, 0x80093200, 9, OpcodeFlow.Next, -1, Evidence.Manual, "80093200: same gate as 98 minus the movie check, then the 98 handler 800932d0 (field +1, entry +3; adds 5 at 800933d8), then 800acdec(0) / 800acdec(2) relative to the advanced PC (transition mode +5 -> 800b0048, ticks +7 -> 800afd14) and +4 at 800932b8: 9 bytes"),
         new(0x013, 0x800a2fc0, 1, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),
         new(0x014, 0x80093c48, 1, OpcodeFlow.Next, -1, Evidence.Sandbox, "sandbox: PC advance observed over 8 operand fills"),
         new(0x015, 0x80093c6c, 1, OpcodeFlow.Next, -1, Evidence.Static, "static: handler adds the length to +0xcc"),
