@@ -48,6 +48,21 @@ public sealed class FieldSpriteDrawings : IDisposable
         _members = banks.Length == 0 ? [] : FieldArchive.Members(banks);
     }
 
+    /// <summary>The section bytes after member <paramref name="member"/> (the next higher member offset is its end): where
+    /// the section is loaded they follow the member, so a palette read past its end continues there.</summary>
+    private ReadOnlyMemory<byte> Following(int member)
+    {
+        var section = _archive.SpriteBanks;
+        int count = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(section);
+        int start = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(section.AsSpan(4 + member * 4)), end = section.Length;
+        for (int other = 0; other < count; other++)
+        {
+            int offset = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(section.AsSpan(4 + other * 4));
+            if (offset > start && offset < end) end = offset;
+        }
+        return section.AsMemory(end);
+    }
+
     /// <summary>The drawing of <paramref name="placement"/>: its palettes go to VRAM first (80076ac0 makes a new sprite
     /// record, so its first draw uploads them, 8001db70), then every frame is decoded from that VRAM as a held clip
     /// ("frame.N", mirrored "frame.N.m"). No animation is decoded ahead of time: the actor's sprite program (run by the one
@@ -67,7 +82,7 @@ public sealed class FieldSpriteDrawings : IDisposable
         if (bank == null)
         {
             if ((uint)member >= (uint)_members.Count) throw new InvalidOperationException($"Sprite bank member {member} is outside the field's {_members.Count} banks.");
-            if (!_banks.TryGetValue(member, out bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray());
+            if (!_banks.TryGetValue(member, out bank)) _banks[member] = bank = new SpriteBank(_members[member].ToArray()) { Following = Following(member) };
         }
         placement.UploadPalettes(bank, _vram.Words);
         string pageKey = pages == null ? "" : string.Concat(System.Linq.Enumerable.Select(pages, page => $"-p{page.X:x}.{page.Y:x}"));

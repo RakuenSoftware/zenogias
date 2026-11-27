@@ -76,6 +76,10 @@ public partial interface IGearHost
     /// <summary>Timeline records 3/4, enabled: the emitter starts (battle 800ae854..800ae928: below +10c, 800a32d8 with the
     /// record's bytes; the field copy 801e5fa8 only passes the record).</summary>
     void StartEmitter(GearController controller, int index, int mode, byte[] data, int offset) => throw new GearProgramException("The Gear host does not model StartEmitter (800a32d8).");
+    /// <summary>Timeline records 3/4 with an emitter index at or past +10c: 800a3484 stores the halfword -1 at +110 + 70h *
+    /// index (battle 800ae824..800ae840; field copy 801e5f88 -> 801e0844), past the emitter block, into whatever the heap
+    /// holds there; nothing reads it as an emitter (the sampling loop 800a032c..800a07fc and the start 800ae860 stop at +10c).</summary>
+    void StopEmitterPast(GearController controller, int index) => throw new GearProgramException($"Gear {controller.Name}: timeline emitter {index}, past its {controller.Emitters.Length} (+10c): 800a3484 writes -1 at +110 + 70h * {index}, outside the emitter block, and the host does not model the memory there.");
     /// <summary>1a 800abc08 -> 8004495c MoveImage: the VRAM rectangle (x, y, width, height) is copied to (toX, toY).</summary>
     void MoveImage(int x, int y, int width, int height, int toX, int toY) => throw new GearProgramException("The Gear host does not model MoveImage (8004495c).");
     /// <summary>3c 800aca04: 8003a3b8(800ae220(controller, set) + sound, volume 0, ticks): the sound of the Gear's set fades

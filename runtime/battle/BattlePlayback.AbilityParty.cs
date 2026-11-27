@@ -23,7 +23,9 @@ public sealed partial class BattlePlayback
         _abilityPartyKind = kind;
         _abilityPartyCastStarted = false;
         _abilityPartyActor = Vm.Actor?.Slot ?? -1;
-        int keep = kind == 1 ? -1 : _abilityPartyActor >= 0 ? _abilityPartyActor
+        // The kept slot is the acting party slot (800c3e1c), or none (-1) for kind 1.
+        int owner = _abilityPartyActor;
+        int keep = kind == 1 ? -1 : owner >= 0 ? owner
             : throw new BattleEffectException($"800b7db4: ability resource {resource:x} (kind {kind}) without an actor (800c3e1c).");
         FrameCamera(0);
         if (kind != 1) Gears?.ReleaseTexturePlaces(keep); // 800b7df4 delay slot, before 800bb080

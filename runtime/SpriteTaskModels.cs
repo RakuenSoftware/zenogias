@@ -23,7 +23,7 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
 {
     private readonly Dictionary<BattleEffectTask, string> _actors = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<string> _free = new();
-    private readonly Dictionary<(byte[] Bank, int At, int Rate), int> _indices = new();
+    private readonly Dictionary<(byte[] Bank, int At, int Rate, bool Scaled), int> _indices = new();
     private readonly Dictionary<string, int> _shown = new();
     private sealed record PacketSource(TmdObject Model, MeshGroup[] Groups, byte[] Prepared, Color[]?[] Colours);
     private readonly Dictionary<int, PacketSource> _packetSources = new();
@@ -42,7 +42,9 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
     /// <summary>The engine model of a task's TMD at its rate (built once per bank offset and rate).</summary>
     private int ModelIndex(BattleEffectTask task, int rate)
     {
-        var key = (task.Model!, task.ModelAt, rate);
+        // A TMD whose first object f3 scaled in its bank (800b1ea0 marks word +18 bit 8000h) is built again from the scaled vertices.
+        bool scaled = task.ModelKind == SpriteModelKind.Tmd && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(task.Model!.AsSpan(task.ModelAt + 0xc + 0x18)) & 0x8000) != 0;
+        var key = (task.Model!, task.ModelAt, rate, scaled);
         if (_indices.TryGetValue(key, out int index)) return index;
         FieldModel model;
         TmdObject? packetModel = null;

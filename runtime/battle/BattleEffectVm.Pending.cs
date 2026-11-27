@@ -18,7 +18,7 @@ public sealed partial class BattleEffectVm
     /// <summary>80059464: counted tasks allocated and not yet freed.</summary>
     public int CountedTasks;
     /// <summary>800bf720: only the total object may remain in the raw kernel count.</summary>
-    public int PendingTasks => unchecked(CountedTasks - (Objects is Xeno.Combat.BattleDamageDisplays { TotalShown: true } ? 1 : 0));
+    public int PendingTasks => unchecked(CountedTasks - (Objects is { HoldsAllowedTask: true } ? 1 : 0));
     private int _countWindow;
     /// <summary>The open count window's number (0 while closed), for other kernel objects the window counts (the hit display's).</summary>
     public int CountWindow => CountTasks ? _countWindow : 0;

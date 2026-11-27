@@ -6,7 +6,14 @@ namespace Xeno;
 /// <summary>Effect tasks that draw a model: the one presenter (<see cref="SpriteTaskModels"/>) over the battle's VRAM.</summary>
 public partial class DiscBattleView
 {
-    public const int ModelActorBase = 9400, ModelActorCount = 48;
+    /// <summary>
+    /// The model actors laid into the battle document (the engine adds no actor after load). Retail has no such pool: every
+    /// effect task is a heap block (80023a48 -> 800233a4 -> 80031bdc) and each mode-2 task draws its own model, so the pool
+    /// is sized like the sprite tasks' (<see cref="EffectActorCount"/>). Measured: formation 420.14's enemy Gear (slot 3)
+    /// timeline effects 1 and 2 (children 4ah/50h/62h, spawned continually) keep 55 model tasks live at once, each ending with its
+    /// program, so 48 actors ran out while retail drew them all.
+    /// </summary>
+    public const int ModelActorBase = 9400, ModelActorCount = 192;
     private SpriteTaskModels? _models;
     /// <summary>Model tasks drawn in the last frame.</summary>
     public int ModelsDrawing => _models?.Drawing ?? 0;

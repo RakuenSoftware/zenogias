@@ -402,7 +402,7 @@ public partial class DiscBattleView : Node3D
         else
         {
             Encounter.SetButtons(buttons);
-            var result = Encounter.AdvanceTick();
+            var result = Encounter.AdvanceTick(Clock.HudTicks);
             if (!result.Succeeded) throw new InvalidOperationException(result.Error);
             var playback = Encounter.State.Queue.Playback;
             if (playback.AwaitingPlayback && AcknowledgePlayback)

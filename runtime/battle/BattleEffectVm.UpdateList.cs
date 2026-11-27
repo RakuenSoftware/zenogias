@@ -16,6 +16,8 @@ public interface IKernelUpdateObjects
     void Update(long serial);
     /// <summary>After the pass: objects that ended leave.</summary>
     void EndPass();
+    /// <summary>800d2d68 != 0: the list holds the one counted object 800bf720 lets remain (the hit display's total).</summary>
+    bool HoldsAllowedTask => false;
 }
 
 public sealed partial class BattleEffectVm

@@ -29,6 +29,8 @@ public sealed partial class BattlePlayback
     private bool _sequenceEndsDriver;
     private bool _closeReturned;
     private readonly List<BattleEffectTask> _falling = new();
+    /// <summary>s3 of 800c0314: a defeated Gear fell in this pass (its wait is 800b136c).</summary>
+    private bool _gearFell;
 
     /// <summary>800c0314's start: the newly defeated sprites fall; returns how many.</summary>
     private int Falls()
@@ -42,7 +44,17 @@ public sealed partial class BattlePlayback
             if ((DefeatedPoses >> slot & 1) != 0) continue;
             sprite.Wait = 0;
             if (state[slot].Mounted)
-                throw new BattleEffectException($"800c0314: the defeated Gear of slot {slot} falls through its controller (800bee2c(slot, slot, 15h), 800d3368 +38 = 1, then 800b136c), which the Gear interpreter owns.");
+            {
+                // 800c03fc..800c0444: a defeated Gear falls through its controller: 800d3368[slot] +38 = 1, then
+                // 800bee2c(slot, slot, 15h) -> 800aa320 (the slot is passed as the mask too); 800c052c then waits in
+                // 800b136c until no controller holds +38 (Falling below).
+                var gears = Gears ?? throw new BattleEffectException($"800c0314: the defeated Gear of slot {slot} falls with no Gear controllers (800d3368).");
+                (gears.Gear(slot) ?? throw new BattleEffectException($"800c0314: the defeated Gear of slot {slot} has no controller (800d3368).")).Set8(0x38, 1);
+                gears.Animate(slot, slot, 0x15);
+                _gearFell = true; count++;
+                Mask800d2e54 |= 1 << slot;
+                continue;
+            }
             if ((sbyte)sprite.U8(0xaf) != 0x15) Vm.StartAnimation(sprite, 0x15);
             _falling.Add(sprite); count++;
             Mask800d2e54 |= 1 << slot;
@@ -54,6 +66,12 @@ public sealed partial class BattlePlayback
     private bool Falling()
     {
         foreach (var sprite in _falling) if (sprite.Primary != null && sprite.Wait != 0) return true;
+        // 800c0524..800c052c: after a Gear fell, 800b136c runs the frames while any controller (800d3368, 0..0ah) holds +38.
+        if (_gearFell && Gears != null)
+        {
+            for (int slot = 0; slot < 0xb; slot++) if (Gears.Controllers[slot] is { } c && c.U8(0x38) != 0) return true;
+            _gearFell = false;
+        }
         _falling.Clear();
         return false;
     }
@@ -75,7 +93,16 @@ public sealed partial class BattlePlayback
                     continue;
                 case 1:   // 800c0314's wait, then the return's path 800b9658 (driver state 5, 800b9694)
                     if (Falling()) return false;
-                    if (task == null) throw new BattleEffectException($"800b9658: a fall at the end of mounted slot {actor.Slot}'s action list returns its Gear (record fe), which the Gear interpreter owns.");
+                    if (task == null)
+                    {
+                        // Mounted, the return path is the Gear action player's fe (jump table 80070a80 -> 800b9d8c):
+                        // 800bee2c(slot, record +14e, 4) starts the Gear's return and driver state 0ah ends the driver.
+                        var current = state.Queue.Playback.Current;
+                        (Gears ?? throw new BattleEffectException($"800b9d8c: mounted slot {actor.Slot} returns with no Gear controllers (800d3368).")).StartAction(actor.Slot, 4, current.TargetMask != 0 ? current.TargetMask : 1 << current.Target);
+                        // As Begin's record fe: the driver does not wait for the return program (800b8ebc ends on pending tasks).
+                        _gearAction = false;
+                        _closeStep = 6; continue;
+                    }
                     var (hx, hz) = Home(actor.Slot);
                     if (task.S16(2) == (short)hx && task.S16(0xa) == (short)hz) { _closeStep = 6; continue; }   // 800b96e4 -> 800b9b30
                     BattleEffectVm.SetDestination(task, hx, 0, hz);

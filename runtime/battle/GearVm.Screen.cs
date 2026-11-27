@@ -56,13 +56,14 @@ public sealed partial class GearVm
         slot.Arguments = arguments;
     }
 
-    /// <summary>800ae824 (records 3 and 4; field copy 801e5f88): emitter +3 stops (800a3484 / 801e0844); enabled (+4) the host
-    /// starts it (the battle's 800a32d8 below +10c; the field copy has no start). Returns the record's size.</summary>
+    /// <summary>800ae824 (records 3 and 4; field copy 801e5f88): emitter +3 stops (800a3484 / 801e0844; an index at or past
+    /// +10c stores past the emitter block, which the host resolves); enabled (+4) the host starts it (the battle's 800a32d8
+    /// below +10c; the field copy has no start). Returns the record's size.</summary>
     private int TimelineEmitter(GearController c, int type, byte[] d, int at)
     {
         int index = d[at + 3];
-        if (index >= c.Emitters.Length) throw new GearProgramException($"Gear {c.Name}: timeline emitter {index} at 0x{at:x}, past its {c.Emitters.Length} (+10c); 800a3484 would write outside +110.");
-        c.Emitters[index].Stop();
+        if (index >= c.Emitters.Length) Host.StopEmitterPast(c, index);
+        else c.Emitters[index].Stop();
         if (d[at + 4] == 0) return 6;
         Host.StartEmitter(c, index, type - 3, d, at);
         return 0x1c;

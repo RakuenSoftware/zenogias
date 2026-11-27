@@ -55,6 +55,52 @@ public sealed class GearSetupHeap
         public byte? Byte(int offset) => null;
     }
 
+    /// <summary>
+    /// The model block's bytes (the copy 800a8e50 takes, and the block 800a94b8 moves it into: 8003f968 copies the cut copy,
+    /// 8009eba8 relocates it again): <see cref="Model"/>, the set-up's own copy, which the Gear draw reads (8002c700, the
+    /// bounding box +20..+2c of 8003101c among it). Not modelled (null, and a store there throws): the words the set-up
+    /// rewrites, the header's +4 (8002c3e8 / 8002c644 set bits 0 and 1), each object's flags +0 (8002c8cc: bits 0 and 1,
+    /// <see cref="Objects"/>) and its pointers +8 +c +10 +14 +1c (relocated by 8002c3e8 to absolute addresses) and +18 (the
+    /// work buffer 8002c8cc gives), and in the table +1c points to (when nonzero) its count + 1 entries of 0ch bytes from +4,
+    /// whose +4 and +8 are relocated too (8002c454..8002c494).
+    /// </summary>
+    private sealed class ModelContents : IKernelHeapContents
+    {
+        private readonly byte[] _model;
+        private readonly HashSet<int> _rewritten = new();
+        public string Name { get; }
+        public ModelContents(byte[] model, string name)
+        {
+            _model = model; Name = name;
+            void Word(int at) { for (int k = 0; k < 4; k++) _rewritten.Add(at + k); }
+            Word(4);
+            int objects = BinaryPrimitives.ReadInt32LittleEndian(model);
+            for (int i = 0; i < objects; i++)
+            {
+                int h = 0x10 + i * GearPackets.ObjectHeader;
+                _rewritten.Add(h); _rewritten.Add(h + 1);
+                foreach (int field in new[] { 8, 0xc, 0x10, 0x14, 0x18, 0x1c }) Word(h + field);
+                uint table = BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(h + 0x1c));
+                if (table == 0) continue;
+                if (table + 4 > (uint)model.Length) throw new GearProgramException($"{name}: object {i}'s table +1c ({table:x}) lies past the {model.Length:x}-byte model (8002c3e8 reads it).");
+                int count = BinaryPrimitives.ReadInt32LittleEndian(model.AsSpan((int)table));
+                if (count == -1) continue;
+                for (int e = count; e >= 0; e--)
+                {
+                    int entry = (int)table + 4 + e * 0xc;
+                    if (entry + 0xc > model.Length) throw new GearProgramException($"{name}: object {i}'s table entry {e} at {entry:x} lies past the {model.Length:x}-byte model (8002c3e8 relocates its +4 / +8).");
+                    Word(entry + 4); Word(entry + 8);
+                }
+            }
+        }
+        public byte? Byte(int offset) => (uint)offset < (uint)_model.Length && !_rewritten.Contains(offset) ? _model[offset] : null;
+        public bool Write(int offset, byte value)
+        {
+            if ((uint)offset >= (uint)_model.Length || _rewritten.Contains(offset)) return false;
+            _model[offset] = value; return true;
+        }
+    }
+
     /// <summary>The skeleton block's bytes: the records, except the pointer fields (+00 parent, +68 / +6c packet buffers,
     /// +70..+7b tracks), whose heap addresses the model does not hold.</summary>
     private sealed class SkeletonContents(GearSkeleton skeleton, string name) : IKernelHeapContents
@@ -80,7 +126,9 @@ public sealed class GearSetupHeap
         GearPacketKernel? kernel = null, bool relocate = false, (int X, int Y, int ClutX, int ClutY)? places = null)
     {
         var setup = new GearSetupHeap();
-        var model = rig.ModelParts.Length > 1 ? rig.ModelParts[1] : throw new GearProgramException($"Gear {name}: the model resource has no part 1 (800a8e50).");
+        // The set-up's own copy of the model (800a8e50): a store into the block (a routine writing past its own) changes this
+        // Gear's model only.
+        var model = rig.ModelParts.Length > 1 ? (byte[])rig.ModelParts[1].Clone() : throw new GearProgramException($"Gear {name}: the model resource has no part 1 (800a8e50).");
         if (model.Length < 0x10) throw new GearProgramException($"Gear {name}: the model part is {model.Length} bytes; 8002c3e8 reads its header.");
         int objects = BinaryPrimitives.ReadInt32LittleEndian(model);
         if (objects < 0 || 0x10 + objects * 0x38 > model.Length) throw new GearProgramException($"Gear {name}: the model's {objects} object records run past its {model.Length} bytes (8002c3e8).");
@@ -96,7 +144,8 @@ public sealed class GearSetupHeap
         string Label(string role) => $"Gear {name} {role}";
         heap.Tag = 4;   // 800a8c24: 80032498(4)
         Take("controller", 0x11c, 0, 0x800a8c8c, new Opaque(Label("controller (800a8c8c)")));
-        uint copy = Take("model copy", (uint)model.Length, 1, 0x800a8e50, new Opaque(Label("model copy (800a8e50, relocated by 8002c3e8)")));
+        var modelBytes = new ModelContents(model, Label("model (800a8e50, relocated by 8002c3e8; moved by 800a94b8)"));
+        uint copy = Take("model copy", (uint)model.Length, 1, 0x800a8e50, modelBytes);
         uint table = Take("object table", (uint)objects * 4, 0, 0x8009ebe0, new Opaque(Label("object table (8009eba8)")));
         setup.Skeleton = Take("skeleton", (uint)(skeleton.Count * GearSkeleton.RecordSize), 0, 0x8009ecfc, new SkeletonContents(skeleton, Label("skeleton (8009ec4c)")));
         setup.Model = model;
@@ -139,7 +188,7 @@ public sealed class GearSetupHeap
             // 8002c644: unless the model's +4 bit 1, the copy is cut (80031f70) after the model's u32 +24 bytes (object 0's
             // relocated +14: the data the objects keep), the model's +4 bit 1 then set.
             if ((BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(4)) & 2) == 0) heap.Shrink(copy, BinaryPrimitives.ReadUInt32LittleEndian(model.AsSpan(0x24)));
-            Take("model", heap.Capacity(copy), 0, 0x800a94b8, new Opaque(Label("model (800a94b8)")));
+            Take("model", heap.Capacity(copy), 0, 0x800a94b8, modelBytes);
             heap.Free(copy); heap.Free(table); setup._live.Remove(copy); setup._live.Remove(table);
             Take("object table", (uint)objects * 4, 0, 0x8009ebe0, new Opaque(Label("object table (8009eba8 over the moved model)")));
         }

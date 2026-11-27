@@ -25,6 +25,19 @@ public sealed partial class BattleGears
         Controllers[slot] = null; if (slot >= 0x13) Rigs[slot] = null;
         SetUpBlocks[slot]?.Release(Heap); SetUpBlocks[slot] = null;
     }
+    /// <summary>800ae824 -> 800a3484 with an index at or past +10c: the halfword -1 at +110 + 70h * index, an address in the
+    /// heap past the emitter block (800aa6e0's, 70h * +10c bytes), stored into whatever <see cref="Heap"/> holds there (the
+    /// set-up's next blocks: the screen slots, the moved model, ...). A clone (800ab8e0) shares its owner's +110 and +20.</summary>
+    public void StopEmitterPast(GearController c, int index)
+    {
+        string writer = $"Gear {c.Name}: timeline emitter {index} of {c.Emitters.Length} (800ae824 -> 800a3484: -1 at +110 + 70h * {index})";
+        var blocks = SetUpBlocks[c.Slot] ?? throw new GearProgramException($"{writer}: the set-up's heap blocks of slot {c.Slot} are not modelled.");
+        int emitters = blocks.Blocks.FindIndex(b => b.Role == "emitters");
+        if (emitters < 0) throw new GearProgramException($"{writer}: the Gear has no emitter block (+10c 0: 800aa6e0 leaves +110 as the controller block held it, which is not modelled).");
+        try { Heap.WriteHalf(blocks.Blocks[emitters].Address + 0x70u * (uint)index, 0xffff, writer); }
+        catch (KernelHeapUnknownException e) { throw new GearProgramException(e.Message); }
+    }
+
     /// <summary>800c3e30: the target mask of the action being started.</summary>
     public int Targets => Target;
     /// <summary>800c3d40: the slot whose Gear the last start named.</summary>

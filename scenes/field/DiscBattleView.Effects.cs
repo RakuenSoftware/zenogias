@@ -51,7 +51,7 @@ public partial class DiscBattleView
         int slot = Array.IndexOf(Playback.Sprites, task);
         if (slot >= 0) { ShowFrame(Encounter.State[slot].ActorId, task, slot); return; }
         if (task.Released) { RetireEffect(task); return; }
-        if ((task.U32(0x3c) & 3) != 1 || task.Frame == 0) return;
+        if ((task.U32(0x3c) & 3) != 1 || task.Frame == 0 || BuildsNoParts(task)) return;
         // The owner is the combatant whose entity (800c3eb0 + 8c8ch + slot*4) the task descends from: a sprite, or a Gear's
         // body, which a Gear program's cast (73 -> 800b8068 -> 800b7e94) spawns an ability's drawing on. A body draws no
         // sprite of its own: its first drawn set becomes the slot's drawing, which only effect actors carry.
@@ -73,9 +73,17 @@ public partial class DiscBattleView
         ShowFrame(actor, task, owner);
     }
 
+    /// <summary>8001dae8 (8001db50..8001db68): a frame past the count of the set record's frame table (word &amp; 1ffh)
+    /// builds no parts and returns, leaving +40 bits 2..7: the object keeps drawing the parts it had, and a task that never
+    /// built a frame draws nothing (<see cref="Xeno.Battle.BattleEffectVm"/>'s composer makes the same test). A set may declare
+    /// no frames of its own while its program still steps frame numbers (be): the ability resource e9 a Gear body casts
+    /// (800b7e94) is a sheet set with frame word 8000h, whose tasks show frames 1 and 74h; such a frame changes nothing on
+    /// screen, and such a set never becomes a body's drawing.</summary>
+    private static bool BuildsNoParts(BattleEffectTask task) => task.FrameSet is { } set && task.Frame > set.FrameCount;
+
     private void ShowFrame(string actor, BattleEffectTask task, int slot)
     {
-        if (task.Frame == 0) return;
+        if (task.Frame == 0 || BuildsNoParts(task)) return;
         // Prefix can rebuild and retire the previous bank; read the actor's binding only after that replacement.
         string? prefix = Prefix(slot, task.FrameSet);
         if (prefix == null) return;
