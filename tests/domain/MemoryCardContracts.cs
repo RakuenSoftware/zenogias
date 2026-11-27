@@ -26,6 +26,9 @@ internal static class MemoryCardContracts
         return last;
     }
     private static byte[] Hex(JsonElement value) => Convert.FromHexString(value.GetString()!);
+    /// <summary>The pilot words 801e433c rewrites: +4..+7 and +0x1a..+0x1b of 0x16c0 + 0x20 * pilot, for characters 0..10
+    /// and for pilot 15 (801e9808 for Gears 17..19).</summary>
+    private static bool Ability(int at) => (at >= 0x16c0 && at < 0x16c0 + 11 * 0x20 || at >= 0x18a0 && at < 0x18c0) && ((at - 0x16c0) % 0x20) is 4 or 5 or 6 or 7 or 0x1a or 0x1b;
 
     public static void Run(string file, string image)
     {
@@ -36,7 +39,8 @@ internal static class MemoryCardContracts
         var icon = XenoDisc.Unpack(ResourceContainer.Split(disc.DirectoryFile(XenoDisc.KernelDirectory, -1))[0]);
         var installed = XenoNames.Load(disc);
         using var document = JsonDocument.Parse(File.ReadAllBytes(file));
-        int cases = 0, packed = 0, loadedBytes = 0, recalculated = 0, typed = 0, typedBankClamps = 0;
+        var gears = DiscMenuCatalogs.For(disc).GearEquipment;
+        int cases = 0, packed = 0, loadedBytes = 0, recalculated = 0, typed = 0, typedBankClamps = 0, gearFields = 0, etherAmps = 0;
         foreach (var item in document.RootElement.GetProperty("cases").EnumerateArray())
         {
             var record = Hex(item.GetProperty("record")); var enemy = Hex(item.GetProperty("enemy_words"));
@@ -52,7 +56,7 @@ internal static class MemoryCardContracts
             if (XenoMemoryCard.FileName(slotNumber) != "bu00:BASLUS-00664" + (char)('0' + slotNumber)) throw new Exception("Card file name.");
 
             // Load into retail's prefilled record.
-            var loaded = Hex(item.GetProperty("prefill")); var after = Hex(item.GetProperty("record_after"));
+            var prefill = Hex(item.GetProperty("prefill")); var loaded = (byte[])prefill.Clone(); var after = Hex(item.GetProperty("record_after"));
             uint time = XenoMemoryCard.Unpack(retail, loaded);
             if (time != item.GetProperty("play_time_after").GetUInt32()) throw new Exception($"Card case {cases}: play time.");
             var bytesForm = (byte[])loaded.Clone();
@@ -67,8 +71,9 @@ internal static class MemoryCardContracts
                 bool gearTable = at >= XenoMemoryCard.GearRecords && at < XenoMemoryCard.GearRecords + 20 * 0xa4;
                 int gearOffset = gearTable ? (at - XenoMemoryCard.GearRecords) % 0xa4 : -1;
                 bool kept = gearOffset is 0x38 or 0x39 or (>= 0x60 and < 0x64) or 0x74 or 0x75 or 0x99;
-                // The recalculation also rewrites the pilots' ability words (+4, +6, +0x1a at 0x16c0 + 0x20 * id).
-                bool ability = at >= 0x16c0 && at < 0x16c0 + 11 * 0x20 && ((at - 0x16c0) % 0x20) is 4 or 5 or 6 or 7 or 0x1a or 0x1b;
+                // The recalculation also rewrites the pilots' ability words (+4, +6, +0x1a at 0x16c0 + 0x20 * id; pilot 15 of
+                // Gears 17..19 at 0x18a0).
+                bool ability = Ability(at);
                 if (gearTable && !kept || ability) { if (loaded[at] != after[at]) recalculated++; continue; }
                 if (loaded[at] != after[at]) throw new Exception($"Card case {cases}: loaded record byte {at:x} is {loaded[at]:x2}, retail {after[at]:x2}.");
                 loadedBytes++;
@@ -97,6 +102,21 @@ internal static class MemoryCardContracts
                         int at = XenoMemoryCard.GearRecords + gear * 0xa4 + offset, size = encoding == 'B' ? 1 : encoding == 'H' ? 2 : 4;
                         if (!written.AsSpan(at, size).SequenceEqual(loaded.AsSpan(at, size))) throw new Exception($"Card case {cases}: Gear {gear} {name} (+{offset:x}) is not written back as read.");
                     }
+            // The card load's Gear step (801e4d10: 801e41c0, 801e4258, 801e42ac, 801e433c over the 20 records, then the card's
+            // fuel, HP, +0x99, +0x74, +0x75): every typed Gear field and every rewritten pilot word must be retail's.
+            var cardWorld = XenoSaveRecord.Read(loaded, installed, gears, prefill);
+            var cardWritten = XenoSaveRecord.Write(cardWorld);
+            for (int gear = 0; gear < 20; gear++)
+                foreach (var (name, offset, encoding) in XenoNewGame.GearFields)
+                {
+                    int at = XenoMemoryCard.GearRecords + gear * 0xa4 + offset, size = encoding == 'B' ? 1 : encoding == 'H' ? 2 : 4;
+                    if (!cardWritten.AsSpan(at, size).SequenceEqual(after.AsSpan(at, size)))
+                        throw new Exception($"Card case {cases}: the card load gives Gear {gear} {name} (+{offset:x}) {Convert.ToHexString(cardWritten, at, size)}, retail {Convert.ToHexString(after, at, size)}.");
+                    gearFields++;
+                }
+            for (int at = 0x16c0; at < 0x18c0; at++)
+                if (Ability(at) && cardWritten[at] != after[at]) throw new Exception($"Card case {cases}: the card load gives pilot word byte {at:x} as {cardWritten[at]:x2}, retail {after[at]:x2}.");
+            for (int gear = 0; gear < 20; gear++) etherAmps += cardWorld.Gears[gear].Attribute54 != 0 ? 1 : 0;
             var again = XenoMemoryCard.Pack(written, time, slotNumber, party, location, icon);
             if (typedBankClamps == 0 && !again.AsSpan(XenoMemoryCard.HeaderSize).SequenceEqual(retail.AsSpan(XenoMemoryCard.HeaderSize)) && !item.GetProperty("kernel_image").GetBoolean())
             {
@@ -106,6 +126,7 @@ internal static class MemoryCardContracts
             typed++; cases++;
         }
         if (cases < 20) throw new Exception("Too few card cases.");
-        Console.WriteLine($"XENO_MEMORY_CARD_PASS cases={cases} files_equal={packed} loaded_bytes={loadedBytes} recalculated_by_retail={recalculated} typed_round_trips={typed} bank_counts_read_as_99={typedBankClamps} name=bu00:{XenoMemoryCard.FilePrefix}<slot> size=0x2000 save=801cbd90 load=801cb304");
+        if (etherAmps == 0) throw new Exception("No card case loads a Gear with an Ether amplifier (801e44d8).");
+        Console.WriteLine($"XENO_MEMORY_CARD_PASS cases={cases} files_equal={packed} loaded_bytes={loadedBytes} recalculated_by_retail={recalculated} card_load_gear_fields={gearFields} ether_amp_gears={etherAmps} typed_round_trips={typed} bank_counts_read_as_99={typedBankClamps} name=bu00:{XenoMemoryCard.FilePrefix}<slot> size=0x2000 save=801cbd90 load=801cb304(801e4d10)");
     }
 }

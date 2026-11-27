@@ -75,6 +75,7 @@ internal static class JumpCases
         }
         int passed = 0, failed = 0, frames = 0, landed = 0, ledge = 0, across = 0;
         var kinds = new SortedDictionary<string, (int Pass, int Fail)>();
+        var fieldBanks = new Dictionary<(int, int), Xeno.Disc.SpriteBank>();
         int number = -1;
         foreach (var item in root.GetProperty("cases").EnumerateArray())
         {
@@ -82,7 +83,30 @@ internal static class JumpCases
             if (item.GetProperty("kind").GetString() != "jump") continue;
             string label = "jump:" + item.GetProperty("target").GetString();
             string? mismatch;
-            try { mismatch = Compare(item, raw, arctangent, overlay, bank); }
+            var caseBank = bank;
+            if (item.GetProperty("actor").TryGetProperty("gear_bank", out var gearFile))
+            {
+                // A party member riding its Gear draws the slot Gear actor's object (op 16 exchanges entity +4 with
+                // 8006f990 + 4*slot, 800a0a3c..800a0ac0), which 5c (800a0228) draws from the slot's bank: directory 4 file N.
+                int file = gearFile.GetInt32();
+                if (!fieldBanks.TryGetValue((-1, file), out caseBank!))
+                {
+                    using var image = Xeno.Disc.XenoDisc.OpenImage(disc);
+                    fieldBanks[(-1, file)] = caseBank = new Xeno.Disc.SpriteBank(Xeno.Disc.XenoDisc.Unpack(image.DirectoryFile(Xeno.Disc.XenoDisc.FileTableDirectory, file)));
+                }
+            }
+            else if (item.GetProperty("actor").TryGetProperty("bank", out var member))
+            {
+                // A field's own sprite member (the party's Gear drawing under fe 1e: 800a09a4..800a09fc), not drawing 0.
+                int field = member[0].GetInt32(), index = member[1].GetInt32();
+                if (!fieldBanks.TryGetValue((field, index), out caseBank!))
+                {
+                    using var image = Xeno.Disc.XenoDisc.OpenImage(disc);
+                    var archive = Xeno.Disc.FieldArchive.Load(image, field);
+                    fieldBanks[(field, index)] = caseBank = new Xeno.Disc.SpriteBank(Xeno.Disc.FieldArchive.Members(archive.SpriteBanks)[index].ToArray());
+                }
+            }
+            try { mismatch = Compare(item, raw, arctangent, overlay, caseBank); }
             catch (Exception error) { mismatch = "threw " + error.Message + (Environment.GetEnvironmentVariable("FIELDVM_TRACE") == "1" ? error.StackTrace : ""); }
             var retail = item.GetProperty("frames").EnumerateArray().ToList();
             frames += retail.Count;

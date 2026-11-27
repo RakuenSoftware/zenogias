@@ -129,6 +129,20 @@ internal static class UnitTests
             order.Clear(); vm.Frame();
             Check(string.Join(' ', order) == "late c n2 b n1 a", $"next pass [{string.Join(' ', order)}] after an object made in a pass, retail [late c n2 b n1 a]");
         }
+        // 800b1ea0 (f3 with a motion scale): the first TMD object's vertices shift left 3 in the bank once; word +18 bit 8000h
+        // marks the object so a second f3 of the same model leaves it.
+        {
+            var bank = new byte[0x60];
+            void W32(int at, int v) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bank.AsSpan(at), v);
+            short V(int at) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bank.AsSpan(at));
+            W32(0, 0x41); W32(8, 1); W32(0xc, 0x1c); W32(0x10, 2);   // object 0 at 0ch: 2 vertices at 0ch + 1ch
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x28), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x2a), -5);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x34), 0x1001);
+            var vm = new BattleEffectVm(new RetailCases.Host(0));
+            Check(vm.ScaleTmdVertices(bank, 0, 3) && V(0x28) == 24 && V(0x2a) == -40 && V(0x34) == unchecked((short)0x8008) && (bank[0x25] & 0x80) != 0, "800b1ea0 shifts the vertices and marks word +18");
+            Check(!vm.ScaleTmdVertices(bank, 0, 3) && V(0x28) == 24, "800b1ea0 leaves a marked object");
+        }
         Console.WriteLine($"BATTLEFX_UNIT checks={checks} failures={failures}");
         return failures == 0 ? 0 : 1;
     }

@@ -42,6 +42,38 @@ internal static class GearPlayerPolicyContracts
   state.GearStep=1;state.GearTier=0;Check(0x19,0x10,"learned tier keeps medium Deathblow");world.EndBattle();
   Console.WriteLine($"XENO_GEAR_PLAYER_POLICY checks={checks} guided_shot_record=21 observed_zero=1 miss_ignored=1 learned_tier_unchanged=1 failed=0");
  }
+ /// <summary>--gear-tactics-policy: GearPlayer.Tactics' tier aim, level building and fuel budget on the attack page.</summary>
+ public static void RunTactics(string image)
+ {
+  using var disc=XenoDisc.OpenImage(image);var world=XenoNewGame.Create(disc);world.Roster.SetActive([0]);var pilot=world.Roster.Get(0);world.AssignGear(pilot,0);pilot.Mounted=true;
+  pilot.Abilities2=0x1a00;var fight=BattleEncounter.FromDisc(world,disc,55,1);var state=fight.State;var actor=state[0];var feedback=new GearPlayer.Feedback();int checks=0;
+  state.Cycle.Slot=0;state.SelectedTarget=3;state.Selection.Stage=BattleSelectionStage.Idle;state.GearStep=0;state.GearTier=-1;
+  if(actor.MaxAttackLevel!=2 || !state[3].Mounted)throw new Exception("Tactics context changed (Fei 1a00 against a Gear).");
+  var table=fight.GearAttacks;pilot.Gear.MaxFuel=3000;pilot.Gear.Status80=0;
+  bool saved=GearPlayer.Tactics;GearPlayer.Tactics=true;
+  try
+  {
+   void Check(int level,long fuel,int menu,int wanted,string name){state.GearTurnLevel=level;pilot.Gear.Fuel=fuel;state.Controls.Menu=menu;int actual=GearPlayer.Command(fight,true,feedback);if(actual!=wanted)throw new Exception($"Gear tactics {name}: {actual:x} != {wanted:x}");checks++;}
+   if(GearPlayer.AimTier(fight,actor,feedback)!=1)throw new Exception("An untried tier 1 is not tried first.");checks++;
+   Check(0,3000,0x19,0x20,"level 0 builds with the strongest basic");
+   Check(1,3000,0x19,0x80,"latched level 1 opens the aimed tier 1");
+   Check(2,3000,0x19,0x80,"a higher latched level still opens the aimed tier");
+   long need=table[0].Fuel+table[4].Fuel+table[0].Fuel;
+   Check(0,need-1,0x19,0x40,"a tank that cannot pay the build and the Deathblow leaves the attack page");
+   Check(0,need-1,0x12,0x20,"... and Charges");
+   bool bank=GearPlayer.Bank;GearPlayer.Bank=true;
+   try
+   {
+    Check(1,3000,0x19,0x20,"--gear-bank: latched level 1 under a ceiling of 2 builds the bank");
+    Check(2,3000,0x19,0x80,"--gear-bank: latched level 2 opens tier 1 and keeps one level");
+    Check(1,table[0].Fuel+table[4].Fuel,0x19,0x80,"--gear-bank: a tank that cannot pay the bank spends the level");
+   }
+   finally{GearPlayer.Bank=bank;}
+  }
+  finally{GearPlayer.Tactics=saved;}
+  world.EndBattle();
+  Console.WriteLine($"XENO_GEAR_TACTICS_POLICY checks={checks} aim_untried_lowest=1 bank=1 open=1 fuel_budget=1 charge=1 failed=0");
+ }
  public static void RunCharge(string image,bool expectCycle)
  {
   using var disc=XenoDisc.OpenImage(image);var world=XenoNewGame.Create(disc);world.Roster.SetActive([0]);var pilot=world.Roster.Get(0);world.AssignGear(pilot,0);pilot.Mounted=true;

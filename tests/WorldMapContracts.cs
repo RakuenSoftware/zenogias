@@ -38,6 +38,14 @@ public partial class WorldMapContracts : Node
             using var cases=JsonDocument.Parse(System.IO.File.ReadAllText(casesFile)); var root=cases.RootElement;
             for (int configuration=0;configuration<9;configuration++) Package(configuration);
 
+            // 80093f18 / 80093e8c over the slide vectors the ship's sea state tests (8008f64c): no bound, chunk 0.
+            int slides=0;
+            if (root.TryGetProperty("slide_lookups",out var slideCases)) foreach (var item in slideCases.EnumerateArray())
+            {
+                var package=Package(item.GetProperty("configuration").GetInt32()); int x=item.GetProperty("x").GetInt32(),z=item.GetProperty("z").GetInt32();
+                if (package.TerrainType(x,z)!=item.GetProperty("terrain").GetInt32()) throw new Exception($"Terrain lookup of slide vector {x},{z} differs from retail.");
+                slides++;
+            }
             int lookups=0;
             foreach (var item in root.GetProperty("lookups").EnumerateArray())
             {
@@ -197,7 +205,7 @@ public partial class WorldMapContracts : Node
                 if (arrivals==0) throw new Exception("The arrival cases are empty.");
             }
             if (opening.FadeFrames!=63 || opening.FootPeriod!=0x180 || opening.AboardPeriod!=0x300 || !opening.MayEnter(1,4) || opening.MayEnter(2,4) || opening.MayEnter(4,0) || !opening.MayEnter(5,2)) throw new Exception("The installed rules differ from the retail tables.");
-            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames} menu_requests={requests} menu_dispatches={dispatches} yggdrasil_frames={flightFrames} arrivals={arrivals}");
+            GD.Print($"XENO_WORLDMAP_CONTRACT_PASS packages={packages.Count} lookups={lookups} slide_lookups={slides} selections={selections} timer_cases={timers} timer_steps={steps} start_checks={checks} first_encounters={rendered} unarmed_draws=0 fade_frames={opening.FadeFrames} menu_requests={requests} menu_dispatches={dispatches} yggdrasil_frames={flightFrames} arrivals={arrivals}");
             GetTree().Quit();
         }
         catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }

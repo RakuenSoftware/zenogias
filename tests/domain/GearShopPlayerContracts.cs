@@ -18,8 +18,11 @@ internal static class GearShopPlayerContracts
             var state = new XenoFieldState(4, 0, catalogs).GearShop!;
             var receipt = new PresentationReceipt(601, 0, 1);
             if (!state.Request(world, receipt, 2)) throw new Exception("Service fixture could not open the original Gear merchant.");
+            // Fixture setup: the listed records' derived fields as 801d6150 leaves them (the merchant's opening recalculates
+            // nothing, and New Game's records of Gears not yet held are not consistent with their parts).
             foreach (var pilot in state.Listed())
             {
+                catalogs.GearEquipment.Recalculate(pilot);
                 pilot.Gear.Hp = scenario == "full" ? pilot.Gear.MaxHp : pilot.Gear.MaxHp / 2;
                 pilot.Gear.Fuel = scenario is "full" or "hp" ? pilot.Gear.MaxFuel : pilot.Gear.MaxFuel - 100;
             }
@@ -68,7 +71,8 @@ internal static class GearShopPlayerContracts
             if(scenario=="already_unlisted")world.Roster.Get(0).Available=false;
             if(scenario=="other_pilot")world.Roster.Get(2).Gear.EngineId=3;
             if(!state.Request(world,receipt,2))throw new Exception("Engine plan could not open native merchant.");
-            foreach(var member in state.Listed()){member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
+            // Fixture setup as above: derived fields consistent with the parts, resources full.
+            foreach(var member in state.Listed()){catalogs.GearEquipment.Recalculate(member);member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
             int[] party=world.Roster.Active.Select(p=>p.Id).ToArray();var before=state.Listed().ToDictionary(p=>p.Id,p=>p.Gear.EngineId);uint gold=world.Gold;
             var player=new RouteBattlePlayer.GearShopPlayer(targetPilot,target);
             for(int frame=0;state.IsOpen && player.Decision=="" && frame<1600;frame++)
@@ -116,7 +120,7 @@ internal static class GearShopPlayerContracts
             if(scenario=="already_unlisted")world.Roster.Get(0).Available=false;
             var state=new XenoFieldState(4,0,catalogs).GearShop!;var receipt=new PresentationReceipt(603,0,1);
             if(!state.Request(world,receipt,2))throw new Exception("Armor plan could not open native merchant.");
-            foreach(var member in state.Listed()){member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
+            foreach(var member in state.Listed()){catalogs.GearEquipment.Recalculate(member);member.Gear.Hp=member.Gear.MaxHp;member.Gear.Fuel=member.Gear.MaxFuel;}
             var before=state.Listed().ToDictionary(p=>p.Id,p=>(p.Gear.ArmourId,p.Gear.EngineId));uint gold=world.Gold;
             int[] party=world.Roster.Active.Select(p=>p.Id).ToArray();
             var player=new RouteBattlePlayer.GearShopPlayer(scenario=="combined"?0:-1,scenario=="combined"?5:0,targetPilot,target);

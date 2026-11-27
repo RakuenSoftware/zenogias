@@ -19,6 +19,7 @@ public partial class ValidateDiscMenus : Node
     private int _captures;
     private bool _gearService;
     private int _enginePilot=-1,_engineTarget,_armorPilot=-1,_armorTarget;
+    private readonly System.Collections.Generic.List<(int Item,int Target)> _gearAccessories=new();
     private int _medicineItem=-1,_medicineTarget;
     private int _sellItem=-1,_sellKeep;
 
@@ -39,6 +40,8 @@ public partial class ValidateDiscMenus : Node
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
                 else if (arg == "--gear-service") _gearService = true;
+                // --gear-accessory=ITEM:TARGET_STOCK: the Gear service also buys that Gear accessory on Buy / Parts (as --buy-gear-accessory).
+                else if(arg.StartsWith("--gear-accessory=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-accessory=ITEM:TARGET_STOCK");_gearAccessories.Add((int.Parse(parts[0]),int.Parse(parts[1])));_gearService=true;}
                 else if(arg.StartsWith("--gear-armor=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-armor=PILOT:ARMOR");_armorPilot=int.Parse(parts[0]);_armorTarget=int.Parse(parts[1]);_gearService=true;}
                 else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-engine=PILOT:ENGINE");_enginePilot=int.Parse(parts[0]);_engineTarget=int.Parse(parts[1]);_gearService=true;}
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK");_medicineItem=int.Parse(parts[0]);_medicineTarget=int.Parse(parts[1]); }
@@ -203,7 +206,8 @@ public partial class ValidateDiscMenus : Node
         var shop = loop.GearShop.State!;
         if (_gearService)
         {
-            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget,armorPilot:_armorPilot,armorTarget:_armorTarget);
+            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget,armorPilot:_armorPilot,armorTarget:_armorTarget,gearAccessories:_gearAccessories.ToArray());
+            var accessoriesBefore=_gearAccessories.ConvertAll(plan=>loop.Campaign!.Inventory.Quantity(4<<8|plan.Item));bool capturedPart=false;
             uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;int beforeArmor=_armorPilot<0?-1:loop.Campaign.Roster.Get(_armorPilot).Gear.ArmourId;bool capturedUpgrade=false;
             await Capture("gear-service-start");
             for (int frame = 0; loop.GearShop.IsOpen; frame++)
@@ -212,6 +216,7 @@ public partial class ValidateDiscMenus : Node
                 string? action = player.Step(loop);
                 if (player.Decision != "") throw new Exception(player.Decision);
                 if(!capturedUpgrade && (_enginePilot>=0 || _armorPilot>=0) && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-upgrade-confirm");capturedUpgrade=true;}
+                if(!capturedPart && _gearAccessories.Count>0 && shop.List is { Tune:false } && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-part-confirm");capturedPart=true;}
                 if (action != null) RouteBattlePlayer.PressInput(action,true);
                 await Frame();
                 if (action != null) RouteBattlePlayer.PressInput(action,false);
@@ -221,6 +226,7 @@ public partial class ValidateDiscMenus : Node
             await Capture("gear-service-closed");
             if(_enginePilot>=0)GD.Print($"DISC_MENUS gear_engine pilot={_enginePilot} engine={beforeEngine}->{loop.Campaign!.Roster.Get(_enginePilot).Gear.EngineId} gold={beforeGold}->{loop.Campaign.Gold}");
             if(_armorPilot>=0)GD.Print($"DISC_MENUS gear_armor pilot={_armorPilot} armor={beforeArmor}->{loop.Campaign!.Roster.Get(_armorPilot).Gear.ArmourId} gold={beforeGold}->{loop.Campaign.Gold}");
+            for(int index=0;index<_gearAccessories.Count;index++)GD.Print($"DISC_MENUS gear_accessory item={_gearAccessories[index].Item} ({shop.Name(GearPartKind.Accessory,_gearAccessories[index].Item)}) stock={accessoriesBefore[index]}->{loop.Campaign!.Inventory.Quantity(4<<8|_gearAccessories[index].Item)} target={_gearAccessories[index].Target}");
             GD.Print($"DISC_MENUS gear_service closed pilots={player.GearPilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
             return;
         }

@@ -24,7 +24,9 @@ internal static class Program
             case "eventbattles": return EventBattles.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--frames", "20000")));
             case "destinations": return FieldDestinations.Run(new[] { disc1, disc2 }, int.Parse(Option("--field", "489")));
             case "contexts": return ContextScanner.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--type", "5")));
+            case "turnorder": return TurnOrderCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/turnorder-work/turn_order.json"));
             case "framepacing": return FramePacingCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlepace1-work/frame_pacing.json"));
+            case "eventdis": return EventDisassembly.Run(Option("--disc", "1") == "2" ? disc2 : disc1, int.Parse(Option("--event", "0")));
             case "eventcases": return EventRetailCases.Run(Option("--cases", "/home/virant/dev/wol/xeno-agents/battlevm-work/event_cases.json"));
             default: Console.Error.WriteLine($"Unknown mode {mode}."); return 2;
         }

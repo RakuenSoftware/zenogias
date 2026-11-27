@@ -41,20 +41,20 @@ public partial class DiscBoundaryPromptContracts : Node
             await Capture("save-question");
             var explicitSave = await SaveToBoundary(new DiscSavePlayer(1, 2));
             Require(explicitSave.SavedSlot == 1 && explicitSave.SavedDiscNumber == 2, "explicit slot2 save");
-            await Capture("insert-disc2");
-            await InsertDisc();
-            Require(_loop.DiscNumber == 2 && !_loop.DiscMenuOpen && !_loop.DiscChangeOpen, "insertion resumes field");
+            await Frames(8);
+            await Capture("seamless-disc2");
+            Require(_loop.DiscNumber == 2 && !_loop.DiscMenuOpen, "the save prompt hands over to Disc2 without an insertion prompt");
             // Return through the normal title and load the unchanged earned Disc1 card; its word requests Disc1.
             _loop.ReturnToTitle();
             await ContinueDisc1();
-            Require(_loop.DiscNumber == 1 && _loop.Campaign!.Variables.Read(0, false) == 7, "Disc1 Continue after insertion");
+            Require(_loop.DiscNumber == 1 && _loop.Campaign!.Variables.Read(0, false) == 7, "Disc1 Continue after the switch");
             await Capture("returned-disc1");
             RequestSaveFixture();
             var freeSave = await SaveToBoundary(new DiscSavePlayer(untilDiscChange: 2));
             Require(freeSave.SavedSlot == 2 && freeSave.SavedDiscNumber == 2, "first free slot3 save");
             Require(original.AsSpan().SequenceEqual(_loop.CardFile(0)), "earned first slot preserved");
-            await Capture("first-free-insert-disc2");
-            await InsertDisc();
+            await Frames(8);
+            await Capture("first-free-seamless-disc2");
             _loop.ReturnToTitle();
             for (int frame = 0; frame < 800 && !_loop.DiscLoadScreenOpen; frame++)
             {
@@ -65,17 +65,12 @@ public partial class DiscBoundaryPromptContracts : Node
             await Tap("ui_up"); await Tap("ui_accept");
             for (int frame = 0; frame < 1600 && !(_loop.FieldId == 4 && _loop.DiscField?.Interpreter != null); frame++)
             {
-                if (_loop.DiscChangeOpen)
-                {
-                    Require(_loop.RequiredDisc == 1, "New Game requests Disc1");
-                    await Capture("new-game-insert-disc1"); await InsertDisc();
-                }
-                else if (frame % 16 == 0) await Tap("ui_accept");
+                if (frame % 16 == 0) await Tap("ui_accept");
                 await Frame();
             }
             Require(_loop.DiscNumber == 1 && _loop.FieldId == 4 && _loop.DiscField?.Interpreter != null, "Disc1 New Game startup");
             await Capture("disc1-new-game");
-            GD.Print($"XENO_DISC_BOUNDARY_PROMPT_PASS disc1_new_game=1 earned_disc1_continue=2 original_feda_fixture=2 saved_disc2=2 explicit_reuse={(reused ? 1 : 0)} first_free=1 earned_slot_preserved=1 neutral_boundary_frames=16 insertion2=2 return_insertion1=1 new_game_insertion1=1 chronological_endpoint=0");
+            GD.Print($"XENO_DISC_BOUNDARY_PROMPT_PASS disc1_new_game=1 earned_disc1_continue=2 original_feda_fixture=2 saved_disc2=2 explicit_reuse={(reused ? 1 : 0)} first_free=1 earned_slot_preserved=1 neutral_boundary_frames=16 seamless_switches={_loop.DiscSwitches} insertion_prompts=0 chronological_endpoint=0");
             code = 0;
         }
         catch (Exception error) { GD.PrintErr("XENO_DISC_BOUNDARY_PROMPT_FAIL " + error); }
@@ -102,28 +97,14 @@ public partial class DiscBoundaryPromptContracts : Node
             await Frame();
             if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
         }
-        Require(player.StopAtBoundary && _loop.RequiredDisc == 2 && _loop.DiscNumber == 1 && _loop.DiscMenuOpen, "saved boundary awaits Disc2");
+        Require(player.StopAtBoundary && _loop.DiscNumber == 2, "the saved boundary switches to Disc2 without a prompt");
         for (int frame = 0; frame < 8; frame++)
         {
             Require(player.Step(_loop) == null, "boundary remains neutral"); await Frame();
-            Require(_loop.DiscChangeOpen && _loop.DiscNumber == 1, "boundary never confirms insertion");
+            Require(_loop.DiscNumber == 2, "the switch is not undone");
         }
         GD.Print("DISC_BOUNDARY player=" + player.Description);
         return player;
-    }
-    private async Task InsertDisc()
-    {
-        var player = new DiscSavePlayer();
-        for (int frame = 0; frame < 40 && _loop.DiscChangeOpen; frame++)
-        {
-            string? action = player.Step(_loop);
-            Require(player.Decision == "", player.Decision);
-            if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
-            await Frame();
-            if (action != null) Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
-        }
-        Require(!_loop.DiscChangeOpen, "installed disc acknowledged by pad");
-        await Frames(8);
     }
     private async Task ContinueDisc1()
     {
@@ -131,13 +112,8 @@ public partial class DiscBoundaryPromptContracts : Node
         int screen = 0;
         for (int frame = 0; frame < 2600; frame++)
         {
-            if (frame % 300 == 0) GD.Print($"DISC_BOUNDARY continue frame={frame} field={_loop.FieldId} paused={_loop.Paused}/{GetTree().Paused} menu={_loop.DiscMenuOpen} load={_loop.DiscLoadScreenOpen} drive={_loop.DiscChangeOpen} control={_loop.DiscField?.Host?.PlayerControlTicked}");
-            if (_loop.DiscChangeOpen)
-            {
-                Require(_loop.RequiredDisc == 1, "Continue requests its card's disc");
-                await Capture("insert-disc1"); await InsertDisc();
-            }
-            else if (_loop.DiscLoadScreenOpen)
+            if (frame % 300 == 0) GD.Print($"DISC_BOUNDARY continue frame={frame} field={_loop.FieldId} paused={_loop.Paused}/{GetTree().Paused} menu={_loop.DiscMenuOpen} load={_loop.DiscLoadScreenOpen} disc={_loop.DiscNumber} switches={_loop.DiscSwitches} control={_loop.DiscField?.Host?.PlayerControlTicked}");
+            if (_loop.DiscLoadScreenOpen)
             {
                 screen++;
                 if (screen == 20 || screen == 40) await Tap("ui_accept");

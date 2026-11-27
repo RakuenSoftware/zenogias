@@ -68,7 +68,7 @@ def main():
     parser.add_argument('--export-cases',type=Path)
     args=parser.parse_args()
     with XenogearsDisc(args.disc) as disc:
-        box=Sandbox(disc);cases=dict(timers=[],selections=[],lookups=[],checks=[])
+        box=Sandbox(disc);cases=dict(timers=[],selections=[],lookups=[],checks=[],slide_lookups=[])
         state=lambda:(list(struct.unpack('<16H',box.read(TIMERS,32))),box.word(COUNT),box.word(PERIOD),box.word(COUNTDOWN),box.word(DUE))
         # Timers: 80075228 (reset) then 8007528c step by step.
         timer_steps=0
@@ -109,6 +109,13 @@ def main():
                         formation=box.read(0x80059508,1)[0] if started else -1;none+=not started
                         if selections%5==0:cases['selections'].append(dict(configuration=configuration,x=x,z=z,progress=progress,seed=seed,started=bool(started),region=retail.encounter_region(x,z),formation=formation,final_seed=after))
                         selections+=1
+        # 80093f18 over points off the map: the ship's sea state (8008f64c) tests the mover's output 1f800090, which after a second
+        # refusal is the slide vector (small, possibly negative); 80093e8c bounds nothing and reads chunk 0.
+        for configuration in (0,1,2,3,8):
+            retail=RetailMap(disc,box.program,configuration);box.load_map(retail)
+            for x in (-0x18000,-0x7fff,-0x801,-7,-1,0,0x7ff,0x1234,0x18000):
+                for z in (-0x18000,-0x4000,-9,0,0x10,0x5678,0x18000):
+                    cases['slide_lookups'].append(dict(configuration=configuration,x=x,z=z,terrain=box.call(0x80093f18,box.point(x,z))))
         # The map loop's start check 80071774..8007185c for every gate (the sandbox returns at 8007185c).
         retail=RetailMap(disc,box.program,0);box.load_map(retail);entry=retail.entry(1);checks=0
         box.write(0x8007185c,struct.pack('<2I',0x08000000|RETURN>>2&0x3ffffff,0))
@@ -137,7 +144,7 @@ def main():
             if len(seeds)==3:break
         cases['rendered']=[dict(formation=formation,seed=seed,due_step=due) for formation,(seed,due) in sorted(seeds.items())]
         if args.export_cases:args.export_cases.write_text(json.dumps(cases,separators=(',',':'))+'\n')
-        print(f'XENO_WORLDMAP_ENCOUNTER_ORACLE maps=4 timer_cases={len(cases["timers"])} timer_steps={timer_steps} lookups={lookups} exported_lookups={len(cases["lookups"])} selections={selections} exported_selections={len(cases["selections"])} no_battle={none} start_checks={checks} rendered={len(cases["rendered"])} routines=80075228,8007528c,80075e7c,80094028,80093f18,80094238,80071774',flush=True)
+        print(f'XENO_WORLDMAP_ENCOUNTER_ORACLE maps=4 timer_cases={len(cases["timers"])} timer_steps={timer_steps} lookups={lookups} exported_lookups={len(cases["lookups"])} selections={selections} exported_selections={len(cases["selections"])} slide_lookups={len(cases["slide_lookups"])} no_battle={none} start_checks={checks} rendered={len(cases["rendered"])} routines=80075228,8007528c,80075e7c,80094028,80093f18,80094238,80071774',flush=True)
 
 
 if __name__=='__main__':main()

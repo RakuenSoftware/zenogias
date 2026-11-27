@@ -28,7 +28,7 @@ internal static class DiscBoundaryContracts
                 codes.ToCodes(record.AsSpan(slot * XenoNameCodes.SlotBytes, XenoNameCodes.SlotBytes), encoded);
                 encoded.CopyTo(record, slot * XenoNameCodes.SlotBytes);
             }
-            var world = XenoSaveRecord.Read(record, names, catalogs.GearEquipment);
+            var world = XenoSaveRecord.Read(record, names, catalogs.GearEquipment, record);
             world.PlayTime = item.GetProperty("play_time").GetUInt32();
             var menus = new FieldMenus { Request = item.GetProperty("forced").GetBoolean() ? FieldMenus.SavePrompt : FieldMenus.MainMenu, Parameter = 1 };
             int savedDisc = menus.SaveDisc(item.GetProperty("current").GetInt32());

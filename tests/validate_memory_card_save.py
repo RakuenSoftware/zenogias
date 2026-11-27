@@ -220,6 +220,14 @@ def live_record(f, generator, card, random_body):
         for c in range(11):
             for o in (0x4c, 0x4e, 0x50, 0x52, 0x62, 0x63): record[0x26c + c * 0xa4 + o] = generator.randrange(256)
         struct.pack_into('<H', record, 0x1930, generator.randrange(30))  # variable 0 picks the location line
+        # Gear parts the save keeps (+2 frame, +3 engine, +8 armour, +9..+0xb accessories, +0x75 capacity), from the part
+        # tables' ranges (180 frames, 150 engines, armour and accessories): the load's recalculation (801e41c0, 801e4258,
+        # 801e42ac, 801e433c with the Ether amplifier at 801e44d8) then runs on parts the record did not derive.
+        for g in range(20):
+            at = 0x978 + 0xa4 * g
+            record[at + 2] = generator.randrange(180); record[at + 3] = generator.randrange(150); record[at + 8] = generator.randrange(150)
+            for k in range(3): record[at + 9 + k] = generator.randrange(150)
+            record[at + 0x75] = generator.randrange(8)
         # Names in byte form from single-byte characters the code table holds (the conversion is exact for them).
         letters = [trail for lead, trail in card.codes if lead == 0 and 0 < trail < card.lead and card.codes.index((0, trail)) != 0]
         for n in range(31):
@@ -257,8 +265,9 @@ def main():
         for o, d in mapping.items():
             if o < 0x26c: continue
             if loaded[o] != data[d]:
-                # Only the pilots' ability words (+4, +6, +0x1a of 0x16c0 + 0x20 * id) are rewritten by 801e433c.
-                assert 0x16c0 <= o < 0x1820 and (o - 0x16c0) % 0x20 in (4, 5, 6, 7, 0x1a, 0x1b), hex(o)
+                # Only the pilots' ability words (+4, +6, +0x1a of 0x16c0 + 0x20 * id) are rewritten by 801e433c; its pilot
+                # table 801e9808 names 15 for Gears 17..19, whose words lie at 0x18a0.
+                assert (0x16c0 <= o < 0x1820 or 0x18a0 <= o < 0x18c0) and (o - 0x16c0) % 0x20 in (4, 5, 6, 7, 0x1a, 0x1b), hex(o)
                 ability_rewrites.add(o)
         for n in range(31): assert loaded[20 * n:20 * n + 20].split(b'\0')[0] == record[20 * n:20 * n + 20].split(b'\0')[0], n
         recomputed = [o for g in range(20) for o in range(0x978 + 0xa4 * g, 0x978 + 0xa4 * (g + 1)) if o not in mapping and loaded[o] != prior[o]]

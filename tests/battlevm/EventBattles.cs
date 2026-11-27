@@ -87,7 +87,7 @@ internal static class EventBattles
                 catch (Exception error) { outcome = "stop: " + error.Message; }
                 world.EndBattle();
                 int mounted = Enumerable.Range(0, 8).Count(index => formation.HasEnemy(index) && formation.EnemyMounted(index));
-                Console.WriteLine($"EVENT_BATTLE {field}.{row} event={formation.Event} flags={formation.Flags:x2} escort={((formation.Flags & 0x10) != 0 ? 1 : 0)} enemies={Enumerable.Range(0, 8).Count(formation.HasEnemy)} mounted_enemies={mounted} actors={program.ActorCount} halted={(state.Halted ? 1 : 0)} ended={(state.EndRequested ? 1 : 0)} {outcome} calls={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
+                Console.WriteLine($"EVENT_BATTLE {field}.{row} event={formation.Event} flags={formation.Flags:x2} escort={((formation.Flags & 0x10) != 0 ? 1 : 0)} enemies={Enumerable.Range(0, 8).Count(formation.HasEnemy)} mounted_enemies={mounted} actors={program.ActorCount} halted={(state.Halted ? 1 : 0)} ended={(state.EndRequested ? 1 : 0)} scripted_defeat={(state.ScriptedDefeat ? 1 : 0)} {outcome} calls={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
             }
         }
         Console.WriteLine($"EVENT_BATTLES disc={disc.DiscNumber} formations={found}");

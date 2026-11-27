@@ -31,4 +31,5 @@ internal sealed class DryRunHost : UnboundFieldHost, IFieldHost
     public override void PauseRig(int slot) { base.PauseRig(slot); Rigs.Pause(slot); }
     public override void StartRigAnimation(int slot, int animation) { base.StartRigAnimation(slot, animation); Rigs.Start(slot, animation); }
     public GteMatrix RigRecordFrame(int slot, int record) => Rigs.RecordFrame(slot, record);
+    public GteMatrix? RigRecordFrameIfWritten(int slot, int record) => Rigs.RecordFrameIfWritten(slot, record);
 }

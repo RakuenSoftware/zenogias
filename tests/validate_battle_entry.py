@@ -4,8 +4,9 @@
 
 The standard routine (800b7424 / 800b6f0c), the tile routine in disc file 2615 (801e8320 / 801e7f4c) and the wave
 routine (801e8df0 / 801e8964 / 801e8a64) run unmodified. The SDK calls that need the geometry coprocessor are
-supplied: Square0 and ApplyMatrixLV exactly, SquareRoot0 as the exact root and ratan2 as the truncated arctangent
-(the SDK tables differ from those by at most 0.2% and one unit). rand is the C library generator with a chosen seed.
+supplied exactly: Square0, SquareRoot0 over its table 80056a00 (the coprocessor's leading-zero count) and ApplyMatrixLV
+(the split into the bits above 15 and the low 15); ratan2 (8004b32c, plain code over 80057030) runs unmodified. rand is
+the C library generator with a chosen seed.
 res://tests/battle_entry_contracts.tscn replays the exported cases against BattleEntryTransition.
 """
 import json
@@ -38,15 +39,28 @@ def machine(disc,seed):
         state['seed']=(state['seed']*1103515245+12345)&0xffffffff;leave(state['seed']>>16&0x7fff)
     def square(*_):
         values=struct.unpack('<3i',read(cpu.reg_read(UC_MIPS_REG_A0),12));write(cpu.reg_read(UC_MIPS_REG_A1),struct.pack('<3I',*(value*value&0xffffffff for value in values)));leave()
-    def root(*_):leave(math.isqrt(cpu.reg_read(UC_MIPS_REG_A0)))
-    def arctangent(*_):leave(math.trunc(math.atan2(signed(cpu.reg_read(UC_MIPS_REG_A0)),signed(cpu.reg_read(UC_MIPS_REG_A1)))*4096/math.tau))
+    table=struct.unpack('<192h',read(0x80056a00,384))
+    def root(*_):
+        value=cpu.reg_read(UC_MIPS_REG_A0)
+        if value in (0,0xffffffff):leave(0);return
+        if value&0x80000000:raise RuntimeError('SquareRoot0 of a negative operand reads outside its table.')
+        even=(32-value.bit_length())&~1;mantissa=value<<(even-24) if even>=24 else value>>(24-even)
+        leave(((table[mantissa-64]<<((31-even)>>1))&0xffffffff)>>12)
+    def split(value):
+        if value>=0:high=value>>15;high=high-0x10000 if high&0x8000 else high&0xffff;return high,value&0x7fff
+        magnitude=-value;return -(magnitude>>15),-(magnitude&0x7fff)
     def apply(*_):
         matrix=struct.unpack('<9h',read(cpu.reg_read(UC_MIPS_REG_A0),18));vector=struct.unpack('<3i',read(cpu.reg_read(UC_MIPS_REG_A1),12))
-        write(cpu.reg_read(UC_MIPS_REG_A2),struct.pack('<3i',*(sum(matrix[row*3+column]*vector[column] for column in range(3))>>12 for row in range(3))));leave()
+        parts=[split(value) for value in vector];out=[]
+        for row in range(3):
+            low=sum(matrix[row*3+column]*parts[column][1] for column in range(3))>>12
+            high=sum(matrix[row*3+column]*parts[column][0] for column in range(3))<<3
+            out.append(((low+high+0x80000000)&0xffffffff)-0x80000000)
+        write(cpu.reg_read(UC_MIPS_REG_A2),struct.pack('<3i',*out));leave()
     def average(*_):
         corners=[struct.unpack('<3h',read(cpu.reg_read(register),6)) for register in (UC_MIPS_REG_A0,UC_MIPS_REG_A1,UC_MIPS_REG_A2)]
         state['triangles'].append(corners);write(struct.unpack('<I',read(cpu.reg_read(UC_MIPS_REG_SP)+0x1c,4))[0],bytes(4));leave(0)
-    for address,hook in ((0x8003fa38,rand),(0x8004a414,square),(0x80048c4c,root),(0x8004b32c,arctangent),(0x8004947c,apply),(0x8004a67c,average),
+    for address,hook in ((0x8003fa38,rand),(0x8004a414,square),(0x80048c4c,root),(0x8004947c,apply),(0x8004a67c,average),
             (0x8004a0bc,lambda *_:leave()),(0x8004a0dc,lambda *_:leave(0)),(0x8004a12c,lambda *_:leave()),(0x8004a14c,lambda *_:leave()),(0x80049efc,lambda *_:leave()),(0x80049f8c,lambda *_:leave()),(0x80043b48,lambda *_:leave())):
         cpu.hook_add(UC_HOOK_CODE,hook,begin=address,end=address)
     def call(address,*arguments):

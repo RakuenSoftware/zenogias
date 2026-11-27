@@ -65,7 +65,9 @@ internal static class ReadinessContracts
                     if (slot < 3) { world.Roster.AddInactive(actor); active[activeCount++] = slot; }
                     else battle[slot].SetEnemy(actor);
                 }
-                var participant = battle[slot]; participant.ActionModifier = input.ActionModifier;
+                var participant = battle[slot];
+                // The fixtures' action modifier is byte 27h of record 0 (800d2caa = 0) of the slot's banks.
+                if (slot < 3) battle.RecordDelays[slot * BattleState.FootRecords] = battle.RecordDelays[3 * BattleState.FootRecords + slot * BattleState.GearRecords] = (short)input.ActionModifier;
                 participant.Readiness = input.Readiness; participant.ReadinessSaved = input.ReadinessSaved;
                 participant.ReadinessReady = input.ReadinessReady; participant.ReadinessHalf = input.ReadinessHalf;
             }

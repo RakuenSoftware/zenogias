@@ -12,6 +12,7 @@ internal static class XenoDomainContracts
     public static void Main(string[] args)
     {
         if(args.FirstOrDefault(a=>a.StartsWith("--battle-driver-lifecycle=",StringComparison.Ordinal)) is {} driverImage) { KernelTaskCountContracts.RunDriver(driverImage[26..]); return; }
+        if(args.FirstOrDefault(a=>a.StartsWith("--gear-tactics-policy=")) is {} tacticsImage) { GearPlayerPolicyContracts.RunTactics(tacticsImage[22..]); return; }
         if(args.FirstOrDefault(a=>a.StartsWith("--gear-charge-policy=")) is {} chargeImage) { GearPlayerPolicyContracts.RunCharge(chargeImage[21..],args.Contains("--expect-charge-cycle")); return; }
         if(args.FirstOrDefault(a=>a.StartsWith("--gear-shop-recalculation=")) is {} shopImage)
         { GearShopRecalculationContracts.Run(shopImage[26..],args.Single(a=>a.StartsWith("--gear-shop-derived-native="))[27..]); return; }
@@ -45,7 +46,18 @@ internal static class XenoDomainContracts
         if(args.Contains("--foot-resource-admission"))FootResourceAdmissionContracts.Run();
         foreach(string arg in args.Where(static a=>a.StartsWith("--ramsus-damage-export=")))
             RamsusDamageParity.Export(arg[23..],args.First(a=>a.StartsWith("--damage-card="))[14..],args.First(a=>a.StartsWith("--disc-image="))[13..]);
+        if(args.Any(static a=>a.StartsWith("--progression-export="))){ProgressionData.Run(args);return;}
+        if(args.Contains("--new-game-records")){LevelGrowthCases.NewGame(args.First(a=>a.StartsWith("--disc-image="))[13..]);return;}
+        foreach(string arg in args.Where(static a=>a.StartsWith("--level-growth-cases=")))
+            {LevelGrowthCases.Run(arg[21..],args.First(a=>a.StartsWith("--disc-image="))[13..],args.First(a=>a.StartsWith("--damage-card="))[14..]);return;}
+        foreach(string arg in args.Where(static a=>a.StartsWith("--foot-damage-export=")))
+            FootDamageParity.Export(arg[21..],args.First(a=>a.StartsWith("--damage-card="))[14..],args.First(a=>a.StartsWith("--disc-image="))[13..],args.First(a=>a.StartsWith("--damage-battle="))[16..],
+                args.FirstOrDefault(a=>a.StartsWith("--damage-party="))?[15..]??"",args.FirstOrDefault(a=>a.StartsWith("--damage-enemy-records="))?[23..]??"");
         FootDamageComparisonContracts.Run();
+        GearComponentEtherContracts.Run();
+        EtherRecordContracts.Run();
+        GearEtherRepairContracts.Run();
+        LoadoutSevenGearContracts.Run();
         KernelTaskCountContracts.Run();
         PlaybackRecordOwnerContracts.Run();
         FieldVariableAliasContracts.Run();
@@ -109,7 +121,16 @@ internal static class XenoDomainContracts
             AbilityGearContracts.Run(argument[15..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin");
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-drawn=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[20..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true);
+        DiscBattleContracts.Trace = args.Contains("--battle-trace") || args.Contains("--battle-trace-steps");
+        Xeno.Tests.BattleTrace.Steps = args.Contains("--battle-trace-steps");
         DiscBattleContracts.World = args.Where(static item => item.StartsWith("--battle-world=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault();
+        foreach (string argument in args.Where(static item => item.StartsWith("--entry-capture-case=", StringComparison.Ordinal)))
+            EntryCaptureContracts.Run(argument[21..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin");
+        if (args.LastOrDefault(static item => item.StartsWith("--battle-entry=", StringComparison.Ordinal)) is { } entryMode) DiscBattleContracts.Entry = BattleEntryRegisters.Mode(int.Parse(entryMode[15..], System.Globalization.CultureInfo.InvariantCulture));
+        // The route battle player's policy switches (--gear-tactics, --gear-heal-share, ...) and a frame budget for long fights.
+        foreach (string argument in args) Xeno.Tests.RouteBattlePlayer.Option(argument);
+        if (args.FirstOrDefault(static item => item.StartsWith("--disc-battle-dialogue-frames=", StringComparison.Ordinal)) is { } dialogueFrames) DiscBattleContracts.DialogueFrames = int.Parse(dialogueFrames[30..], System.Globalization.CultureInfo.InvariantCulture);
+        if (args.FirstOrDefault(static item => item.StartsWith("--disc-battle-frames=", StringComparison.Ordinal)) is { } frames) DiscBattleContracts.Frames = int.Parse(frames[21..], System.Globalization.CultureInfo.InvariantCulture);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-ether=", StringComparison.Ordinal)))
             DiscBattleContracts.Run(argument[20..], args.Where(static item => item.StartsWith("--battle-image=", StringComparison.Ordinal)).Select(static item => item[15..]).LastOrDefault() ?? "/home/virant/dev/wol/xeno/disc1.bin", drawn: true, fight: true, ether: true);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-battle-player=", StringComparison.Ordinal)))
@@ -133,11 +154,13 @@ internal static class XenoDomainContracts
         if (args.Contains("--foot-ether-policy")) FootEtherPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--foot-ether-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--gear-player-policy")) GearPlayerPolicyContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-player-policy needs --disc-image=<disc1.bin>."));
         if (args.Contains("--gear-service-player")) GearShopPlayerContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-service-player needs --disc-image=<disc1.bin>."));
+        if (args.Contains("--gear-shop-amplifier")) GearShopAmplifierContracts.Run(MenuCatalogSource.Image ?? throw new ArgumentException("--gear-shop-amplifier needs --disc-image=<disc1.bin>."));
         if (args.Contains("--shop-sale-player")) ShopPlayerContracts.RunSales(MenuCatalogSource.Image ?? throw new ArgumentException("--shop-sale-player needs --disc-image=<disc1.bin>."));
         foreach (string argument in args.Where(static item => item.StartsWith("--dump-menu-catalog=", StringComparison.Ordinal))) { MenuCatalogSource.Dump(argument[20..]); return; }
         string? discs = args.Where(static item => item.StartsWith("--discs=", StringComparison.Ordinal)).Select(static item => item[8..]).LastOrDefault();
         string? worldMapImage = args.Where(static item => item.StartsWith("--worldmap-image=", StringComparison.Ordinal)).Select(static item => item[17..]).LastOrDefault();
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-menus=", StringComparison.Ordinal))) DiscMenuContracts.Run(argument[13..]);
+        foreach (string argument in args.Where(static item => item.StartsWith("--merchant-stock=", StringComparison.Ordinal))) MerchantStockDump.Run(args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--merchant-stock needs --disc-image=<disc1.bin>."), argument[17..]);
         foreach (string argument in args.Where(static item => item.StartsWith("--disc-boundary-cases=", StringComparison.Ordinal))) DiscBoundaryContracts.Run(argument[22..], args.FirstOrDefault(static item => item.StartsWith("--disc-image=", StringComparison.Ordinal))?[13..] ?? throw new ArgumentException("--disc-boundary-cases needs --disc-image=<disc.bin>."));
         // --save-record=SAVE.json:OUT (for the menu oracles): a route save earned by play as the save block the retail menu
         // programs read (8006d634, New Game's image with every typed field written over it).

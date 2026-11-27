@@ -40,10 +40,12 @@
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuAbilities.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/DialogueNumberFormat.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/GearEquipmentCatalog.Menu.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/GearEquipmentCatalog.CardLoad.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuGear*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuPanel.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/MainMenuFile.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleState.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleEntryCapture.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleActionRecords*.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/FootDeathblows.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)../runtime/combat/BattleCombo.cs" />

@@ -32,7 +32,9 @@ internal static class BattleEndAnimationContracts
             bool closed=encounter.AdvanceClosing();
             if(skip)Op21(state.Script);
             if(!closed){state.Script.CombatActive=true;Require(encounter.AdvanceClosing(),"closing event did not return");}
-            var expected=skip?BattleEndAnimation.None:phase==BattlePhase.Escaped?BattleEndAnimation.Escape:BattleEndAnimation.Victory;
+            // 800b853c(s3): s3 starts 1 (80070f48); only a victory clears it (80071494), an escape sets 2 (80071570); OP25's
+            // scripted defeat (80071438) leaves it 1, so no party pose.
+            var expected=skip||phase==BattlePhase.Defeat?BattleEndAnimation.None:phase==BattlePhase.Escaped?BattleEndAnimation.Escape:BattleEndAnimation.Victory;
             Require(encounter.EndAnimation==expected,"selector "+phase+" OP21="+skip);
             uint gold=world.Gold,experience=world.Roster.Get(0).PhysicalExp;int exit=state.Rewards.ExitMode,result=state.Rewards.ResultCode;bool cancelled=state.Rewards.Cancelled;
             var sprite=playback.Sprites[1]!;int prior=sprite.Animation;

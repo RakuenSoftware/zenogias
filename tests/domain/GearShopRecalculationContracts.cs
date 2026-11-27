@@ -22,6 +22,8 @@ internal static class GearShopRecalculationContracts
         gear.FrameId=1;gear.EngineId=5;gear.ArmourId=6;
         gear.Accessories[0]=1;gear.Accessories[1]=1;gear.Accessories[2]=41;
         gear.Hp=867;gear.Fuel=24;world.Gold=13681;
+        // The oracle's baseline is its own recomputation (801d6150) of these parts; the merchant's opening recalculates nothing.
+        catalogs.GearEquipment.Recalculate(pilot);
         var shop=new GearShopState(catalogs.GearEquipment,catalogs.GearMerchants);
         if(!shop.Request(world,new PresentationReceipt(701,0,1),5))throw new Exception("Original merchant5 did not admit explicit native fixture");
         int checks=0,operations=0;

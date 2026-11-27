@@ -75,6 +75,18 @@ internal static class SetupHeapCases
                 heap.ByteAt(read, out string writer);
                 Console.WriteLine($"SETUP {setups} {name}: record 66 +2c at {read:x8}: {writer} +{read - block.Address:x}");
             }
+            if (mine != null && mine.Blocks.FindIndex(b => b.Role == "emitters") is int emitters and >= 0)
+            {
+                // 800ae824 -> 800a3484 with an emitter index at or past +10c: the -1 store lands past the emitter block.
+                var (_, start, size, _, _) = mine.Blocks[emitters];
+                for (uint index = size / 0x70; index < size / 0x70 + 2; index++)
+                {
+                    uint store = start + 0x70 * index;
+                    var block = mine.Blocks.Where(b => b.Address <= store).OrderBy(b => b.Address).Last();
+                    heap.ByteAt(store, out string writer);
+                    Console.WriteLine($"SETUP {setups} {name}: emitter {index} store (800a3484) at {store:x8}: {writer} (+{store - block.Address:x} from {block.Role})");
+                }
+            }
             Console.WriteLine($"SETUP {setups} {name} flags {flags:x}: {retail.Count} allocations, skeleton at {retail.FirstOrDefault(r => r.Site == "8009ecfc").Address:x8}: {failure ?? "match"}");
             if (failure != null) failed++;
         }

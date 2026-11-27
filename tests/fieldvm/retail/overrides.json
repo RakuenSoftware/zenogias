@@ -37,6 +37,11 @@
   "flow": "return",
   "note": "800a18b8: depth (+0x12c bits 6..8) > 0 pops +0x78[depth-1]; else ends the slot like 00"
  },
+ "12": {
+  "length": 9,
+  "flow": "next",
+  "note": "80093200: same gate as 98 minus the movie check, then the 98 handler 800932d0 (field +1, entry +3; adds 5 at 800933d8), then 800acdec(0) / 800acdec(2) relative to the advanced PC (transition mode +5 -> 800b0048, ticks +7 -> 800afd14) and +4 at 800932b8: 9 bytes"
+ },
  "31": {
   "length": 5,
   "flow": "branch",

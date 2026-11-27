@@ -64,6 +64,8 @@ internal static class UnitTests
         MenuRidingFlagsMarkChangedSeats();
         BattlingRoundTrip();
         PartyOrganizationLeavesTheField();
+        ParticleBankPastTheEighthWritesTheFollowingWords();
+        RigPointOfAnEmptySlotIsTheClearedTranslation();
         Console.WriteLine($"unit tests: {_passes} passed, {_failures} failed");
         return _failures == 0 ? 0 : 1;
     }
@@ -406,5 +408,47 @@ internal static class UnitTests
         Check(!loop3.Frame(() => 0) && screen3.File == 6 && screen3.Sector == 300 && screen3.Shown == -1, "at the last frame the decoder restarts from the start sector (801d41ac)");
         screen3.Shown = 6; m.StopRequests = 1;
         Check(loop3.Frame(() => 0) && m.State == 0, "state 2 ends on a stop request (800a8074)");
+    }
+
+    // Field 442 actor 13 (script 0x74e..0x7ac) fills particle bank 8, past the eight templates (800b02cc + 0x78 * 8 =
+    // 800b068c). Retail (particle-fix-work/bank8_oracle.py, the overlay's handlers under unicorn) writes 800b06a0 = 0x07d0fb50
+    // and the portrait slots 800b06a4.. (id 0 = 0, second 0 = 0, id 1 = 0, state 1 = 0, id 2 = 4, state 2 = 0x0b, second 2
+    // = 0x0b; state 0 and second 1 untouched); fe 96 copies only the eight templates (800a9a24).
+    private static void ParticleBankPastTheEighthWritesTheFollowingWords()
+    {
+        var code = new List<byte>(Convert.FromHexString(
+            "fe90088007800080ffff" + "fe9150fbdc05000050fbd0070000fc" + "fe92ff7f0000000000000b000b00fc" + "fe9301800480038001800280" +
+            "fe947c039003dfffdffff0" + "fe9561005d005a00fdfffdfffdfffc" + "fea5048000800080" + "febd008000800080"));
+        code.AddRange(Code(0xfe, 0x90, W(0x800a), W(0x8004), W(0x8000), W(0xffff)));  // bank 10: no runtime words
+        code.AddRange(Code(0xfe, 0x96, 0x00));
+        var host = new UnboundFieldHost();
+        host.DialogueWindows.Portraits.Reset();
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, code.ToArray(), host);
+        vm.Start();
+        var portraits = host.DialogueWindows.Portraits;
+        Check(host.Movie.Frame == 0x07d0fb50, "bank 8 +0x14 / +0x16 are the movie frame 800b06a0");
+        Check(portraits.Ids[0] == 0 && portraits.States[0] == 0xff && portraits.Seconds[0] == 0, "bank 8 +0x18 / +0x1c are portrait slot 0's id and second picture; its state (+0x1a) stays");
+        Check(portraits.Ids[1] == 0 && portraits.States[1] == 0 && portraits.Seconds[1] == 0, "bank 8 +0x1e / +0x20 are portrait slot 1's id and state");
+        Check(portraits.Ids[2] == 4 && portraits.States[2] == 0x0b && portraits.Seconds[2] == 0x0b, "bank 8 +0x24..+0x28 are portrait slot 2's words (fe a5's speed scale 4 is its id)");
+        Check(host.Particles.Selected == 10 && host.Particles.Spill[0].Count == 7 && host.Particles.Spill[2].Count == 4, "banks 8 and 10 keep their counts past the templates");
+        Check(System.Array.TrueForAll(host.Particles.Bank, bank => bank.Count == 0) && host.Calls.Contains("particles(0)"), "the eight templates are untouched and fe 96 starts the group from them");
+    }
+
+    /// <summary>A host whose rig slots are all empty: 801e72cc writes nothing (801e72e8 -> 801e7368).</summary>
+    private sealed class EmptyRigHost : UnboundFieldHost, IFieldHost
+    {
+        public GteMatrix? RigRecordFrameIfWritten(int slot, int record) => null;
+    }
+
+    // Field 537 actor 5 at entry 0 (pc 0x23e): fe af on rig slot 0 record 0x15, point (0x96, 0x1f4, 0x12c), while actor 14's
+    // 93 is skipped. 8008800c clears only the stack translation (80088028..80088030); the rotation is stack residue, which
+    // contributes nothing: the result variables get the translation (0, 0, 0).
+    private static void RigPointOfAnEmptySlotIsTheClearedTranslation()
+    {
+        var code = Code(0xfe, 0xaf, W(0), W(0x15), W(0x96), W(0x1f4), W(0x12c), 0xf8, W(0x42c), W(0x430), W(0x42e), 0x00);
+        var (vm, _, _) = Build(1, new() { [(0, 0)] = 0 }, code, new EmptyRigHost());
+        vm.Set(0x42c, 0x111); vm.Set(0x42e, 0x222); vm.Set(0x430, 0x333);
+        vm.Start();
+        Check(vm.Get(0x42c) == 0 && vm.Get(0x42e) == 0 && vm.Get(0x430) == 0, "fe af on an empty rig slot stores the cleared translation (0, 0, 0) for any point");
     }
 }

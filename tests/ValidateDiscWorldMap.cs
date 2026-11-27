@@ -19,7 +19,8 @@ namespace Xeno.Tests;
 /// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N] [--map-menu (ValidateDiscWorldMap.Menu.cs)].
 /// A later configuration starts from a campaign earned by real play (--world=SAVE, a campaign written by a route
 /// validator) entering the map as a field's 56 does (--map-arrival=POSITION:MODE[:HEADING], the save record's +0x231e,
-/// +0x2320 and +0x231c; heading -1 is the camera heading 0 + 0x800): nothing in the campaign is changed.
+/// +0x2320 and +0x231c; heading -1 is the camera heading 0 + 0x800): nothing in the campaign is changed, except the travel
+/// word +0x1834 a leaving field's fe bc writes just before its 56 (--travel-flags=HEX).
 /// </summary>
 public partial class ValidateDiscWorldMap : Node
 {
@@ -115,7 +116,7 @@ public partial class ValidateDiscWorldMap : Node
         try
         {
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
-            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
+            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0; int? travelFlags = null;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
             var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -134,6 +135,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
                 else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldFile = arg[8..];
                 else if (arg.StartsWith("--card=", StringComparison.Ordinal)) cardFile = arg[7..];
+                else if (arg.StartsWith("--travel-flags=", StringComparison.Ordinal)) travelFlags = Convert.ToInt32(arg[15..], 16);
                 else if (arg.StartsWith("--map-arrival=", StringComparison.Ordinal))
                 {
                     var parts = arg[14..].Split(':'); arrivalPosition = int.Parse(parts[0]);
@@ -164,6 +166,9 @@ public partial class ValidateDiscWorldMap : Node
                 if ((world.Resume.Field & 0x3fff) == TitleLoop.WorldMapField && arrival == null) { arrival = new WorldMapArrival(world.Resume.Camera, world.Resume.Entry); arrivalPosition = world.Resume.Position; }
                 else if (arrival == null) { field = world.Resume.Field; entry = world.Resume.Entry; }
             }
+            // The travel word +0x1834 as the leaving field's fe bc writes it before its 56 (198 a8 / a10: fe bb into 0x40e, 35 sets it
+            // to 1, 3b clears bits 13 and 14, fe bc writes 0x0001 back: on foot), for an arrival started from a record saved earlier.
+            if (travelFlags is int flags && loop.Campaign is { } traveller) { traveller.WorldMap.Flags = (ushort)flags; GD.Print($"DISC_WORLDMAP travel flags {flags:x4}"); }
             if (arrival is { } start) { map = true; field = TitleLoop.WorldMapField; entry = arrivalPosition; loop.ChangeField(TitleLoop.WorldMapField, arrivalPosition, start); }
             else loop.ChangeField(field, entry);
             // stage: 0 field walk, 1 map walk to a battle, 2 map walk to an exit, 3 arrived in a field
