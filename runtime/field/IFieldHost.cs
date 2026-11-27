@@ -16,6 +16,12 @@ namespace Xeno.Field;
 /// </summary>
 public interface IFieldHost
 {
+    /// <summary>800a3074: an unchecked variable store past the variable bank, resolved by the owner of that native address.</summary>
+    bool WriteOutsideVariables(int offset, int value);
+    /// <summary>8007a370: restore all nonempty party drawing buffers after a menu module returns.</summary>
+    void RestorePartySpriteBanks(bool stageParty = false);
+    /// <summary>8001b044 / 8001b3a8: reload the party's drawing buffers when the field word's graphics mode changed.</summary>
+    void PreparePartySpriteBanks(bool force = false);
     /// <summary>800adb74 == 1 (a movie in the field): the frame's script loop runs actor 0 only (800a2054).</summary>
     bool FirstActorOnly { get; }
 
@@ -269,6 +275,8 @@ public interface IFieldHost
     /// <summary>801e72cc(matrix, slot, record): the world frame of rig slot <paramref name="slot"/>'s skeleton record
     /// (record 0: the root's drawing matrix +0c; record n: CompMatrix 8004931c of it with record n's +2c).</summary>
     GteMatrix RigRecordFrame(int slot, int record) => throw new System.InvalidOperationException($"This field host has no rig frames (801e72cc slot {slot} record {record}).");
+    /// <summary>801e72cc's output write, or null when the controller is absent and the caller's matrix is unwritten.</summary>
+    GteMatrix? RigRecordFrameIfWritten(int slot, int record) => RigRecordFrame(slot, record);
     /// <summary>801e8030: the slot's Gear (801e8670[slot]) is freed.</summary>
     void RemoveRig(int slot);
     /// <summary>fe 5c 0: the slot's controller +0x34 = 0.</summary>
@@ -470,6 +478,9 @@ public readonly record struct FieldSpriteSetup(int VramSlot, int BankMember, int
 /// <summary>A minimal host with no engine behind it (every actor scheduled, nothing suspended): for scripts and tests that only use the interpreter's own opcodes.</summary>
 public class UnboundFieldHost : IFieldHost
 {
+    public virtual bool WriteOutsideVariables(int offset, int value) => false;
+    public virtual void RestorePartySpriteBanks(bool stageParty = false) { }
+    public virtual void PreparePartySpriteBanks(bool force = false) { }
     private readonly int[] _party;
     public UnboundFieldHost(params int[] party) { _party = party.Length == 3 ? party : [0xff, 0xff, 0xff]; }
     public FieldMovie Movie { get; } = new();

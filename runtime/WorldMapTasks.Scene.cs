@@ -54,16 +54,21 @@ public sealed partial class WorldMapTasks
     public WorldMapCutscene? Cutscene => _cutscene;
     /// <summary>Whether a running draw task draws the minimap: the playable map's, or a cutscene's 80071a50 / 80071a58 task
     /// (<see cref="WorldMapCutsceneRoutines.Draw.Map"/>); the flight draw 80078948 / 80078950 has none.</summary>
-    public bool MinimapDrawn => _cutscene == null || Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
+    public bool MinimapDrawn => _cutscene == null || _cutscene.MinimapBuilt && Array.Exists(_cutscene.Tasks, slot => slot.Update != 0 && slot.Task == WorldMapCutsceneRoutines.Draw.Map);
 
     internal WorldMapTasks(XenoFieldState field, FieldScene scene, WorldMapEncounters owner, WorldMapBanks banks, Music music, WorldMapArrival? arrival = null, int arrivalPosition = 0)
     {
         _music = music;
         _field = field; _scene = scene; _owner = owner; _map = owner.Package;
         var program = _map.Program;
-        for (int group = 0; group < 3; group++) foreach (var exit in _map.ExitGroups[group]) if (exit.Kind is WorldMapExitKind.Confirm or WorldMapExitKind.Contact) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
-        if (_map.Yggdrasil is { } ygg) foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
+        foreach (var exit in _map.FieldExits()) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
+        if (_map.Yggdrasil is { } ygg)
+        {
+            foreach (var departure in ygg.Departures.Values) _changes.Add((departure.Field, departure.Entry));
+            foreach (var sea in WorldMapYggdrasil.SeaDestinations(_map)) _changes.Add(sea);   // arrival modes 4 and 5
+        }
         foreach (var exit in WorldMapSeaObjectSet.Exits(program)) _changes.Add((exit.Field | exit.FieldFlags, exit.Entry));
+        _changes.Add(program.BridgeReturn);
         // A cutscene mode (8..18: its own set-up routine in the mode table) runs its own program state; the field its free
         // routine returns to is one of the map's exits.
         int arrivalMode = (arrival?.Mode ?? 1) & 0x7fff;
@@ -222,7 +227,7 @@ public sealed partial class WorldMapTasks
         var cutscene = _cutscene!;
         ShowView(cutscene.Target, cutscene.Camera, cutscene.Pitch, cutscene.Yaw, cutscene.DrawForm);
         ShowCentre(cutscene.CentreY);
-        PresentTerrain(cutscene.Target[0] >> 12, cutscene.Target[2] >> 12);
+        if (cutscene.TerrainDrawn) PresentTerrain(cutscene.View, cutscene.Target[0], cutscene.Target[2], cutscene.TerrainClock, cutscene.CentreY); else HideTerrain();
         PresentInstances(cutscene.Instances, null, cutscene.DrawBuffer, index => WorldMapLandmarkCull.Drawn(_map, cutscene.Instances, index, cutscene.View, cutscene.Target[0] >> 12, cutscene.Target[2] >> 12, _map.Program.Projection, cutscene.CentreY));
         // The packets the cutscene's draw task linked (80089748, 80089c78 with retail's view 8009c808, the view the scene's
         // camera stands at), so they stand at their depth in that frame.
@@ -256,26 +261,6 @@ public sealed partial class WorldMapTasks
     /// <paramref name="drawBuffer"/> holds them (<see cref="PresentPackets"/>). <paramref name="only"/> limits the
     /// pass to the instances the playable map's object tasks own (the Yggdrasil's own instances follow its hull).</summary>
     /// <para><paramref name="drawn"/> is 800848f4's test of the instance's projected origin (<see cref="WorldMapLandmarkCull"/>).</para>
-    private readonly HashSet<int> _shownChunks = new();
-    /// <summary>The terrain chunks the draw 800983a0 draws this frame (<see cref="WorldMapScene.TerrainWindow"/>) shown, every
-    /// other chunk hidden; a window cell past the record's edge shows the wrapped chunk a map width / depth over.</summary>
-    private void PresentTerrain(int targetX, int targetZ)
-    {
-        var record = _map.Program.MapRecords[_map.Configuration];
-        if (record.ChunksX != 16 || record.ChunksZ != 16) throw new NotSupportedException($"World-map record {_map.Configuration} is {record.ChunksX} x {record.ChunksZ} chunks; the terrain is laid out 16 x 16 (WorldMapScene.BuildTerrain).");
-        var shown = new HashSet<int>();
-        foreach (var (chunk, shiftX, shiftZ) in WorldMapScene.TerrainWindow(targetX, targetZ, record.ChunksX, record.ChunksZ))
-        {
-            if (!_scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) throw new InvalidOperationException($"Terrain chunk {chunk} has no scene object.");
-            node.Visible = true; node.Position = new Vector3(shiftX * record.ChunksX * 2048, 0, -shiftZ * record.ChunksZ * 2048) / 64f; shown.Add(chunk);
-        }
-        foreach (int chunk in _shownChunks) if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
-        if (_shownChunks.Count == 0)
-            for (int chunk = 0; chunk < 256; chunk++)
-                if (!shown.Contains(chunk) && _scene.Actors.TryGetValue(WorldMapScene.TerrainObject(chunk).ToString(CultureInfo.InvariantCulture), out var node)) node.Visible = false;
-        _shownChunks.Clear(); _shownChunks.UnionWith(shown);
-    }
-
     private void PresentInstances(WorldMapLandmarkInstance[] instances, IReadOnlyList<int>? only, int drawBuffer, Func<int, bool> drawn)
     {
         static (Basis Basis, Vector3 Origin) Local(WorldMapLandmarkInstance instance)
@@ -439,6 +424,9 @@ public sealed partial class WorldMapTasks
     {
         if (!_changes.Contains((target, entry))) throw new InvalidOperationException($"The map has no exit to {target}:{entry}.");
         Prompt(world, -1);
+        // The playable map's free routine stops every sound and releases the record's set (800729d0 80039ff8, 800729e0
+        // 8003852c on [8006259c]) before the field's own set is registered; a cutscene's free routine did so already.
+        if (_soundSet is { } set) { _music.Sound.StopAllSounds(); _music.Sound.UnregisterSet(set.Handle); _soundSet = null; }
         // The map's field change serves the field program's entry values (80070868): mode 2 over 0x20 frames. Every leave
         // (80071160..8007118c, the departures 8008ff38 / 80090210 / 800905bc, the cutscenes' free routines) stores the camera
         // yaw 8009bd3a at 8006f950, and the field's start writes variable 8 (8006ef6c) = that half >> 9 (80078064..8007808c);
@@ -462,6 +450,9 @@ public sealed partial class WorldMapTasks
     /// confirm (8008c9b4 / 8008faac); a dock (kind 2) is the ship's own sequence.</summary>
     private void Exits(XenoWorld world)
     {
+        // The native menu request names a fixed program exit record rather than a terrain rectangle (8007194c).
+        // Reuse the field transition owner so camera saving, fade and the module handoff match every map exit.
+        if (_owner.BridgeRequested) { var bridge = _map.Program.BridgeReturn; Leave(world, bridge.Field, bridge.Entry); return; }
         // 8008faac after the dock (state 0x22): 8009d7cc = 0 leaves through the record 8009d7d8 the circle was pressed in
         // (80071118..8007118c), wherever the hull now is.
         if (_owner.Ship is { Docked: true, DockExit: { } dock }) { Leave(world, dock.Field | dock.FieldFlags, dock.Entry); return; }

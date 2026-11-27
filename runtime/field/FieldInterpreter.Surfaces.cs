@@ -31,7 +31,9 @@ public sealed partial class FieldInterpreter
     /// for a linked actor (+0x75), that actor's whole matrix (field entity +0x2c), times the model matrix.
     /// 800afaa4 = RotMatrix of the field's world angles 800afa54 without translation (80072150 at 800721b4).
     /// </summary>
-    public bool ModelSurface(int index, int x, int z, out int top, out (int X, int Y, int Z) normal)
+    /// <param name="recordScratch">Native collision publishes its scratch-pad effect; diagnostic geometry inspection
+    /// passes false so observing a surface cannot alter the value inherited by a later module.</param>
+    public bool ModelSurface(int index, int x, int z, out int top, out (int X, int Y, int Z) normal, bool recordScratch = true)
     {
         var block = ObjectModel(index) ?? throw Error($"actor {index} is a model surface (+4 bit 0x80) but its object has no model block (a sprite object or past the object table): 80083288 would read field entity +0 -> +4");
         var camera = Host.Camera;
@@ -83,7 +85,7 @@ public sealed partial class FieldInterpreter
             if (height < lowest) lowest = height;
         }
         // 8004a564: the last primitive's corner 2 left its IR3 word at 1f8000a8, so 1f8000aa holds its sign.
-        if (written) Host.SurfaceScratch(corners[8] < 0 ? -1 : 0);
+        if (written && recordScratch) Host.SurfaceScratch(corners[8] < 0 ? -1 : 0);
         top = lowest;
         return lowest != 0x7fffffff;
     }

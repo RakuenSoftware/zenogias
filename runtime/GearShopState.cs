@@ -92,12 +92,19 @@ public sealed class GearShopState
         if(merchants.Length==0)throw new ArgumentException("A Gear shop requires its original merchant stock.");
         Equipment=equipment;_merchants=merchants;Merchant=merchants[0];
     }
+    /// <summary>
+    /// The merchant opens (801cdd74; its pilots 801c5b64). Opening recalculates no Gear: the overlay's only recalculation
+    /// 801d6150 (the one write of the Ether amplifier +54h, zeroed at 801d6428) is called from the list entry 801d4a4c, the
+    /// Tune-up return 801d5800 and the part preview 801d3870 / 801d3a0c alone, so a visit for Fuel / Repair (801d57a8 option
+    /// 3 -> 801d5398) or Sell keeps the amplifier the main menu's Gear Equip summed (801e44d8). A record saved before Gear
+    /// equipment was playable only recovers its part identities (<see cref="GearEquipmentCatalog.InitializeEquipment"/>).
+    /// </summary>
     public bool Request(XenoWorld world,in PresentationReceipt receipt,int merchant)
     {
         if(IsOpen || !receipt.Awaited || world.Battle!=null)return false;
         int index=0;while(index<_merchants.Length && _merchants[index].Merchant!=merchant)index++;if(index==_merchants.Length)return false;
         Pilot=null;Campaign=world;
-        foreach(var pilot in Listed()){Equipment.Recalculate(pilot);Pilot??=pilot;}
+        foreach(var pilot in Listed()){Equipment.InitializeEquipment(pilot.Gear);Pilot??=pilot;}
         if(Pilot==null){Campaign=null;return false;}
         Receipt=receipt;Merchant=_merchants[index];Selection=2;Options=ArcUndimmed=false;Option=OptionCount=0;List=null;return true;
     }
@@ -128,11 +135,14 @@ public sealed class GearShopState
     /// Confirm on Buy's options or on Tune-up's first three (801d5a60 -> 801d498c(1, 0) / 801d57a8 -> 801d498c(0, 1)): the
     /// list of the part kind (Buy: 3 + option; Tune-up: the option), its items the merchant's record's ids of that kind
     /// (801d4af4: work+1e30h), nothing chosen, the gold left the gold (8006ef58), then the cursor's part (801d3c78).
+    /// First (801d4a2c..801d4aa8) every one of the 11 character records whose Gear byte (+a0h) is not ffh has that Gear
+    /// recalculated (801d6150), listed or not; this is where retail drops the Ether amplifier (801d6428).
     /// </summary>
     public bool OpenList()
     {
         if(!IsOpen || !Options || List!=null || Campaign==null)return false;
         bool tune=Selection==3;if(!(Selection==2 || tune && Option<3))return false;
+        for(int id=0;id<11;id++)if(Campaign.Roster.TryGet(id,out var character) && (uint)character.Gear.Id<20)Equipment.Recalculate(character);
         int kind=tune?Option:3+Option;var items=new System.Collections.Generic.List<int>();
         foreach(var entry in Merchant.Stock)if((int)entry.Kind==kind)items.Add(entry.Item);
         List=new GearShopList { Kind=kind,Tune=tune,Items=[..items],Left=Campaign.Gold };
@@ -377,8 +387,14 @@ public sealed class GearShopState
         }
     }
 
-    /// <summary>The list left (801d5320): back to the entry's options.</summary>
-    public void CloseList(){List=null;Question=null;}
+    /// <summary>The list left (801d5320): back to the entry's options. Tune-up's caller (801d57e4) then rebuilds the
+    /// current Gear at 801d5800/801d6150, whether the list was purchased or cancelled. Buying parts does not do this.</summary>
+    public void CloseList()
+    {
+        bool tune=List?.Tune==true;
+        List=null;Question=null;
+        if(tune && Pilot is { } pilot)Equipment.Recalculate(pilot);
+    }
 
     /// <summary>The part's flags (armour, frames, engines and Gear accessories their record word +0, Gear weapons +4) admit
     /// Gear <paramref name="gear"/> (801c527c: the flag word and 801d6c88[gear], bit gear).</summary>
@@ -493,7 +509,8 @@ public sealed class GearShopState
     public bool SelectPilot(int id)
     {
         if(Campaign==null || !Campaign.Roster.TryGet(id,out var pilot) || !PartyOrganizationState.Selectable(Campaign,pilot) || (uint)pilot.Gear.Id>=20)return false;
-        Pilot=pilot;Equipment.Recalculate(pilot);return true;
+        // 801d0398 swaps the pilot and the Gear model (801e8030) without recalculating (no call of 801d6150).
+        Pilot=pilot;Equipment.InitializeEquipment(pilot.Gear);return true;
     }
     public bool Cancel(in PresentationReceipt receipt)
     {

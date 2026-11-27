@@ -1,0 +1,47 @@
+using System;
+using System.Collections.Generic;
+using System.Linq;
+using Xeno.Battle;
+using Xeno.Disc;
+
+namespace Xeno.Tests.BattleVm;
+
+/// <summary>
+/// `eventdis --event=N [--disc=1|2]`: the reachable instructions of battle event program N (directory 32 file 0, part 2N),
+/// per actor and routine entry, with the event table's lengths (801e5030), followed through 00 (stop), 01 (jump, u16 +1)
+/// and 02 (branch, u16 +6, both outcomes). Instructions are printed once, at their first routine.
+/// </summary>
+internal static class EventDisassembly
+{
+    public static int Run(string image, int number)
+    {
+        using var disc = XenoDisc.OpenImage(image);
+        var bank = ResourceContainer.Split(disc.DirectoryFile(32, 0));
+        var program = new BattleEventProgram(XenoDisc.Unpack(bank[number * 2]));
+        var code = program.Code.Span; var seen = new HashSet<int>();
+        Console.WriteLine($"EVENT {number}: {program.ActorCount} actors, {code.Length} code bytes");
+        for (int actor = 0; actor < program.ActorCount; actor++)
+            for (int entry = 0; entry < BattleEventProgram.Entries; entry++)
+            {
+                int start = program.Entry(actor, entry);
+                if (start >= code.Length) continue;
+                Console.WriteLine($"actor {actor} entry {entry} -> {start:x4}");
+                var pending = new Stack<int>(); pending.Push(start);
+                while (pending.Count > 0)
+                {
+                    int pc = pending.Pop();
+                    while (pc >= 0 && pc < code.Length && seen.Add(pc))
+                    {
+                        int op = code[pc]; var info = BattleEventOpcodes.Find(op);
+                        if (info is null || info.Length == 0 || pc + info.Length > code.Length) { Console.WriteLine($"  {pc:x4}: {op:x2} (length not established)"); break; }
+                        Console.WriteLine($"  {pc:x4}: {op:x2} {Convert.ToHexString(code.Slice(pc + 1, info.Length - 1)).ToLowerInvariant()}  [{info.Function:x8}]");
+                        if (op == 0) break;
+                        if (op == 1) { pc = code[pc + 1] | code[pc + 2] << 8; continue; }
+                        if (op == 2) pending.Push(code[pc + 6] | code[pc + 7] << 8);
+                        pc += info.Length;
+                    }
+                }
+            }
+        return 0;
+    }
+}

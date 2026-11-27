@@ -22,9 +22,10 @@ public sealed class BattleControls
     // 5 the on-foot attack page and 19h the Gear attack page (80083948).
     public bool AttackPage => Menu is 5 or 0x19;
     public bool AttackCommand => Menu is 1 or 0x10;
-    public bool ItemCommand => Menu is 2 or 0x11 or 0x16;
+    public bool ItemCommand => Menu is 2 or 8 or 0x11 or 0x16;
     public bool GuardCommand => Menu is 3 or 0x12;
     public bool TechniqueCommand => Menu is 4 or 0x13;
+    public bool ComboCommand => Menu==7;
     public bool EscapeCommand => Menu is 9 or 0x17;
     /// <summary>Page 0ah, the Gear (80080888 -> 80082820).</summary>
     public bool GearCommand => Menu==0xa;

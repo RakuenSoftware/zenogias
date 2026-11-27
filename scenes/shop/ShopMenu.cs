@@ -49,7 +49,7 @@ public partial class ShopMenu : Node
     public Error OpenDisc(FieldScene field,ShopState shop,in PresentationReceipt receipt,Action closed)
     {
         if (IsOpen || shop.Receipt!=receipt || shop.Campaign==null) return Error.InvalidParameter;
-        _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
+        _loop=GetNode<TitleLoop>("/root/TitleLoop");PrepareRetail(_loop.Disc);
         _scene=field;_shop=shop;_closed=closed;_receipt=receipt;
         _sourceTick=_renderedPhase=0;_accumulator=0;_openingFrame=0;_categoriesFrame=-1;_buyFrame=-1;_sellFrame=-1;_leaveFrame=-1;_arcUndimmed=false;_openingAccumulator=0;
         return Show(field,shop);

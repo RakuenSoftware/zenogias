@@ -19,7 +19,8 @@ namespace Xeno.Tests;
 /// --exit-field=N] [--capture=PREFIX] [--ticks=N] [--field-battles=N] [--map-menu (ValidateDiscWorldMap.Menu.cs)].
 /// A later configuration starts from a campaign earned by real play (--world=SAVE, a campaign written by a route
 /// validator) entering the map as a field's 56 does (--map-arrival=POSITION:MODE[:HEADING], the save record's +0x231e,
-/// +0x2320 and +0x231c; heading -1 is the camera heading 0 + 0x800): nothing in the campaign is changed.
+/// +0x2320 and +0x231c; heading -1 is the camera heading 0 + 0x800): nothing in the campaign is changed, except the travel
+/// word +0x1834 a leaving field's fe bc writes just before its 56 (--travel-flags=HEX).
 /// </summary>
 public partial class ValidateDiscWorldMap : Node
 {
@@ -115,7 +116,7 @@ public partial class ValidateDiscWorldMap : Node
         try
         {
             int field = 15, entry = 0, ticks = 30000, fieldBattles = 1, exitField = -1; bool map = false, cycle = false;
-            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0;
+            string worldFile = "", cardFile = ""; WorldMapArrival? arrival = null; int arrivalPosition = 0; int? travelFlags = null;
             Steering? fieldRoute = null, mapRoute = null, exitRoute = null;
             var walk = Walk("up:90,right:90,down:90,left:90"); List<(string?, int)> mapWalk = Walk("up:60,left:60,down:60,right:60"), exitWalk = new();
             foreach (string arg in OS.GetCmdlineUserArgs())
@@ -134,6 +135,7 @@ public partial class ValidateDiscWorldMap : Node
                 else if (arg.StartsWith("--exit-route=", StringComparison.Ordinal)) exitRoute = new Steering(Points(arg[13..]), "exit route");
                 else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldFile = arg[8..];
                 else if (arg.StartsWith("--card=", StringComparison.Ordinal)) cardFile = arg[7..];
+                else if (arg.StartsWith("--travel-flags=", StringComparison.Ordinal)) travelFlags = Convert.ToInt32(arg[15..], 16);
                 else if (arg.StartsWith("--map-arrival=", StringComparison.Ordinal))
                 {
                     var parts = arg[14..].Split(':'); arrivalPosition = int.Parse(parts[0]);
@@ -164,12 +166,15 @@ public partial class ValidateDiscWorldMap : Node
                 if ((world.Resume.Field & 0x3fff) == TitleLoop.WorldMapField && arrival == null) { arrival = new WorldMapArrival(world.Resume.Camera, world.Resume.Entry); arrivalPosition = world.Resume.Position; }
                 else if (arrival == null) { field = world.Resume.Field; entry = world.Resume.Entry; }
             }
+            // The travel word +0x1834 as the leaving field's fe bc writes it before its 56 (198 a8 / a10: fe bb into 0x40e, 35 sets it
+            // to 1, 3b clears bits 13 and 14, fe bc writes 0x0001 back: on foot), for an arrival started from a record saved earlier.
+            if (travelFlags is int flags && loop.Campaign is { } traveller) { traveller.WorldMap.Flags = (ushort)flags; GD.Print($"DISC_WORLDMAP travel flags {flags:x4}"); }
             if (arrival is { } start) { map = true; field = TitleLoop.WorldMapField; entry = arrivalPosition; loop.ChangeField(TitleLoop.WorldMapField, arrivalPosition, start); }
             else loop.ChangeField(field, entry);
             // stage: 0 field walk, 1 map walk to a battle, 2 map walk to an exit, 3 arrived in a field
             int stage = 0, step = 0, left = walk[0].Item2, battles = 0, fieldWins = 0, mapWins = 0, mapTicks = 0, confirmAge = 0;
             List<(string?, int)> schedule = walk; int lastField = -1; bool inBattle = false; uint goldBefore = 0; long expBefore = 0; int mapX = 0, mapZ = 0, battleField = -1; WorldMapEncounters? mapOwner = null;
-            string summary = "";
+            string summary = "";var gearFeedback=new GearPlayer.Feedback();
             for (int tick = 0; tick < ticks; tick++)
             {
                 if (loop.Failure != "") throw new InvalidOperationException(loop.Failure.Split('\n')[0]);
@@ -184,13 +189,14 @@ public partial class ValidateDiscWorldMap : Node
                         GD.Print($"DISC_WORLDMAP battle start tick={tick} from={(battleField == TitleLoop.WorldMapField ? "map" : "field")} field={request.Field} formation={request.Formation} entry={request.Entry} resume={request.Resume} map_block={(request.Encounters != null ? 1 : 0)} in_gear={string.Join(',', Enumerable.Range(0, 3).Select(slot => WorldMapEncounters.InGear(world, slot) ? 1 : 0))} gold={goldBefore} fei_exp_to_next={expBefore}");
                     }
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Field.Visible && (tick % 900 == 300)) await Capture("battle");
+                    if(IsInstanceValid(loop.DiscBattle))gearFeedback.Observe(loop.DiscBattle!.Encounter);
                     // A player confirms the ring's command; on the attack page on foot they press the attack buttons the
                     // remaining AP buys (AttackStrings), in a Gear they play the Gear page (GearPlayer).
                     confirmAge++;
                     string press = "ui_accept";
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { PlayerCanAct: true } fighting)
                     {
-                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
+                        var acting = fighting.State; int buttons = acting[acting.Cycle.Slot].Mounted ? GearPlayer.Command(fighting, booster: true, feedback:gearFeedback) : acting.Controls.AttackPage ? AttackStrings.Button(acting) : 0x20;
                         press = PadAction(buttons) ?? "ui_accept";
                     }
                     Hold(confirmAge % 12 < 2 ? press : null);

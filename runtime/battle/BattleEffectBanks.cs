@@ -53,6 +53,11 @@ public static class BattleEffectBanks
     }
 
     public static SpriteBank Common(XenoDisc disc) => new(disc.DirectoryFile(CommonDirectory, 0));
+    /// <summary>Resident battle pictures: native directory 2ch file 1 (logical index -1), a packed 1100h/1101h LoadImage
+    /// list. The loader uploads it at 801e6dc8; c3 37 asks 800bf9ec to restore it after an ability overwrote VRAM.
+    /// Both call 8002dde4 with all placement modes and origins zero.</summary>
+    public static void UploadCommonPictures(XenoDisc disc, PsxVram vram) =>
+        ModelTextures.Upload(vram, disc.DirectoryFile(CommonDirectory, -1), relocate: false);
     public static SpriteBank Ability(XenoDisc disc, int ability) => new(disc.DirectoryFile(AbilityDirectory, ability * 2 + 0x20));
     /// <summary>A battle event's choreography (801e7914): asset n of the event directory's resource file loaded at 801f9c38
     /// (801e5198..801e51d0: the directory's file 3, the engine's file 1 of directory 32), unpacked by 80032e88: a sprite bank

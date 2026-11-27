@@ -30,10 +30,11 @@ public partial class TitleLoop
     private void StartDiscTitle()
     {
         bool powerOn = _startupAction == "boot"; _startupAction = "boot";
+        FieldPartySpriteBanks.Retire();
         Campaign = null;
         if (powerOn)
         {
-            var boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1));
+            var boot = new XenoBootProgram(Disc);
             GD.Print($"XENO_BOOT mode={XenoBootProgram.Mode} movie_file={boot.MovieFile} plays={boot.Plays} next_mode={XenoBootProgram.NextMode}");
             // Power-on: the launch splash is followed straight by the movie, with no "Loading…" label between.
             if (boot.Plays) { Boot = boot; _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0, showLoading: false); return; }
@@ -60,7 +61,7 @@ public partial class TitleLoop
     /// +0x231a / +0x2320 (80078044..80078084), here the kernel's initial record.</summary>
     private void EnterDiscFieldMode()
     {
-        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        var disc = Disc;
         ChangeField(XenoNewGame.InitialField(disc), XenoNewGame.InitialEntry(disc));
     }
 
@@ -79,6 +80,7 @@ public partial class TitleLoop
             switch (mode & 0x7f)
             {
                 case 1:
+                    FieldPartySpriteBanks.Retire();
                     if (world.Resume.Field < 0 || world.Resume.Entry < 0) throw new InvalidOperationException("The save record has no resume field.");
                     ChangeField(world.Resume.Field, world.Resume.Entry);
                     break;
@@ -87,6 +89,7 @@ public partial class TitleLoop
                     // resume words (+0x231a the map, +0x231e the entry point, +0x231c the camera word, +0x2320 the mode); a
                     // record saved from the map's menu carries +0x1836, so the arrival resumes at the saved place.
                     if ((world.Resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"fe 83 game mode 3 with resume field {world.Resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+                    DiscSound().LeaveField();   // 80085988: the field mode's end unregisters the common field set
                     ChangeField(world.Resume.Field, world.Resume.Position, new WorldMapArrival(world.Resume.Camera, world.Resume.Entry));
                     break;
                 default:
@@ -109,6 +112,9 @@ public partial class TitleLoop
             var world = Campaign ?? throw new InvalidOperationException("56 left for the world map without a campaign.");
             var resume = world.Resume;
             if ((resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"56 named map {resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+            // 80085988: the field mode's end unregisters the common field set (id 0); a map cutscene registers its own
+            // set (map file b+6), which the driver refuses while one with the same id is registered (80038428, error 15h).
+            DiscSound().LeaveField();
             ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
         }
         catch (Exception error) { FieldFailed("Leaving for the world map failed: " + error.Message); }
@@ -135,7 +141,7 @@ public partial class TitleLoop
         var discs = DiscFieldView.Discs(DiscRoot);
         var opening = MovieView.TitleMovies["opening_movie"];
         bool attract = view.FieldId == TitleField && file == opening.File && !view.State.Control.RecordFrozen;
-        if (!attract) return (discs.Disc(1), file);
+        if (!attract) return (Disc, file);
         bool stars = _titleExtraAmvNext; _titleExtraAmvNext = !stars;
         var (disc, played) = stars ? MovieView.TitleMovies["stars_movie"] : opening;
         string name = stars ? "star_of_tears" : "eldridge";
@@ -165,6 +171,13 @@ public partial class TitleLoop
 
     /// <summary>The load screen returns its result (800594d0): 0 New Game, 2 a save was loaded.</summary>
     public void DiscLoadSelected(int result)
+    {
+        // 801c6388: New Game checks disc word 0; Continue checks the restored record's variable 0xa4.
+        int required = result == 2 ? checked((int)(Campaign ?? throw new InvalidOperationException("Continue restored no campaign.")).Variables.Read(XenoMemoryCard.DiscWord - XenoSaveRecord.Variables, false) + 1) : 1;
+        RequireDisc(required, () => CompleteDiscLoadSelected(result));
+    }
+
+    private void CompleteDiscLoadSelected(int result)
     {
         var view = _discLoadOwner; if (view == null || !IsInstanceValid(view)) return;
         view.Host.ResultByte = result; // 800594d0

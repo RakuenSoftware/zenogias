@@ -147,6 +147,9 @@ public static class BattleArenaSource
             int at = 0x360 + index * 40;
             int kind = BinaryPrimitives.ReadUInt16LittleEndian(config.AsSpan(at + 24));
             if (kind == 0) continue;
+            // 801e7594..801e75a0: the kind word selects a handler from the table at 801e4000 only below 8; a larger word
+            // (arena 20's descriptor 1 holds 1000) skips the descriptor (801e7804).
+            if (kind >= 8) continue;
             int anchorY = BinaryPrimitives.ReadInt32LittleEndian(config.AsSpan(at + 4)), anchorZ = BinaryPrimitives.ReadInt32LittleEndian(config.AsSpan(at + 8));
             double height = -anchorY / 64.0, distance = anchorZ / 64.0;
             ushort W(int word) => BinaryPrimitives.ReadUInt16LittleEndian(config.AsSpan(at + 16 + word * 2));

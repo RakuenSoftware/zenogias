@@ -75,6 +75,20 @@ public sealed class FieldGearRigs
         _vm.Start(rig.Controller, animation);
     }
 
+    /// <summary>801e72cc(matrix, slot, record): an empty controller leaves the caller's whole matrix unwritten
+    /// (801e72e8). A present controller writes the same record frame as <see cref="RecordFrame"/>; a refused lookup
+    /// never manufactures an identity or a previous rig frame.</summary>
+    public bool TryWriteRecordFrame(int slot, int record, ref GteMatrix frame)
+    {
+        if (RecordFrameIfWritten(slot, record) is not { } written) return false;
+        frame = written;
+        return true;
+    }
+
+    /// <summary>The helper's write, or no write. Unlike a return-value-only lookup this preserves the distinction
+    /// between an absent controller and a matrix whose rotation or translation happens to contain zero.</summary>
+    public GteMatrix? RecordFrameIfWritten(int slot, int record) => _slots.ContainsKey(slot) ? RecordFrame(slot, record) : null;
+
     /// <summary>801e72cc(matrix, slot, record): record 0's +0c (the root's drawing matrix), or it composed with record n's +2c
     /// (8004931c). An empty slot leaves the caller's matrix unwritten (801e72e8), which is refused.</summary>
     public GteMatrix RecordFrame(int slot, int record)

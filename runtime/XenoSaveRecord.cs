@@ -129,10 +129,11 @@ public static class XenoSaveRecord
     /// <summary>
     /// A record (names in font codes) as the one campaign: the campaign loader over its fields, then the words it does not
     /// name. <paramref name="installed"/> are the disc's kernel names (a differing name is an entered one). With
-    /// <paramref name="gears"/>, every held Gear is recalculated from its part ids as the card load does (801e4d10 runs
-    /// 801e41c0 / 801e4258 / 801e42ac / 801e433c), then its kept bytes (HP +0x60, fuel +0x38, +0x74, +0x75) are put back.
+    /// <paramref name="gears"/> the record is a card's restored over <paramref name="restoredOver"/> (the record the load
+    /// wrote into, 801cb294), and every one of the 20 Gear records is recalculated as the card load does
+    /// (<see cref="GearEquipmentCatalog.RecalculateCardLoad"/>, 801e4d10), its card bytes kept.
     /// </summary>
-    public static XenoWorld Read(ReadOnlySpan<byte> record, string[] installed, GearEquipmentCatalog? gears = null)
+    public static XenoWorld Read(ReadOnlySpan<byte> record, string[] installed, GearEquipmentCatalog? gears = null, ReadOnlySpan<byte> restoredOver = default)
     {
         if (record.Length < Size) throw new ArgumentException("A save record is 0x2358 bytes.", nameof(record));
         var world = XenoNewGame.Campaign(record);
@@ -159,16 +160,24 @@ public static class XenoSaveRecord
         resume.Field = U16(record, Resume); resume.Camera = U16(record, Resume + 2); resume.Position = U16(record, Resume + 4); resume.Entry = U16(record, Resume + 6); resume.Music = U16(record, Resume + 8);
         // The card load copies record +0x2324 back to the enemy-AI words (801cb2b8).
         for (int word = 0; word < XenoMemoryCard.EnemyWordCount; word++) world.EnemySharedWords[word] = U16(record, XenoMemoryCard.EnemyWords + word * 2);
-        if (gears != null)
-            for (int id = 0; id < XenoNewGame.Characters; id++)
-            {
-                var member = world.Roster.Get(id); var gear = member.Gear;
-                if ((uint)gear.Id >= (uint)world.Gears.Length || !ReferenceEquals(world.Gears[gear.Id], gear)) continue;
-                var hp = gear.Hp; var fuel = gear.Fuel; var attribute74 = gear.Attribute74; var capacity = gear.WeightCapacity;
-                gears.Recalculate(member);
-                gear.Hp = hp; gear.Fuel = fuel; gear.Attribute74 = attribute74; gear.WeightCapacity = capacity;
-            }
+        if (gears != null) CardLoadGears(world, gears, restoredOver);
         return world;
+    }
+
+    /// <summary>801e4d10's Gear loop (801e4dfc..801e4f00) over records 0..19 in order, after the character and ability records
+    /// were stored (801e4d48..801e4df4) and before the rest of the record (names, +0x1648.., +0x1820.., +0x1920..,
+    /// 801e4f08..801e5024). The pilot is 801e9808[id] of the freshly loaded menu program
+    /// (<see cref="GearEquipmentCatalog.PilotMap"/>, unpatched). Entry 15 (Gears 17..19) addresses words at +0x18a4 / +0x18ba,
+    /// past the ability records, which the later copy of +0x1820.. overwrites with the card's bytes: those routines change
+    /// no lasting pilot word.</summary>
+    private static void CardLoadGears(XenoWorld world, GearEquipmentCatalog gears, ReadOnlySpan<byte> restoredOver)
+    {
+        if (restoredOver.Length < Size) throw new ArgumentException("A card load names the record it restored over (801cb294).", nameof(restoredOver));
+        for (int id = 0; id < XenoMemoryCard.Gears; id++)
+        {
+            int before = restoredOver[XenoMemoryCard.GearRecords + id * XenoMemoryCard.GearRecordSize + 0x75], pilot = GearEquipmentCatalog.PilotMap[id];
+            gears.RecalculateCardLoad(world, id, pilot < XenoNewGame.Characters ? world.Roster.Get(pilot) : new CharacterState(-1), before);
+        }
     }
 
     /// <summary>A name in font codes (the inverse of <see cref="XenoNames.Name"/>): two bytes per glyph, zero after.</summary>

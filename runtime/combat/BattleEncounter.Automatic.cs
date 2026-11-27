@@ -28,7 +28,7 @@ public sealed partial class BattleEncounter
                 return new(false,$"80081004: character {actor.Character.Id}'s Ether {choice.Ability} (record {22+choice.Ability}) has no decoded attack record.");
             var paid=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.PayAutomaticEther,actor,Power:technique.Cost));if (!paid.Succeeded) return paid;
             if (choice.Guarded) return CommandResult.Success;
-            int mask=(technique.Descriptor&7)!=0?State.AbilityTargets.Mask:1<<target;
+            int mask=State.AbilityTargets.Scope(State,technique.Descriptor,target);
             if (technique.PrepareAnimation>=0) State.PlayerPlan.Add(new(BattleActionKind.CastPrepare,Animation:technique.PrepareAnimation));
             State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:technique.Record,Animation:technique.Animation,TargetMask:mask));
             queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerTechnique;queue.Requested=checked(queue.Requested+1);return CommandResult.Success;
@@ -40,7 +40,7 @@ public sealed partial class BattleEncounter
         State.FormationCommitted=false;State.PlayerHitMask=1<<target;   // 80080e64 clears 800c3e18; 80087af0 sets it
         if (actor.Mounted) FirstGearInput(actor,target);
         else { if (JoinsTargetRow(actor)) State.PlayerPlan.Add(new(BattleActionKind.Relocate,TargetMask:1<<target)); State.FormationCommitted=true; }
-        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:input.Animation,TargetMask:1<<target));
+        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:input.DamageRecord,Animation:actor.Mounted?GearAnimation(actor,input.DamageRecord,input.Animation,target):input.Animation,TargetMask:1<<target));
         queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return CommandResult.Success;
     }
 }

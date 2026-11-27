@@ -163,6 +163,28 @@ public sealed class FieldWalkSurface
         return 0;
     }
 
+    /// <summary>
+    /// Read-only admission through the existing native crossing routine, before wall sliding: 0 reaches the requested
+    /// point and -1 meets a blocked crossing or its 32-crossing limit. The input body and step are unchanged.
+    /// Grounded crossings use 8007bef4's final-point plane/feet test; airborne crossings use 8007c694.
+    /// A successful <see cref="Step"/> can instead have slid along a wall and does not imply this admission succeeded.
+    /// </summary>
+    public int CheckCrossing(Body body, Fixed3 step, bool ground, bool suspended)
+    {
+        var edge = default(Edge);
+        return Walk(step, body, suspended, ground, false, ref edge, out _, out _);
+    }
+
+    /// <summary>Read-only pre-slide admission: the same ordered probes as <see cref="Step"/>, followed by the
+    /// requested crossing. Returns -1 if a probe or crossing blocks, even when Step could slide and return 0.
+    /// The body and step are unchanged; this does not resolve the final motion or its height.</summary>
+    public int CheckStep(Body body, Fixed3 step, int direction, bool ground, bool suspended)
+    {
+        var edge = default(Edge);
+        if (ProbeBlocked(body, step, direction, ground, suspended, ref edge)) return -1;
+        return Walk(step, body, suspended, ground, false, ref edge, out _, out _);
+    }
+
     /// <summary>8007b6c4(direction, edge, &amp;vector): the step slides along the wall edge. The angle between the walk direction
     /// (0xc00 - direction) and the edge's (-ratan2(dz, dx)) within 0x80 of a right angle stops it; otherwise the step keeps
     /// its x/z length (80099a4c of the step &gt;&gt; 12) along the edge's VectorNormal, pointing the way the walk goes.</summary>
@@ -184,6 +206,18 @@ public sealed class FieldWalkSurface
 
     private Fixed3 Probe(Fixed3 step, int angle) => new(unchecked(step.X + (BattlingMath.Cos(angle) << 6)), step.Y, unchecked(step.Z - (BattlingMath.Sin(angle) << 6)));
 
+    private bool ProbeBlocked(Body body, Fixed3 step, int direction, bool ground, bool suspended, ref Edge edge)
+    {
+        int angle = (short)direction;
+        if (!ground)
+            return Walk(Probe(step, angle & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1
+                || Walk(Probe(step, (angle - 0x100) & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1
+                || Walk(Probe(step, (angle + 0x100) & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1;
+        return Walk(Probe(step, (angle - 0x100) & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1
+            || Walk(Probe(step, (angle + 0x100) & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1
+            || Walk(Probe(step, direction & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1;
+    }
+
     /// <summary>
     /// 8007b814 (in the air, held, carried: +0 &amp; 0x41800, a carrier +0x74, or 800adb98) and 8007bac0 (on the ground): the step
     /// along the walk surface. Probes four units ahead of the step in the direction and 0x100 to each side (8007b814: ahead,
@@ -201,18 +235,14 @@ public sealed class FieldWalkSurface
         Fixed3 vector = step; bool slide;
         if (!ground)
         {
-            slide = Walk(Probe(step, angle & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1
-                || Walk(Probe(step, (angle - 0x100) & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1
-                || Walk(Probe(step, (angle + 0x100) & 0xfff), body, suspended, false, false, ref edge, out _, out _) == -1;
+            slide = ProbeBlocked(body, step, direction, false, suspended, ref edge);
             if (slide) Slide(angle, edge, ref vector);
             if (Walk(vector, body, suspended, false, true, ref edge, out var point, out _) == -1) return -1;
             if ((body.Flags0 & 0x40000) != 0) point.Y = body.Elevation;
             else if (unchecked(point.Y << 16) < body.Position.Y) return -1;
             return Arrive(body, ref step, vector, point.Y);
         }
-        slide = Walk(Probe(step, (angle - 0x100) & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1
-            || Walk(Probe(step, (angle + 0x100) & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1
-            || Walk(Probe(step, direction & 0xfff), body, suspended, true, false, ref edge, out _, out _) == -1;
+        slide = ProbeBlocked(body, step, direction, true, suspended, ref edge);
         if (slide) Slide(angle, edge, ref vector);
         if (Walk(vector, body, suspended, true, true, ref edge, out var at, out uint material) == -1) return -1;
         int feet = (short)(body.Position.Y >> 16);

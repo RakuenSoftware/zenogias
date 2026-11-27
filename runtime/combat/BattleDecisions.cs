@@ -45,9 +45,12 @@ public sealed partial class AttackProfile
     public CommandStep<XenoWorld, CombatCommand>[][][] Records { get; init; } = [];
     /// <summary>Bytes 20h..23h of each original record, published to enemy reaction inputs (retail 80099fb0).</summary>
     public uint[] Descriptors { get; init; } = [];
+    /// <summary>Ether records' +14h cast bonus for the cast roll 80096824 (on-foot status and status-clear records, every
+    /// flag-100h Gear record: 80094310 / 8009c28c); -1 for records without that roll.</summary>
+    public int[] EtherCastBonuses { get; init; } = [];
 }
 
-public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique }
+public enum BattleProgram : byte { None, Turn, EndTurn, Reaction, PlayerApproach, PlayerAttack, PlayerMove, PlayerReturn, PlayerItem, PlayerTechnique, PlayerCombo }
 
 public sealed class BattleActionQueue
 {

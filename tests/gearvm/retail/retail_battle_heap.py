@@ -43,7 +43,7 @@ class Battle:
     def __init__(self, image, field, formation, party, mounted, frames):
         self.image = image; self.frames_wanted = frames
         with XenogearsDisc(image) as d:
-            exe = d.executable(); self.overlay = unpack(d.file(38)); kernel = d.file(d.dirs[16] + 1); self.dirs = d.dirs
+            exe = d.executable(); self.overlay = unpack(d.file(38)); kernel = d.file(d.dirs[16] + 1); self.dirs = d.dirs; self.entries = d.entries
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
         self.ram = ctypes.create_string_buffer(0x200000)
         for mirror in range(4): c.mem_map_ptr(mirror * 0x200000, 0x200000, UC_PROT_ALL, ctypes.addressof(self.ram))
@@ -102,7 +102,11 @@ class Battle:
         def clear_ot_r(m):
             ot, n = self.a(0), self.a(1)
             for i in range(n): m.mem_write(P(ot + 4 * i), struct.pack('<I', 0x00ffffff if i == n - 1 else (ot + 4 * (i + 1)) & 0xffffff))
-        S[0x80028470] = setdir; S[0x800288ec] = fsize; S[0x80028738] = fsize; S[0x800295d8] = read; S[0x80028a60] = ret(); S[0x80028530] = ret(1)
+        S[0x80028470] = setdir; S[0x800288ec] = fsize; S[0x800295d8] = read; S[0x80028a60] = ret(); S[0x80028530] = ret(1)
+        # Raw FAT size and LBA are distinct from the aligned-size query (800288ec). Directory/read stubs bypass the
+        # boot-loaded FAT globals, so every metadata query must use the same owned table.
+        S[0x80028738] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][1] & 0xffffffff)
+        S[0x800289d0] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][0] & 0xffffffff)
         S[0x80029afc] = batch; S[0x800286cc] = ret(0); S[0x80032eb4] = lzss; S[0x8003bca0] = ret()
         S[0x80044ad8] = clear_ot; S[0x80044b70] = clear_ot_r; S[0x80044bd0] = draw_ot
         for a in (0x80044894, 0x800448f8, 0x8004495c, 0x80044764, 0x80044c44, 0x800445d0, 0x80044e9c, 0x80044534, 0x8004b4ac): S[a] = ret()
@@ -196,6 +200,8 @@ class Battle:
     def boot(self):
         """The boot's heap (80019638) and its locked text blocks (80019774..80019838), then New Game's record (8001b970)."""
         c = self.cpu
+        # 80019660 -> 80028230 -> 800282ec: source boot establishes a0 (including the double-speed bit) before reads.
+        self.call(0x8002a428, 0xa0)
         c.reg_write(UC_MIPS_REG_A0, 0x80065b0c); c.reg_write(UC_MIPS_REG_A1, 0x6300); c.reg_write(UC_MIPS_REG_RA, RET); c.emu_start(0x80038ec0, RET, count=1000)
         self.call(0x80031a68, HEAP_BOOT, HEAP_TOP)
         self.call(0x80028470, 0, 1)

@@ -52,7 +52,14 @@ public sealed partial class XenoFieldHost
         return (actor, anchor);
     }
 
+    private int RigRecordCount(int slot)
+    {
+        foreach (var entry in GearRigs.Slots) if (entry.Slot == slot) return entry.Controller.Skeleton.Count;
+        return 0;
+    }
+
     public Xeno.Field.GteMatrix RigRecordFrame(int slot, int record) => GearRigs.RecordFrame(slot, record);
+    public Xeno.Field.GteMatrix? RigRecordFrameIfWritten(int slot, int record) => GearRigs.RecordFrameIfWritten(slot, record);
 
     /// <summary>The bound slots for reports: slot, actor, controller.</summary>
     public IEnumerable<(int Slot, int Actor, GearController Controller)> RigSlots => GearRigs.Slots;
@@ -86,8 +93,20 @@ public sealed partial class XenoFieldHost
                 if (_onRigRecords.Remove(actor) && Scene.ParentActor(id, "") != Error.Ok) throw new InvalidOperationException($"Field actor {actor} cannot return to the field from its rig record.");
                 _rigRecordsPending.Remove(actor); continue;
             }
+            // The engine needs an attachment only for a model that will draw. Native sprites bypass the model
+            // transform pass (80074ad0); hidden models are rejected at 80075040 after the native matrix lookup.
+            // Defer that presentation binding rather than resolving unused (possibly out-of-range) hidden records.
+            // Keep it pending so showing the model retries the strict anchor lookup with the current rig.
+            if (Interpreter is { } vm && (vm.Entities[actor].ObjectFlags & 0x60) != 0) continue;
             int slot = record >> 12;
             if (!GearRigs.Has(slot)) { Report($"rigrecord{actor}", $"rig_record actor={actor} record={record:x4} reason=\"its rig slot {slot} is empty (801e72cc leaves the matrix unwritten)\""); continue; }
+            // 801e72cc (801e72f0..801e7314) has no bound check: record n composes the skeleton's base (+4) + n * 7ch + 2ch, so
+            // a record past the rig's count reads the bytes after its records (a field that rebinds the slot to a smaller rig
+            // while the actors that named the larger one's records are still shown, until the script switches them off).
+            // That matrix is not modelled: the actor waits (undrawn) for a rig with that record and is reported.
+            int count = RigRecordCount(slot);
+            if ((record & 0xfff) >= count)
+            { Report($"rigrecord{actor}", $"rig_record actor={actor} record={record:x4} reason=\"slot {slot}'s rig has {count} records (801e72cc reads past them)\""); continue; }
             var (parent, anchor) = RigRecordAnchor(slot, record & 0xfff);
             var placed = Scene.ParentActor(id, parent, anchor);
             if (placed != Error.Ok) throw new InvalidOperationException($"Field actor {actor}: the engine cannot draw it on rig record {record:x4} ({placed}).");

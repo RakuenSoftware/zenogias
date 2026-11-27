@@ -37,6 +37,11 @@
   "flow": "return",
   "note": "800a18b8: depth (+0x12c bits 6..8) > 0 pops +0x78[depth-1]; else ends the slot like 00"
  },
+ "12": {
+  "length": 9,
+  "flow": "next",
+  "note": "80093200: same gate as 98 minus the movie check, then the 98 handler 800932d0 (field +1, entry +3; adds 5 at 800933d8), then 800acdec(0) / 800acdec(2) relative to the advanced PC (transition mode +5 -> 800b0048, ticks +7 -> 800afd14) and +4 at 800932b8: 9 bytes"
+ },
  "31": {
   "length": 5,
   "flow": "branch",
@@ -268,5 +273,29 @@
   "length": 4,
   "flow": "next",
   "note": "8008f5e4: operand 800acdec ex+1; adds 3 after the fe byte (8008f628) or undoes the fe advance (8008f640); yields"
+ },
+ "c9": {
+  "length": 4,
+  "flow": "branch",
+  "target": 2,
+  "note": "80095734: all four NCLIP tests pass -> PC+4 (80095868); outside -> PC=u16 at +2 (80095874..80095890), run budget +1"
+ },
+ "cb": {
+  "length": 4,
+  "flow": "branch",
+  "target": 2,
+  "note": "800958c0: height band then four NCLIP tests; inside -> PC+4, outside -> PC=u16 at +2; run budget +1 on the skip"
+ },
+ "0a": {
+  "length": 4,
+  "flow": "call",
+  "target": 2,
+  "note": "8009533c: inside quad with stack space pushes PC+4 and calls u16 at +2; outside or full stack -> PC+4"
+ },
+ "cc": {
+  "length": 4,
+  "flow": "call",
+  "target": 2,
+  "note": "80095520: height band then quad test; inside with stack space pushes PC+4 and calls u16 at +2; outside or full stack -> PC+4"
  }
 }

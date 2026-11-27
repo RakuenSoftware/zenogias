@@ -8,10 +8,8 @@ namespace Xeno.Battle;
 /// 800b8854, 800ba4e0, 800be664: both 0); an event Gear action opens it too (800aa3d4..800aa3e0) and its 02/03 close it
 /// (800ab1d8). 800bf6f8 (the Gear's 02/03 with +35, 2f, 3a) and the driver's state 0ah (800ba2d4) wait on it: pending =
 /// 80059464 - (800d2d68 != 0), the hit display's task being the one counted task that may stay.
-/// A task marked in an earlier window that is freed in a later one counts the later window down in retail (the mark is
-/// never cleared by a window); retail's driver only ends a window through its return (state 0ah, which waits until nothing
-/// is pending) or the press end 800b8da4, so no marked task outlives its window there. Here a press's tasks may outlive
-/// it, and their frees are not taken from the next window: a mark counts down only the window that made it.
+/// A counted object's mark survives closing/reopening the driver. Its later free decrements the current counter,
+/// including wrapping below zero after a reset (8001ce04..8001ce28); window numbers are diagnostic metadata only.
 /// </summary>
 public sealed partial class BattleEffectVm
 {
@@ -19,6 +17,8 @@ public sealed partial class BattleEffectVm
     public bool CountTasks;
     /// <summary>80059464: counted tasks allocated and not yet freed.</summary>
     public int CountedTasks;
+    /// <summary>800bf720: only the total object may remain in the raw kernel count.</summary>
+    public int PendingTasks => unchecked(CountedTasks - (Objects is { HoldsAllowedTask: true } ? 1 : 0));
     private int _countWindow;
     /// <summary>The open count window's number (0 while closed), for other kernel objects the window counts (the hit display's).</summary>
     public int CountWindow => CountTasks ? _countWindow : 0;
@@ -32,7 +32,7 @@ public sealed partial class BattleEffectVm
     /// marked and counted while the window is open.</summary>
     public void Add(BattleEffectTask task)
     {
-        if (CountTasks) { task.Counted = true; task.CountWindow = _countWindow; CountedTasks++; }
+        if (CountTasks) { task.Counted = true; task.CountWindow = _countWindow; CountedTasks = unchecked(CountedTasks + 1); }
         task.Serial = NextSerial();
         Tasks.Add(task);
     }
@@ -42,6 +42,6 @@ public sealed partial class BattleEffectVm
     {
         if (!task.Counted) return;
         task.Counted = false;
-        if (task.CountWindow == _countWindow) CountedTasks--;
+        CountedTasks = unchecked(CountedTasks - 1);
     }
 }

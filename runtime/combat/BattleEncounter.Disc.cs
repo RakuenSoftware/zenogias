@@ -35,7 +35,9 @@ public sealed partial class BattleEncounter
     public static BattleEncounter FromDisc(XenoWorld world,XenoDisc disc,int field,byte[] encounters,int formation,CommandExecutor<XenoWorld,CombatCommand>? commands=null)
     {
         var row=BattleArenaSource.Formation(encounters,formation);var source=new BattleFormation(row);
-        using var document=BattleEncounterSource.Build(disc,field,encounters,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0));
+        // The entry's piece buffer the battle start laid out (null: none), which the loader's bank copies read past a short bank.
+        var entry=world.EntryCapture;world.EntryCapture=null;
+        using var document=BattleEncounterSource.Build(disc,field,encounters,formation,LiveFighters(world,(source.Flags&BattleEncounterSource.EscortFlag)!=0),entry==null?null:entry.Byte);
         var script=new EnemyAiScript(disc.DirectoryFile(BattleSource.EnemyDirectory,source.EnemySet*2));
         var encounter=new BattleEncounter(world,document.RootElement,commands??new(new XenogearsCombatRules()),script);
         if (DiscEvent(disc,source) is { } battleEvent) encounter.InstallEvent(battleEvent.Program,battleEvent.Messages);

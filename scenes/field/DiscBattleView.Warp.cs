@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Xeno.Battle;
 using Xeno.Field;
+using Wol.Engine.Ui;
 
 namespace Xeno;
 
@@ -17,9 +18,9 @@ namespace Xeno;
 /// </summary>
 public partial class DiscBattleView
 {
-    private BattleScreenPolygonLayer? _warpLayer;
+    private ScreenPolygonCanvas? _warpLayer;
     private ImageTexture? _warpTexture;
-    private List<BattleScreenPolygonLayer.Polygon>? _warpShown;
+    private List<CanvasPolygon>? _warpShown;
     /// <summary>Warp frames drawn (reports).</summary>
     public int WarpFramesDrawn { get; private set; }
 
@@ -32,18 +33,18 @@ public partial class DiscBattleView
         if (_warpLayer == null)
         {
             if (Field.DialogueLayer == null) Field.CreateScreenLayer();
-            _warpLayer = new BattleScreenPolygonLayer(); _warpLayer.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
+            _warpLayer = new ScreenPolygonCanvas(); _warpLayer.SetAnchorsAndOffsetsPreset(Control.LayoutPreset.FullRect);
             Field.DialogueLayer!.AddChild(_warpLayer);
         }
         Field.DialogueLayer!.MoveChild(_warpLayer, -1); _warpLayer.Visible = true;
-        var black = new BattleScreenPolygonLayer.Polygon(null, [new(0, 0), new(320, 0), new(0, 224), new(320, 224)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [Colors.Black, Colors.Black, Colors.Black, Colors.Black]);
+        var black = new CanvasPolygon(null, [new(0, 0), new(320, 0), new(0, 224), new(320, 224)], [Vector2.Zero, Vector2.Zero, Vector2.Zero, Vector2.Zero], [Colors.Black, Colors.Black, Colors.Black, Colors.Black]);
         if (looping)
         {
             if (WarpFramesDrawn == 0) GD.Print($"XENO_BATTLE_WARP start frame={Engine.GetProcessFrames()}");
             _warpShown = [black, .. WarpPolygons(warp)]; WarpFramesDrawn++;
         }
         else if (vm.ScreenWarp == null) _warpShown = [black];
-        _warpLayer.Show(_warpShown ?? [black]);
+        if (_warpLayer.Show(_warpShown ?? [black], new Vector2(320, 224)) != Error.Ok) throw new InvalidOperationException("The engine screen canvas refused the warp polygons.");
         if (Pictures.Flush() != Error.Ok) throw new InvalidOperationException("The battle's VRAM pictures cannot be decoded again.");
     }
 
@@ -53,7 +54,7 @@ public partial class DiscBattleView
         if (_warpLayer is { Visible: true }) { _warpLayer.Visible = false; _warpShown = null; GD.Print($"XENO_BATTLE_WARP end frames={WarpFramesDrawn}"); }
     }
 
-    private List<BattleScreenPolygonLayer.Polygon> WarpPolygons(BattleScreenWarp warp)
+    private List<CanvasPolygon> WarpPolygons(BattleScreenWarp warp)
     {
         // The frame copy: VRAM (2c0h, 100h, 320, 224), 15-bit words as the GPU samples them (a zero word transparent).
         var vram = Pictures.Words; var pixels = new byte[320 * 224 * 4];
@@ -66,7 +67,7 @@ public partial class DiscBattleView
         using var image = Image.CreateFromData(320, 224, false, Image.Format.Rgba8, pixels);
         if (_warpTexture == null) _warpTexture = ImageTexture.CreateFromImage(image); else _warpTexture.Update(image);
         var (matrix, triangles) = warp.Draw();
-        var sorted = new List<(int Entry, int Order, BattleScreenPolygonLayer.Polygon Polygon)>(triangles.Count);
+        var sorted = new List<(int Entry, int Order, CanvasPolygon Polygon)>(triangles.Count);
         for (int n = 0; n < triangles.Count; n++)
         {
             var t = triangles[n]; var corners = new Vector2[3]; var uv = new Vector2[3]; var colours = new Color[3];

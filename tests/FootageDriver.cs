@@ -145,7 +145,7 @@ public partial class FootageDriver : Node
                     else if (auto && battle && IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"FOOTAGE battle_player tick={tick} {line}")); battleOf = encounter; }
-                        want = battlePlayer.Step(encounter) ?? "";
+                        want = battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction) ?? "";
                     }
                     else if (auto && battle) { confirmAge++; if (confirmAge % 12 < 2) want = "ui_accept"; }
                 }
@@ -241,7 +241,7 @@ public partial class FootageDriver : Node
         RenderingServer.RenderingInfo.PipelineCompilationsSpecialization,
     }.Select(info => (long)RenderingServer.GetRenderingInfo(info)).ToArray();
 
-    private static void Press(string action, bool pressed) { foreach (var part in action.Split('+')) Input.ParseInputEvent(new InputEventAction { Action = part, Pressed = pressed }); }
+    private static void Press(string action, bool pressed) { RouteBattlePlayer.PressInput(action,pressed); }
 
     /// <summary>--pages: once per field frame, each window in use whose shown text (not empty) has not changed for eight frames
     /// is captured once.</summary>

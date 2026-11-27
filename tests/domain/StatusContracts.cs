@@ -42,7 +42,8 @@ internal static class StatusContracts
                         case "status8e":actor.Status8e=value;break;case "stop_ticks":actor.StopTicks=value;break;
                         case "commands_enabled":actor.CommandsEnabled=value;break;case "entity_flags":actor.EntityFlags=value;break;
                         case "hp":actor.Hp=value;break;case "agility":actor.Agility=value;break;case "ap_per_turn":actor.ApPerTurn=value;break;
-                        case "action_modifier":battle[slot].ActionModifier=value;break;
+                        // The fixtures' action modifier is byte 27h of record 0 (800d2caa = 0) of the slot's banks.
+                        case "action_modifier":if(slot<3){battle.RecordDelays[slot*BattleState.FootRecords]=battle.RecordDelays[3*BattleState.FootRecords+slot*BattleState.GearRecords]=(short)value;}break;
                     }
                 }
             }

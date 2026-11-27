@@ -59,7 +59,8 @@ internal static class BattleClosingContracts
         }
         {   // Battles without an event only publish the result byte.
             foreach(var (phase,exit) in new[]{(BattlePhase.Victory,0),(BattlePhase.Defeat,1),(BattlePhase.Escaped,2)})
-            { var battle=Begin(phase,false);Require(BattleEncounter.AdvanceClosing(battle) && battle.Rewards.ExitMode==exit,"plain "+phase);cases++; }
+            { var battle=Begin(phase,false);Require(BattleEncounter.AdvanceClosing(battle) && battle.Rewards.ExitMode==exit,"plain "+phase);
+              Require((int)BattleEncounter.SelectEndAnimation(battle)==(phase==BattlePhase.Defeat?1:exit),"plain end animation "+phase);cases++; }
         }
         Console.WriteLine($"XENO_BATTLE_CLOSING_CONTRACTS_PASS cases={cases} halted_event_stays_out_of_combat=1 closing_run=1 scripted_defeat_result=3 event_end_cancels_awards=1 escape_result=2");
     }

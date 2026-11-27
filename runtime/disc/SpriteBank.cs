@@ -52,27 +52,34 @@ public sealed class SpriteFrame
 /// </summary>
 public sealed partial class SpriteBank
 {
-    public byte[] Data { get; }
-    public int AnimationTable { get; }
-    public int FrameTable { get; }
-    public int PaletteTable { get; }
-    public int AnimationCount { get; }
-    public int FrameCount { get; }
+    public byte[] Data { get; private set; } = null!;
+    public int AnimationTable { get; private set; }
+    public int FrameTable { get; private set; }
+    public int PaletteTable { get; private set; }
+    public int AnimationCount { get; private set; }
+    public int FrameCount { get; private set; }
     /// <summary>Frame table bit 0x8000: pieces are rectangles of pictures already in VRAM.</summary>
-    public bool SheetPictures { get; }
-    public byte[] FrameAliases { get; }
-    public int PaletteCount { get; }
-    public int PaletteVariants { get; }
+    public bool SheetPictures { get; private set; }
+    public byte[] FrameAliases { get; private set; } = [];
+    public int PaletteCount { get; private set; }
+    public int PaletteVariants { get; private set; }
 
-    public SpriteBank(byte[] data)
+    public SpriteBank(byte[] data) => Reload(data);
+
+    /// <summary>Decode replacement bytes in the same native sprite-buffer owner. Existing references to this set remain valid.</summary>
+    public void Reload(byte[] data)
     {
         Data = data ?? throw new ArgumentNullException(nameof(data));
         if (data.Length < 16) throw new InvalidDataException("Sprite bank is shorter than its header.");
         uint count = U32(0);
         if (count < 3 || count > 64) throw new InvalidDataException($"Invalid sprite bank section count {count}.");
         AnimationTable = (int)U32(4); FrameTable = (int)U32(8); PaletteTable = (int)U32(12);
-        foreach (int offset in new[] { AnimationTable, FrameTable, PaletteTable })
+        // 80022258..80022290 add each section offset to the bank base without a check. A bank without palettes stores 0
+        // for that section (directory 14's ability 221: sections 1c, 3320, 0): its palette words are then the bank's own
+        // first words, as in retail.
+        foreach (int offset in new[] { AnimationTable, FrameTable })
             if (offset < 16 || offset + 4 > data.Length) throw new InvalidDataException($"Sprite bank section offset 0x{offset:x} is outside the bank (0x{data.Length:x} bytes).");
+        if (PaletteTable != 0 && PaletteTable < 16 || PaletteTable + 4 > data.Length) throw new InvalidDataException($"Sprite bank palette section offset 0x{PaletteTable:x} is outside the bank (0x{data.Length:x} bytes).");
         AnimationCount = U16(AnimationTable) & 63;
         int firstHeader = AnimationCount == 0 ? 2 : int.MaxValue;
         for (int index = 0; index < AnimationCount; index++) firstHeader = Math.Min(firstHeader, U16(AnimationTable + 2 + index * 2));
@@ -90,24 +97,62 @@ public sealed partial class SpriteBank
     public sbyte S8(int at) => (sbyte)U8(at);
     private InvalidDataException Outside(int at, int size) => new($"Sprite bank read of {size} bytes at 0x{at:x} is outside the bank (0x{Data.Length:x} bytes).");
 
-    /// <summary>Offset of animation <paramref name="animation"/>'s header.</summary>
+    /// <summary>800245d8 reads the raw table word, including entries beyond the declared enumeration count
+    /// (field material 0x200000 requests animation 6 on sets declaring only 5). Reads remain bounded by this bank.</summary>
     public int AnimationHeader(int animation)
     {
-        if ((uint)animation >= (uint)AnimationCount) throw new ArgumentOutOfRangeException(nameof(animation), $"Sprite animation {animation} is outside the bank's {AnimationCount}.");
-        return AnimationTable + U16(AnimationTable + 2 + animation * 2);
+        if (animation < 0) throw new ArgumentOutOfRangeException(nameof(animation));
+        long entry = (long)AnimationTable + 2 + (long)animation * 2;
+        if (entry > Data.Length - 2) throw new InvalidDataException($"Sprite animation table entry {animation} is outside the bank (0x{Data.Length:x} bytes).");
+        int header = AnimationTable + U16((int)entry);
+        if (header > Data.Length - 6) throw Outside(header, 6);
+        return header;
     }
 
+    /// <summary>The bytes that follow this bank where it is loaded (the rest of its field section after the member), which
+    /// a palette read past the bank's end continues into; empty for a bank loaded on its own.</summary>
+    public ReadOnlyMemory<byte> Following { get; init; }
+
     /// <summary>Colour <paramref name="index"/> of palette <paramref name="palette"/> in variant <paramref name="variant"/> (a variant is PaletteCount palettes further).</summary>
-    public ushort Color(int palette, int variant, int index) => U16(PaletteTable + 4 + (palette + variant * PaletteCount) * 32 + index * 2);
+    public ushort Color(int palette, int variant, int index)
+    {
+        if (palette < 0 || variant < 0 || index < 0) throw new ArgumentOutOfRangeException(nameof(variant));
+        return PaletteWord(PaletteTable + 4 + ((long)palette + (long)variant * PaletteCount) * 32 + index * 2);
+    }
 
     /// <summary>The palette words of <paramref name="variant"/> as the draw uploads them (8001dbb4..8001dc10: PaletteCount
-    /// x 16 words from table + 4 + variant x PaletteCount x 32 bytes).</summary>
+    /// x 16 words from table + 4 + variant x PaletteCount x 32 bytes). The draw never reads the declared variant count
+    /// (table + 2): field 236's third bank declares none beyond 0 and is drawn with variant 1, whose words run past the
+    /// bank (<see cref="PaletteWord"/>).</summary>
     public ushort[] PaletteWords(int variant)
     {
-        if (variant < 0 || variant > PaletteVariants) throw new InvalidDataException($"Sprite palette variant {variant} is outside the bank's {PaletteVariants}.");
+        if (variant < 0) throw new ArgumentOutOfRangeException(nameof(variant));
         var words = new ushort[PaletteCount * 16];
-        for (int index = 0; index < words.Length; index++) words[index] = U16(PaletteTable + 4 + (variant * PaletteCount * 16 + index) * 2);
+        for (int index = 0; index < words.Length; index++) words[index] = PaletteWord(PaletteTable + 4 + ((long)variant * PaletteCount * 16 + index) * 2);
         return words;
+    }
+
+    /// <summary>A palette word at bank offset <paramref name="at"/>, read as the console reads memory: past the bank's end
+    /// it continues into <see cref="Following"/>. Past that lies whatever the heap holds after the section's allocation
+    /// (80031bdc), which the disc does not define; those bytes read as 0 (transparent black).</summary>
+    private ushort PaletteWord(long at)
+    {
+        if (at < 0) throw Outside((int)Math.Min(at, int.MaxValue), 2);
+        int low = PaletteByte(at), high = PaletteByte(at + 1);
+        return (ushort)(low | high << 8);
+    }
+
+    /// <summary>A byte at bank offset <paramref name="at"/> as the console reads memory where the bank is loaded: past the
+    /// bank's end it continues into <see cref="Following"/>, and past that the heap's undefined bytes read as 0.</summary>
+    public byte LoadedByte(long at) => at >= 0 ? PaletteByte(at) : throw Outside((int)Math.Max(at, int.MinValue), 1);
+    /// <summary>A halfword as <see cref="LoadedByte"/> reads it.</summary>
+    public ushort LoadedU16(long at) => (ushort)(LoadedByte(at) | LoadedByte(at + 1) << 8);
+
+    private byte PaletteByte(long at)
+    {
+        if (at < Data.Length) return Data[at];
+        long following = at - Data.Length;
+        return following < Following.Length ? Following.Span[(int)following] : (byte)0;
     }
 
     /// <summary>Colour <paramref name="index"/> of palette <paramref name="palette"/>: from VRAM where the sheet says the
@@ -130,7 +175,7 @@ public sealed partial class SpriteBank
         var none = new (int, int, int)[8];
         if (number == 0) return new() { Number = 0, Left = 0, Top = 0, Image = new RgbaImage(1, 1), Pieces = [], Subgroups = none };
         if (number < 1 || number > FrameCount) throw new InvalidDataException($"Sprite frame {number} is outside the bank's {FrameCount} frames.");
-        if (variant < 0 || variant > PaletteVariants) throw new InvalidDataException($"Sprite palette variant {variant} is outside the bank's {PaletteVariants}.");
+        if (variant < 0) throw new ArgumentOutOfRangeException(nameof(variant));
         if (SheetPictures && sheet == null) throw new InvalidDataException("This sprite bank's pictures are already in VRAM: its field VRAM and bank origin are required.");
         int frames = FrameTable, data = frames + U16(frames + number * 2);
         int header = U8(data), count = header & 63;
@@ -273,9 +318,8 @@ public sealed partial class SpriteBank
         }
         else
         {
-            tx = (sheet.Origin.X + (format & 14) * 32) & ~63; ty = sheet.Origin.Y & ~255;
-            // 8001d934..8001d97c wrap the page to x & 0x3ff; a sheet there comes from the actor's page table.
-            if (tx >= 1024) throw new InvalidDataException($"Sprite sheet page {(format & 14) >> 1} lies past VRAM x=1024 and its actor page table is not known.");
+            // 8001d934..8001d97c: without an actor page table the origin plus page offset wraps to ten VRAM X bits.
+            tx = ((sheet.Origin.X + (format & 14) * 32) & 0x3ff) & ~63; ty = sheet.Origin.Y & ~255;
             u = (u + ((sheet.Origin.X & 63) >> (depth == 1 ? 1 : 2))) & 255; v = (v + (sheet.Origin.Y & 255)) & 255;
             color = Colors(flags & 15, variant, sheet, reads, depth == 1 ? 256 : 16);
         }

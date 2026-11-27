@@ -26,18 +26,18 @@ for a in "$@"; do
   esac
 done
 [ -n "$DISC" ] && [ -n "$OUT" ] || { echo "usage: $0 --disc-root=DIR OUTDIR [VALIDATION_BUILD]" >&2; exit 2; }
-[ -x "$BUILD/Xeno.x86_64" ] && [ -f "$BUILD/override.cfg" ] || { echo "check_export_linux: no validation build at $BUILD" >&2; exit 2; }
+[ -x "$BUILD/ProjectZenogias.x86_64" ] && [ -f "$BUILD/override.cfg" ] || { echo "check_export_linux: no validation build at $BUILD" >&2; exit 2; }
 mkdir -p "$OUT/shots" "$OUT/captures" "$OUT/saves" "$OUT/empty" "$OUT/userdata" "$OUT/mesa"
 rm -rf "$OUT"/shots/*.png "$OUT"/captures/*.png "$OUT"/userdata "$OUT"/mesa "$OUT"/saves; mkdir -p "$OUT"/userdata "$OUT"/mesa "$OUT"/saves
 
 SHIPPED=$(dirname "$BUILD")/$(basename "$BUILD" -validation)
-[ -x "$SHIPPED/Xeno.x86_64" ] || { echo "check_export_linux: no shipped build at $SHIPPED" >&2; exit 2; }
+[ -x "$SHIPPED/ProjectZenogias.x86_64" ] || { echo "check_export_linux: no shipped build at $SHIPPED" >&2; exit 2; }
 # 1. The shipped build's first frames (screenshots stall the compositor, so this launch is not timed).
 cd "$SHIPPED"
 XDG_DATA_HOME=$OUT/userdata MESA_SHADER_CACHE_DIR=$OUT/mesa timeout -s KILL 30 \
   gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- bash -c '
     OUT=$1; DISC=$2; t0=$(date +%s%N)
-    timeout -s INT 4 ./Xeno.x86_64 -- --disc-root="$DISC" > "$OUT/splash-game.log" 2>&1 &
+    timeout -s INT 4 ./ProjectZenogias.x86_64 -- --disc-root="$DISC" > "$OUT/splash-game.log" 2>&1 &
     for i in $(seq 3 50); do
       while [ $(( ($(date +%s%N) - t0) / 1000000 )) -lt $((i * 50)) ]; do sleep 0.005; done
       gamescopectl screenshot "$OUT/shots/t$(printf %04d $((i * 50))).png" >> "$OUT/shots.log" 2>&1 &
@@ -47,7 +47,7 @@ XDG_DATA_HOME=$OUT/userdata MESA_SHADER_CACHE_DIR=$OUT/mesa timeout -s KILL 30 \
 cd "$BUILD"
 XDG_DATA_HOME=$OUT/userdata MESA_SHADER_CACHE_DIR=$OUT/mesa timeout -s KILL 900 \
   gamescope --backend headless --expose-wayland -w 1280 -h 720 -W 1280 -H 720 -- \
-    ./Xeno.x86_64 -- --boot --launch-scene=res://scenes/startup.tscn --disc-root="$DISC" \
+    ./ProjectZenogias.x86_64 -- --boot --launch-scene=res://scenes/startup.tscn --disc-root="$DISC" \
       --assets-root="$OUT/empty" --save-root="$OUT/saves" --capture-prefix="$OUT/captures/boot" > "$OUT/game.log" 2>&1
 
 python3 -I - "$OUT" "$ROOT/assets/branding/wol_splash.png" <<'EOF'

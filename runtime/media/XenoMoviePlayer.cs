@@ -62,8 +62,10 @@ public partial class XenoMoviePlayer : Node
     public void Stop()
     {
         if (_stream != null) CdVolume?.RampCdVolume(0, 0);
-        _stream = null; _frames.Clear(); _playback = null;
-        if (_player != null) { _player.Stop(); _player.QueueFree(); _player = null; }
+        _stream = null; _frames.Clear();
+        _player?.Stop();
+        _playback?.Dispose(); _playback = null;
+        if (_player != null) { _player.QueueFree(); _player = null; }
     }
 
     public override void _Process(double delta)

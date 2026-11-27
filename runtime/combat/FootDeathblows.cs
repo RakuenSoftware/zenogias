@@ -72,4 +72,4 @@ public sealed class FootDeathblowPatterns
 }
 
 /// <summary>An on-foot Deathblow row's record and drawing; a row whose drawing does not convert is installed as unavailable.</summary>
-public readonly record struct BattleFootDeathblow(int DamageRecord,int Animation,bool Installed);
+public readonly record struct BattleFootDeathblow(int DamageRecord,int Animation,bool Installed,int ComboCost=-1);

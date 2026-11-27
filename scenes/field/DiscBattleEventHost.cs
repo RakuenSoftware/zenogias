@@ -247,7 +247,14 @@ public sealed class DiscBattleEventHost : IBattleEventHost
         if (!gearBody && _scene.AimActor(Actor(attacker), new(ActorAimKind.Actor, Target: Actor(target))) != Error.Ok) throw new InvalidOperationException($"Battle event attacker {attacker} cannot face {target} (801e9894).");
         Play(attacker, animation, target, "SpriteAttack");
     }
-    public void AbilityCast(int caster, int target, int ability) => throw Missing($"801e9700/801e9760 (ability {ability} cast by participant {caster})");
+    /// <summary>801e9700(caster, ability) + 801e9760(caster, target): the scripted cast on the battle playback; both routines
+    /// draw frames inside themselves, so the event holds (<see cref="Holding"/>) until the cast's counted tasks ended.</summary>
+    public void AbilityCast(int caster, int target, int ability)
+    {
+        Actor(caster);
+        _playback.StartEventCast(caster, ability);
+        Calls.Add($"AbilityCast caster={caster} target={target} ability={ability}");
+    }
     /// <summary>Event ops 42 / 43: 8007ff14(0), the Gear turn setup of slot 0 (its latch, command panel and fuel line,
     /// work2 +adh / +c7h set), and 800800e8(0), which clears the flags again; the cockpit is the battle HUD's
     /// (<see cref="BattleState.EventCockpit"/>).</summary>
@@ -269,6 +276,7 @@ public sealed class DiscBattleEventHost : IBattleEventHost
     {
         get
         {
+            if (_playback.EventCastRunning) return true;
             if (!_voice) return false;
             if (_sound.VoicePlaying) return true;
             _sound.EndVoice(); _voice = false; return false;

@@ -45,11 +45,14 @@ public sealed partial class BattlePlayback
     }
 
     /// <summary>800bb350(slot): unless the slot has one, the record of its Gear body in the sprite table 800ccb3c (place, slot
-    /// bits, scale); the Gear interpreter moves it (<see cref="ReadBodies"/>).</summary>
+    /// bits, scale, speed scale); the Gear interpreter moves it (<see cref="ReadBodies"/>). 800bb460 stores the resident speed
+    /// scale 800591a8 in +82 and 800bb490..800bb4a0 stores 2000h there again; effect children inherit +82 (80023e98..80023ea0), and
+    /// their velocities (a6, a3), speed (a0) and gravity (sub 34) scale by it, so a body without it gives every particle a
+    /// Gear's ability spawns no motion (a falling particle's 87 then waits for the ground forever).</summary>
     private BattleEffectTask GearBody(int slot)
     {
         if (Bodies[slot] is { } held) return held;
-        var body = new BattleEffectTask { Name = $"gear slot {slot}" }; body.Initialize(); body.Slot = slot; body.Set16(0x2c, 0x1000);
+        var body = new BattleEffectTask { Name = $"gear slot {slot}" }; body.Initialize(); body.Slot = slot; body.Set16(0x2c, 0x1000); body.Set16(0x82, 0x2000);
         return Bodies[slot] = body;
     }
 

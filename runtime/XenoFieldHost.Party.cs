@@ -18,9 +18,7 @@ public sealed partial class XenoFieldHost
     public void LeaveParty(int slot)
     {
         if (!World.LeaveParty(World.PartyIdentity(slot))) throw new InvalidOperationException($"fe 19: party slot {slot} has no member to leave.");
-        var drawings = Field.PartyDrawings;
-        for (int index = slot; index < 2; index++) drawings[index] = drawings[index + 1];
-        drawings[2] = 0xff;
+        Field.PartySpriteBanks.RemoveSlot(slot, PartyBankReplaced);
     }
     /// <summary>fe 4e: the actor's file (fe 4a / fe 4b) is dropped.</summary>
     public void FreeActorFile(int actor) { _actorFiles.Remove(actor); BoundActorFiles.Remove(actor); AlternateSet(actor); }
@@ -29,7 +27,11 @@ public sealed partial class XenoFieldHost
         : World.Roster.Get(character).Gear.Id & 0xff;
     /// <summary>The disc reads synchronously; the slot's drawing (8006fabc) is the file the sprite owner draws it from.</summary>
     public void ReadPartyDrawing(int slot, int drawing) => Field.PartyDrawings[slot] = drawing;
-    public void BindPartyDrawing(int slot) { }
+    public void BindPartyDrawing(int slot)
+    {
+        // 8008b894 decodes the newly read file into this slot's fixed buffer, even when the drawing number repeats.
+        LoadPartyBank(slot, Field.PartyDrawings[slot]);
+    }
     /// <summary>The re-created actor stands at its object's placement on walk layer 0.</summary>
     public void RecreateActor(int actor)
     {

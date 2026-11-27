@@ -32,6 +32,13 @@ public sealed partial class WorldMapYggdrasil
 
     /// <summary>The field each sequence names and, for mode 4, the first seven waypoints (the table goes on; state 0x30 reads
     /// whatever entry +0x7c reaches).</summary>
+    /// <summary>The fields the arrival-mode-4 sail (800901d0: field 0x120 entry 6) and the mode-5 dive (80090580..800905b4: field 0x1f0 entry 0)
+    /// leave to: exits the map can take, named before it runs.</summary>
+    public static System.Collections.Generic.IEnumerable<(int Field, int Entry)> SeaDestinations(WorldMapPackage map)
+    {
+        foreach (int mode in new[] { 4, 5 }) { var departure = SeaDeparture(map, mode); yield return (departure.Field, departure.Entry); }
+    }
+
     private static WorldMapDeparture SeaDeparture(WorldMapPackage map, int mode)
     {
         var program = map.Program;

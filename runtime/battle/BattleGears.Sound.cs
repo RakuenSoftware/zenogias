@@ -33,11 +33,23 @@ public sealed partial class BattleGears
             1 => Entry(Rigs[controller.Slot]?.TableEnd, 1),
             2 => controller.Bundle is GearBundle bundle && bundle.Drawing.Length > 1 ? bundle.Drawing[1] : null,
             3 => throw new GearProgramException($"Gear {controller.Name}: sound set 3 is 800c4924's, not yet traced."),
-            _ => throw new GearProgramException($"Gear {controller.Name}: sound set {set} (800ae220 knows 0..3)."),
+            _ => throw new GearProgramException($"Gear {controller.Name}: sound set {set} (800ae220 knows 0..3; see SetWord)."),
         };
         if (set == 0) return ResidentSet?.Invoke() ?? (_residentIdentifier ??= BinaryPrimitives.ReadUInt16LittleEndian(_disc.DirectoryFile(BattleSoundFiles.ResidentBattleDirectory, BattleSoundFiles.ResidentBattleSetFile - 2).AsSpan(0x14)));
         if (seds == null || seds.Length < 0x16 || !seds.AsSpan().StartsWith("seds"u8)) throw new GearProgramException($"Gear {controller.Name}: sound set {set} has no seds.");
         return BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14));
+    }
+
+    /// <summary>800ae220's return word, which every caller adds to the sound number (800aca30, 800ae9ec, 800aea70): the set's
+    /// identifier &lt;&lt; 16 for sets 0..3; any other set leaves through the last compare (800ae278 ori v0, zero, 3;
+    /// 800ae27c bne) with v0 = 3, so the request names identifier 0 and the sound number plus 3.</summary>
+    private int SetWord(GearController controller, int set) => set is >= 0 and <= 3 ? SetIdentifier(controller, set) << 16 : 3;
+
+    /// <summary>A driver call with the caller's sum of 800ae220's word and the sound number (a0 = word + sound).</summary>
+    private void SoundWord(uint routine, int word, int sound, int value = 0, int ticks = 0)
+    {
+        int a0 = unchecked(word + sound);
+        Sound(routine, (int)((uint)a0 >> 16), a0 & 0xffff, value, ticks);
     }
 
     private static byte[]? Entry(byte[]? container, int entry)
@@ -47,7 +59,7 @@ public sealed partial class BattleGears
         return entry < parts.Length && parts[entry].Length > 0 ? parts[entry] : null;
     }
 
-    public void FadeSound(GearController controller, int set, int sound, int ticks) => Sound(0x8003a3b8, SetIdentifier(controller, set), sound, 0, ticks);
+    public void FadeSound(GearController controller, int set, int sound, int ticks) => SoundWord(0x8003a3b8, SetWord(controller, set), sound, 0, ticks);
 
     /// <summary>800b12d0(slot, mask): the record result of the slot passes unless its kind's bit is in the mask (0/1 bit 0,
     /// 2/3 bit 3, 4 bit 2, 5 bit 1; kinds from 6 pass only with an empty mask).</summary>
@@ -81,16 +93,16 @@ public sealed partial class BattleGears
         int first = 0; while (first < 13 && ((Targets >> first) & 1) == 0) first++;
         if (!Passes(first, data[at + 4])) return;
         int mode = ArenaWord(0x35e) >> 8, offset = 0;
-        if (data[at + 7] == 1 && mode != 0) Sound(0x80039e60, SetIdentifier(c, 1), mode + 0xa);
-        int set = SetIdentifier(c, data[at + 5]);
+        if (data[at + 7] == 1 && mode != 0) SoundWord(0x80039e60, SetWord(c, 1), mode + 0xa);
+        int set = SetWord(c, data[at + 5]);
         if (mode == 3 && data[at + 7] == 2) offset = 8;
-        Sound(0x80039e60, set, data[at + 3] + offset);
-        if (data[at + 6] != 0) Sound(0x80039e60, set, data[at + 6] + offset);
+        SoundWord(0x80039e60, set, data[at + 3] + offset);
+        if (data[at + 6] != 0) SoundWord(0x80039e60, set, data[at + 6] + offset);
         int level = c.U8(0x39);
         if (mode == 3 && data[at + 7] != 2) level = (int)((long)(level * 60) * 0x4c8f8d29 >> 32 >> 5) - ((level * 60) >> 31);
         level = (short)level;
-        Sound(0x8003a2e4, set, data[at + 3] + offset, level);
-        if (data[at + 6] != 0) Sound(0x8003a2e4, set, data[at + 6] + offset, level);
+        SoundWord(0x8003a2e4, set, data[at + 3] + offset, level);
+        if (data[at + 6] != 0) SoundWord(0x8003a2e4, set, data[at + 6] + offset, level);
     }
 
     /// <summary>800aeae0: every target of the program's mask (+10a) that is a Gear reacts to the acting Gear (bit of

@@ -10,11 +10,17 @@ public partial class TitleLoop
     private AcceptDialog? _saveDialog;
     private ItemList? _saveSlots;
     private bool _saveTreeWasPaused;
+    private bool _saveSlotsWriting;
+    public bool SaveSlotsOpen => _saveDialog != null;
+    public bool SaveSlotsWriting => _saveDialog != null && _saveSlotsWriting;
+    public int SelectedSaveSlot => _saveSlots?.GetSelectedItems() is { Length: 1 } selected ? selected[0] : -1;
+    public string SaveSlotsMessage => _saveDialog?.Title ?? "";
 
     public void OpenSaveSlots(bool writing)
     {
         if (_saveDialog!=null) return;
         if (writing && _discMenuOwner==null) throw new InvalidOperationException("Saving requires the field's save prompt (menu request 6).");
+        _saveSlotsWriting=writing;
         _saveTreeWasPaused=GetTree().Paused; Paused=true; GetTree().Paused=true;
         _saveDialog=new AcceptDialog { Title=writing?"Save Game":"Continue",ProcessMode=ProcessModeEnum.Always,MinSize=new Vector2I(420,420) };
         AddChild(_saveDialog); _saveDialog.GetOkButton().Text=writing?"Save":"Load";
@@ -79,6 +85,27 @@ public partial class TitleLoop
     }
     public string SavePromptText => _savePrompt?.DialogText ?? "";
     public bool SavePromptOpen => _savePrompt!=null;
+    /// <summary>Disc switches made by the drive check since start (each one a seamless change of installed copy).</summary>
+    public int DiscSwitches { get; private set; }
+
+    /// <summary>801c8694 checks parameter+1 against 80028530 and, when another disc is needed, shows INSERT DISC until
+    /// the player swaps the CD. Both discs are installed together (<see cref="Xeno.Disc.XenoDiscSet.Open"/> requires
+    /// both), so the required copy is always present: Xeno switches to it at once instead of waiting on a swap, and the
+    /// caller resumes in the same frame as when the disc already matched.</summary>
+    private void RequireDisc(int required, Action selected)
+    {
+        if (required != DiscNumber)
+        {
+            var inserted = DiscFieldView.Discs(DiscRoot).Disc(required);
+            int previous = DiscNumber;
+            DiscNumber = inserted.DiscNumber;
+            // The CD swap replaces the executable's directory table; the old field's script remains loaded until it exits.
+            if (IsInstanceValid(DiscField) && DiscField!.Host != null) DiscField.Host.Directories = inserted.Directories;
+            DiscSwitches++;
+            GD.Print($"DISC_MENUS disc_selected disc={DiscNumber} previous={previous} seamless=1");
+        }
+        selected();
+    }
     private void CloseSavePrompt()
     {
         if (_savePrompt==null) return;

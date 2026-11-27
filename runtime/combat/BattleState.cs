@@ -30,7 +30,7 @@ public sealed class BattleParticipant
     /// <summary>Change the encounter body alone. Boarding during a battle goes through <see cref="BattleState.SetMounted"/>.</summary>
     public void SetBody(bool mounted) { if (!Filled) throw new InvalidOperationException("An empty encounter slot has no body."); _mounted=mounted; }
     public long Hp => Mounted ? Character.Gear.Hp : Character.Hp;
-    public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.MaxHp;
+    public long MaxHp => Mounted ? Character.Gear.MaxHp : Character.CombatMaxHp;
     public int Status7c => Mounted ? Character.Gear.Status7c : Character.Status7c;
     public int Row, Member,FootRow,CurrentTarget = -1;
     /// <summary>[800c3eac] + slot*40h + 1ch..3ah: the slot's command table, sixteen halfwords, entry i the constant 800c3234[i]
@@ -58,9 +58,15 @@ public sealed class BattleParticipant
     /// CopyEnemy copies them.</summary>
     public bool ReactionProgram, EndTurnProgram;
     public readonly int[] AbilityTargets=new int[38];
-    public int Readiness, ReadinessSaved, ReadinessHalf, ReadinessReady, ActionModifier;
+    /// <summary>Descriptor words of the slot's Gear records (800c34b0 + 2228h + slot*690h + record*28h) that 8009ac48 rewrites
+    /// to 2000h (records 21 and 23..28); encounter-local like <see cref="AbilityTargets"/>.</summary>
+    public readonly int[] GearAbilityTargets=new int[42];
+    public int Readiness, ReadinessSaved, ReadinessHalf, ReadinessReady;
     /// <summary>Retail entity+148h/149h/54h: a party Gear's attack level, its learned ceiling and Hyper gauge. They exist only for this encounter.</summary>
     public int AttackLevel, MaxAttackLevel, HyperGauge;
+    /// <summary>Retail entity+162h: the command turns left at attack level 4 (set to 3 by 8009e3c8 and 8009c0e0, 3 or 6 by
+    /// the level-3 roll 8009a6cc; 8009a63c counts it down). It exists only for this encounter.</summary>
+    public int Mode4Turns;
     /// <summary>Retail Gear byte +99h in the encounter record: the percentage of armour removed by Gear status group 0bh.</summary>
     public int GearDefenceLoss;
     private Vector3 _position;
@@ -79,7 +85,7 @@ public sealed class BattleParticipant
     internal BattleParticipant(Roster<int, CharacterState> roster, int slot,CharacterState? character,bool mounted)
     {
         _roster = roster; _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        _character=character;_mounted=mounted;if(character!=null)character.BeginEncounter();
+        _character=character;_mounted=mounted;if(character!=null)character.BeginEncounter(foldCombatBonuses: slot < 3);
     }
     internal BattleParticipant(int slot) { _slot = slot;ActorId=slot.ToString(System.Globalization.CultureInfo.InvariantCulture); }
     public void BindParty(int character)
@@ -88,7 +94,7 @@ public sealed class BattleParticipant
         var record = _roster.Get(character);
         var active = _roster.Active;
         for (int index = 0; index < active.Count; index++)
-            if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(); return; }
+            if (ReferenceEquals(active[index], record)) { _character = record; _mounted = record.Mounted; record.BeginEncounter(foldCombatBonuses: true); return; }
         throw new InvalidOperationException("An encounter cannot use an inactive party member.");
     }
     /// <summary>A guest Gear of formation flag 10h: an encounter-local record in a party slot that no roster owns
@@ -99,7 +105,7 @@ public sealed class BattleParticipant
         ArgumentNullException.ThrowIfNull(guest);
         if (_roster != null || _character != null || _slot >= 3) throw new InvalidOperationException("A guest Gear needs an empty party slot outside the roster.");
         // 801e4120: every entity of a guest-Gear formation is mounted.
-        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter();
+        _character = guest; _mounted = true; Guest = true; guest.BeginEncounter(foldCombatBonuses: true);
     }
     public void SetEnemy(CharacterState enemy)
     {
@@ -206,12 +212,16 @@ public sealed class BattleState
     /// <summary>Retail 800c4928: a Combo is being played. Set only by the Combo command handler 8008c4a8 (8008c570) and
     /// cleared at the end of the command phase (80080ac0); the battle effect programs branch on it (f8 kind 8).</summary>
     public bool Combo;
+    public BattleComboSelection ComboSelection { get; }=new();
     /// <summary>Retail 800d39e4: the ability effect resource a queued context 13 loaded (800b9eac..800b9f00 stores entry
     /// +172h &amp; 1ffh) and Gear OP73 (800ade38) plays. Battle-wide, kept until the next preparation; -1 before any.</summary>
     public int PreparedAbility=-1;
     /// <summary>Retail battle message byte 800d2caf (calculation block 800c34b0 + 5fc7h): the condition notice that the
     /// status handlers (80097964, 8009b684) leave for the message window (drawn by 80071964). Zero when none.</summary>
     public int ConditionMessage;
+    /// <summary>Retail 800d2dc4: the cast roll 80096824 failed for the current evaluation (cleared by 80094318 on foot and
+    /// 8009c258 for a Gear); the physical handlers then divide an ether record's amount by three (800955f4, 8009d2b4).</summary>
+    public bool EtherCastFailed;
     public int CurrentDrawingRecipient=>DrawingRecipient<0?Queue.Playback.Current.Target:DrawingRecipient;
     public int NextDrawingRecipient
     {
@@ -238,6 +248,50 @@ public sealed class BattleState
     public EnemyDecisions Decisions { get; } = new();
     /// <summary>The action records 800c3fe8 (battle BSS) as the record builders leave them.</summary>
     public BattleActionRecords Records { get; } = new();
+    /// <summary>The placement tail before the action records. With the native playback index zero,
+    /// 800c4000 + (index - 1) * 48h + target aliases these bytes, rather than an action result.</summary>
+    public int PlacementTailByte(uint address, string reader)
+    {
+        long relative = (long)address - 0x800c3eb0;
+        if (relative < 0 || relative >= SlotCount * 0x1c)
+            throw new InvalidOperationException($"{reader} reads {address:x8}, outside the combatant placements.");
+        int slot = (int)(relative / 0x1c), offset = (int)(relative % 0x1c);
+        // The module clear and 801e4160 leave these reserved bytes zero (until a store below). Placement changes own the
+        // home halfwords; read the current participant instead of keeping a second copy of that table.
+        if (offset is 0xc or 0xd or >= 0x14 and <= 0x19) return _placementReserved[slot * 0x1c + offset];
+        var home = _participants[slot].Home;
+        float coordinate = offset switch
+        {
+            0xe or 0xf => home.X,
+            0x10 or 0x11 => home.Z,
+            0x12 or 0x13 => -home.Y,
+            _ => throw new InvalidOperationException($"{reader} reads unmodelled combatant placement {slot} +{offset:x2}.")
+        };
+        int word = unchecked((ushort)(int)Math.Round(coordinate * 64));
+        return (word >> ((offset & 1) * 8)) & 0xff;
+    }
+    /// <summary>The reserved placement bytes (+0c/+0d, +14..+19 of each 1ch record), zero from the module clear.</summary>
+    private readonly byte[] _placementReserved = new byte[SlotCount * 0x1c];
+    /// <summary>A halfword store into the combatant placements 800c3eb0 + slot*1ch (800bd2c0 with 800c360c = 0: the hit cue's
+    /// amount clear lands 48h before record 0). A home halfword is the participant's home (+0e x, +10 z, +12 -y, the
+    /// coordinate * 64); a reserved halfword is kept; any other placement field is not modelled and throws.</summary>
+    public void StorePlacementTailHalfword(uint address, int value, string writer)
+    {
+        long relative = (long)address - 0x800c3eb0;
+        if (relative < 0 || relative + 2 > SlotCount * 0x1c || (relative & 1) != 0)
+            throw new InvalidOperationException($"{writer} stores {address:x8}, outside the combatant placements.");
+        int slot = (int)(relative / 0x1c), offset = (int)(relative % 0x1c);
+        float coordinate = (short)value / 64f;
+        switch (offset)
+        {
+            case 0xc or >= 0x14 and <= 0x18:
+                _placementReserved[slot * 0x1c + offset] = (byte)value; _placementReserved[slot * 0x1c + offset + 1] = (byte)(value >> 8); return;
+            case 0xe: _participants[slot].Home.X = coordinate; return;
+            case 0x10: _participants[slot].Home.Z = coordinate; return;
+            case 0x12: _participants[slot].Home.Y = -coordinate; return;
+            default: throw new InvalidOperationException($"{writer} stores {address:x8}: unmodelled combatant placement {slot} +{offset:x2}.");
+        }
+    }
     public BattleCinematicState? Script;
     public bool[,] PlayerForms { get; }=new bool[3,2];
     public TargetNavigation Navigation { get; } = new();
@@ -279,6 +333,22 @@ public sealed class BattleState
     /// evaluation by 80099fb0 (on foot) or 8009c9c4 (Gear); item evaluation leaves it stale.
     /// </summary>
     public AttackInput LastAttack;
+    /// <summary>
+    /// Byte 27h (signed) of the 240 attack records the loader copies for the party (801e54e0..801e5600): from
+    /// [800c34b0] + 1058h the three slots' on-foot banks (5f0h bytes, 38 records each, the character's bank), then from
+    /// + 2228h their Gear banks (690h bytes, 42 records each, the entity's Gear byte, ff reading Gear 0's bank). An empty
+    /// slot (character 7fh) is skipped and keeps the battle BSS's zero. From + 35d8h follow the 200 records of the common
+    /// attack bank (801e561c..801e5640: battle bank part 3, 1f40h bytes), the bank an enemy's records index (800942a8). The
+    /// reload 80098af8 subtracts the byte of record <see cref="AttackInput.Record"/> (800d2caa) of the slot's bank from the
+    /// agility; a record past the slot's bank reads on in this contiguous copy (an enemy's record index left in 800d2caa
+    /// reaches the common bank). <see cref="UnknownDelay"/>: the copy's byte lies past the unpacked bank (a 690h-byte copy
+    /// of a shorter Gear bank).
+    /// </summary>
+    public short[] RecordDelays { get; } = new short[RecordDelayCount];
+    public const short UnknownDelay = short.MinValue;
+    public const int FootRecords = Xeno.Disc.BattleRecordDelayLayout.FootRecords, GearRecords = Xeno.Disc.BattleRecordDelayLayout.GearRecords,
+        CommonRecords = Xeno.Disc.BattleRecordDelayLayout.CommonRecords, PartyRecordDelays = Xeno.Disc.BattleRecordDelayLayout.PartyRecordDelays,
+        RecordDelayCount = Xeno.Disc.BattleRecordDelayLayout.RecordDelayCount;
     /// <summary>Retail 800c48e8: cleared when an evaluation starts (80085ccc, 80085c48), set by the commit 80085618.</summary>
     public int DefeatedMask;
     public BattleParticipant this[int slot] => _participants[slot];
@@ -402,24 +472,24 @@ public sealed class BattleState
     internal void FieldEscort(XenoWorld world,CharacterState first,CharacterState second)
     {
         var leader=world.PartyRecord(0) ?? throw new InvalidOperationException("A guest-Gear formation needs a member in party slot 0.");
-        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) _participants[slot].Character.EndEncounter();
+        for (int slot=0;slot<3;slot++) if (_participants[slot].Filled) throw new InvalidOperationException("An escort formation must select its final party before admitting fighters.");
         _participants[0]=new(world.Roster,0,leader,true);
         _participants[1]=new(1);_participants[1].SetGuest(first);
         _participants[2]=new(2);_participants[2].SetGuest(second);
     }
 
-    internal BattleState(XenoWorld world)
+    internal BattleState(XenoWorld world, bool fieldParty = true)
     {
         AbilityTargets = new(world);
         for (int slot = 0; slot < SlotCount; slot++)
         {
-            _participants[slot] = slot < 3 ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
+            _participants[slot] = slot < 3 && fieldParty ? new(world.Roster,slot,world.BattlePartyMember(slot),world.PartyRecord(slot) is { Mounted: true }) : new(slot);
             Damage[slot].Type = -1;
         }
     }
 }
 
-public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther, PrepareBoarding }
+public enum CombatOperation : byte { Physical, Healing, ResourceDamage, Drain, Status, PostAttack, ApplyDamage, StatusDuration, ExpireStatus, TickReadiness, SelectReady, ReloadReadiness, InitializeReadiness, BeginDecision, AppendAction, ChooseTarget, ChooseHiddenEnemy, ChooseMatchingLoadout, SelectPartyRow, CountRow, NavigateTarget, PrioritizeTargets, BeginSequence, AdvanceSequence, FinishSequence, CalculatePlan, AdvanceTurn, AwardResults, PublishNotices, CommitRewardGold, RollDrops, DeliverResults, FinalizeResults, ApplyLevels, ApplyApLevels, ApplyUnlocks, AttemptEscape, ItemEffect, ConsumeItem, SelectAbilityTargets, BuildItemInventory, ItemTransaction, Recovery, GearRepair, GearStatus, GearFuel, ReloadAllReadiness, SetHidden, ClearStatus, GearFrameRepair, ChooseAutomaticCommand, PayAutomaticEther, PrepareBoarding, GearDefenceRestore, GearStatusClear, GearMode4, GearEtherRepair }
 
 /// <summary>Concrete, load-bound request parameters; participant references never contain stat copies.</summary>
 public readonly record struct CombatCommand(

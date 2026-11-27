@@ -15,4 +15,5 @@
     <Compile Include="../../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="XenoDiscTests.cs" />
   </ItemGroup>
+  <Import Project="../../EngineSdk.props" />
 </Project>

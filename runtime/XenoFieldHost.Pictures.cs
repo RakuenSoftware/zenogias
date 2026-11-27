@@ -21,7 +21,7 @@ public sealed partial class XenoFieldHost
     public ushort[] StoreImage(int x, int y, int width, int height) => Words.Read(x, y, width, height);
     public void LoadImage(int x, int y, int width, int height, ushort[] words) => Words.Write(x, y, width, height, words);
     /// <summary>The disc's directory table (sector 40, <see cref="Xeno.Disc.XenoDisc.Directories"/>).</summary>
-    public System.Collections.Generic.IReadOnlyList<short>? Directories { get; init; }
+    public System.Collections.Generic.IReadOnlyList<short>? Directories { get; set; }
     public int DirectoryWord(int index) => (Directories ?? throw new InvalidOperationException("The field host has no disc directory table."))[index] & 0xffff;
     public byte[] ReadFieldFile(int number) => (FieldFile ?? throw new InvalidOperationException("The field host reads no disc files.")).Invoke(number);
 

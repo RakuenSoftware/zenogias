@@ -1,5 +1,6 @@
 using System;
 using Xeno.Battling;
+using Xeno.Combat;
 using Xeno.Disc;
 
 namespace Xeno.Battle;
@@ -15,18 +16,26 @@ public sealed partial class BattleGears
 
     /// <summary>
     /// 800ae34c: record (14h bytes) +3 effect n, +4 result mask (800b12d0 of the first target) and bit 80h (n from the
-    /// combatant's entity, not traced), +5 skeleton record, +6..+a point, +c ground mode (bit 80h: from the first target's
+    /// combatant's Gear weapon flags, entity +101h + n, and the first target's frame), +5 skeleton record, +6..+a point, +c ground mode (bit 80h: from the first target's
     /// Gear, or its home without one; 1 the controller's +60, 2 the arena point +4dc's ground), +d heading absolute, +e
     /// heading (else + the root's +56 + 400h), +10 scale (times +1c &gt;&gt; 8), +12 frame set (0 common 8006be10, else the bundle's
     /// 8005a474), +13 follow the bone.
     /// </summary>
     private void TimelineEffect(GearController c, byte[] data, int at)
     {
-        if ((data[at + 4] & 0x80) != 0) throw new GearProgramException($"Gear {c.Name}: timeline effect at 0x{at:x} takes its number from the combatant's entity (800ccde9 + slot*170h), not yet traced.");
         int effect = data[at + 3];
+        if ((data[at + 4] & 0x80) != 0)
+        {
+            // 800ae35c..800ae3a8: n plus the byte at 800ccde9 + (controller +20h)*170h + n, minus one (s5 = n + byte + ffffh):
+            // entity +101h + n, the Gear record's weapon flag bytes +5dh..+5fh (a two-gun Gear's per-gun bytes,
+            // GearEquipmentCatalog.Recalculate). 800ae410..800ae414: a negative half-word (n + byte == 0) spawns nothing.
+            effect = unchecked((short)(effect + EntityRecordFields.ReadByte(_encounter.State[c.Slot].Character, 0x101 + effect) + 0xffff));
+            if (effect < 0) return;
+        }
         if (GearVm.TraceGear) Console.WriteLine($"GTRACE effect {c.Name} records={c.Skeleton.Count} target={FirstTarget()} bytes={Convert.ToHexString(data, at, 0x14)}");
         var source = c; int home = -1;
-        if ((data[at + 0xc] & 0x80) != 0)
+        // 800ae3b0..800ae3d0: +c bit 80h, and also +4 bit 80h, place the effect on the first target's Gear (or its home).
+        if ((data[at + 0xc] & 0x80) != 0 || (data[at + 4] & 0x80) != 0)
         {
             int first = FirstTarget();
             if (Gear(first) is { } targetGear) source = targetGear; else home = first;

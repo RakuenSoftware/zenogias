@@ -317,7 +317,7 @@ public sealed partial class BattleEffectVm
 
     /// <summary>800223b0: the drawing direction +80 and, for a sprite with a set (+48), the view: mode 0 one view (mirrored
     /// past half a turn), 1 three views plus a mirrored one, 2 five views plus three mirrored; the view table +54 and
-    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660), not ported.</summary>
+    /// index +a8 bits 17..19 follow. A view change after the program has drawn replays it (80022660).</summary>
     public void Direction(BattleEffectTask task, int heading)
     {
         task.Set16(0x80, heading);
@@ -356,15 +356,21 @@ public sealed partial class BattleEffectVm
     }
 
     /// <summary>80022660: re-runs the program from its start to <paramref name="target"/> with <paramref name="draws"/> draws:
-    /// drawing opcodes draw (holds unscaled), b3 sets the view-table index, be draws its packed frame (advancing by the
+    /// drawing opcodes draw (holds unscaled; 40..7f keep the preceding hold), b3 sets the view-table index, be draws its packed frame (advancing by the
     /// length table's 2, as retail does), e2 calls; 80..82 stop it; 86, 87 and 97 stop at the target; everything else is
     /// skipped by its length.</summary>
     private void Replay(BattleEffectTask task, int target, int draws)
     {
+        // 80022750..80022790: 00..3f assign s3, while 40..7f retain it without changing the frame.
+        // Before the first assignment s3 belongs to the native caller, not to the sprite. Its only use here is
+        // accumulating +9e, which Direction restores after replay; do not manufacture a duration for that case.
+        int? hold = null;
         for (int guard = 0; guard < 100000; guard++)
         {
             int at = task.Cursor;
             if (at == target && (int)((task.VmWord >> 22) & 0x3f) == draws) return;
+            if ((uint)at >= (uint)task.Code.Length)
+                throw new BattleEffectException($"Battle sprite {task.Name}: the view replay (80022660) ran past its program (0x{at:x} of 0x{task.Code.Length:x}) looking for instruction 0x{target:x} with {draws} draws (now {(task.VmWord >> 22) & 0x3f}).");
             int op = task.Code[at];
             if (op < 0x80)
             {
@@ -372,9 +378,10 @@ public sealed partial class BattleEffectVm
                 if (op < 0x10) SetFrame(task, task.Frame + 1);
                 else if (op < 0x20) { uint word = task.VmWord; int index = (int)((word >> 11) + 1) & 0x3f; task.VmWord = (word & 0xfffe07ffu) | (uint)index << 11; ViewFrame(task); }
                 else if (op < 0x30) SetFrame(task, task.Frame - 1);
-                if (op >= 0x40) throw new BattleEffectException($"Battle sprite {task.Name}: replay meets opcode {op:x2} at 0x{at:x}, whose hold 80022660 leaves unset.");
+                if (op < 0x40) hold = (op & 15) + 1;
                 uint vm = task.VmWord; int count = (int)((vm >> 22) + 1) & 0x3f;
-                vm = (vm & 0xf03fffffu) | (uint)count << 22; task.Wait = task.Wait + (op & 15) + 1;
+                vm = (vm & 0xf03fffffu) | (uint)count << 22;
+                if (hold is { } ticks) task.Wait = task.Wait + ticks;
                 if (count == 0) vm = (vm & 0xf03fffffu) | 63u << 22;
                 task.VmWord = vm; continue;
             }
@@ -395,6 +402,8 @@ public sealed partial class BattleEffectVm
                 case 0xe2:
                 {
                     int ret = at + 3, sp = task.LocalStack - 3; task.LocalStack = sp;
+                    if (0x8e + (sbyte)task.LocalStack < 0 || 0x90 + (sbyte)task.LocalStack >= task.Record.Length)
+                        throw new BattleEffectException($"Battle sprite {task.Name}: the view replay (80022660) pushed past the task record (stack byte {task.LocalStack}, call at 0x{at:x}) looking for instruction 0x{target:x} with {draws} draws (now {(task.VmWord >> 22) & 0x3f}).");
                     task.Record[0x8e + sp] = (byte)ret; task.Record[0x8f + sp] = (byte)(ret >> 8); task.Record[0x90 + sp] = (byte)(ret >> 16);
                     task.Cursor = at + S16(task.Code, at + 1); continue;
                 }
@@ -532,6 +541,11 @@ public sealed partial class BattleEffectVm
     /// kernel step.</summary>
     public bool OverlayStep { get; init; } = true;
 
+    /// <summary>The kernel step's s3 as its caller left it, the hold of a 40..7f draw (800248d4 sets s3 only for 00..3f);
+    /// null where the caller is not modelled (such a draw is refused). The field main loop (80077e88) sets s3 = 0xff at
+    /// 80078170 and keeps it: 8007554c -> 800752c8 -> 80023210 and 8001c964 -> 80022df4 -> 80023210 never write s3.</summary>
+    public int? KernelStepCallerDuration { get; init; }
+
     /// <summary>One instruction of the step (800c11cc from its loop head 800c11f4, or the kernel's 800248d4 from 8002490c);
     /// false when it left the step (800c201c / 80024f00).</summary>
     public bool Execute(BattleEffectTask task)
@@ -541,7 +555,7 @@ public sealed partial class BattleEffectVm
         var handler = (OverlayStep ? Main[op] : KernelStepHandler(op)) ?? throw Unimplemented(task, at, op, -1);
         switch (handler(this, task, at, new Operands(task.Code, at + 1)))
         {
-            case Exit.Advance: task.Cursor = at + BattleEffectOpcodes.TableLength(op); return true;
+            case Exit.Advance: task.Cursor += BattleEffectOpcodes.TableLength(op); return true;
             case Exit.Continue: return true;
             default: return false;
         }
@@ -587,7 +601,13 @@ public sealed partial class BattleEffectVm
     private void Draw(BattleEffectTask task, int op)
     {
         task.Cursor++;
-        if (op >= 0x40) throw new BattleEffectException($"Battle effect opcode {op:x2} at bank offset 0x{task.Cursor - 1:x} (task {task.Name}): 800c11cc leaves the duration register unset for 40..7f.");
+        if (op >= 0x40)
+        {
+            // 800248d4 (the kernel step) skips the frame change for 30..7f and sets its duration s3 only below 0x40
+            // (800249c0): 40..7f hold for the caller's s3. The battle step 800c11cc has no such caller value: refused.
+            if (OverlayStep || KernelStepCallerDuration is not { } inherited) throw new BattleEffectException($"Battle effect opcode {op:x2} at bank offset 0x{task.Cursor - 1:x} (task {task.Name}): 800c11cc leaves the duration register unset for 40..7f.");
+            Hold(task, inherited); return;
+        }
         if (op < 0x10) SetFrame(task, task.Frame + 1);
         else if (op < 0x20)
         {
@@ -692,6 +712,7 @@ public sealed partial class BattleEffectVm
             palettes, (int)((mode >> 20) & 0xf), pages, _queuedVram, out int height, out int extent, task.MakeSubgroupTable);
         task.Set16(0x36, height); task.Set16(0x38, extent);
         task.PartsBuilt = true;
+        task.PartsRevision++;
         task.Set32(0x40, (task.U32(0x40) & ~0xfcu) | (uint)(count & 0x3f) << 2);
         FrameBuilds++;
     }

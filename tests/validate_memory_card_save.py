@@ -19,7 +19,7 @@ written in 0x100-byte pieces (801cc374 the 0x100-byte header at W+0x4b94, 801cc4
     +0xe4c..+0x1b5c save record +0x1648..+0x2358 (abilities 0x16c0, gold, banks, campaign variables 0..0x3ff at
                     +0x1930, resume words +0x231a.., and +0x2324..+0x2344 = the 16 halfwords at 8005a3a0)
   Before packing 801cba4c also writes the live record: +0x2324.. <- 8005a3a0 (16 u16), +0x19d4 <- disc number - 1
-  (80028530; 1 when 801f96a5 is set), and the name slots are converted in place to font codes (80033c20: a byte below
+  (80028530; 1 when 801e96a5 is set), and the name slots are converted in place to font codes (80033c20: a byte below
   the font's lead code c becomes the index of (0, c) in system text member 27, a lead byte pair the index of the pair;
   a code not in the 0x144-entry table writes 0x8000 and ends the name) and back (801cb184 / 80033b34) after packing.
 Load (801cb304..801cb8b4): the whole file is read, the data's sum is checked (801cb6f0..801cb71c), the menu tables load
@@ -176,10 +176,9 @@ class Card:
         return mapping
 
 
-def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_number):
+def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_number, forced_disc=False):
     cpu = machine(f, 1, party, disc_number)
     cpu.mem_write(P(REC), record); cpu.mem_write(P(PLAY_TIME), struct.pack('<I', play_time)); cpu.mem_write(P(ENEMY_WORDS), enemy_words)
-    cpu.mem_write(P(0x801f96a5), b'\0')
     # Menu start: the location line of variable 0 (801c64e4..801c65c4), then the header's magic and icon (801c665c..801c67a8).
     cpu.delivered[0] = f['locations']
     call(cpu, 0x801c64e4, until=0x801c65d8)
@@ -194,6 +193,7 @@ def retail_save(f, record, play_time, enemy_words, party, slot, variable0, disc_
     name = bytes(cpu.mem_read(P(sp + 0x10), 0x20)).split(b'\0')[0].decode(); temporary = bytes(cpu.mem_read(P(sp + 0x50), 0x20)).split(b'\0')[0].decode()
     # 801cc3f0..801cc448: the cleared buffer, 801cba4c (with 801e4a28 and 801cb184), the sum byte.
     cpu.mem_write(P(BUFFER), bytes(DATA))
+    cpu.mem_write(P(0x801e96a5), bytes([bool(forced_disc)]))
     call(cpu, 0x801cba4c, BUFFER, 0, slot)
     snippet(cpu, f, 0x801cc424, 0x801cc44c, **{'s4': BUFFER})
     data = bytes(cpu.mem_read(P(BUFFER), DATA)); after = bytes(cpu.mem_read(P(REC), RECSIZE))
@@ -220,6 +220,14 @@ def live_record(f, generator, card, random_body):
         for c in range(11):
             for o in (0x4c, 0x4e, 0x50, 0x52, 0x62, 0x63): record[0x26c + c * 0xa4 + o] = generator.randrange(256)
         struct.pack_into('<H', record, 0x1930, generator.randrange(30))  # variable 0 picks the location line
+        # Gear parts the save keeps (+2 frame, +3 engine, +8 armour, +9..+0xb accessories, +0x75 capacity), from the part
+        # tables' ranges (180 frames, 150 engines, armour and accessories): the load's recalculation (801e41c0, 801e4258,
+        # 801e42ac, 801e433c with the Ether amplifier at 801e44d8) then runs on parts the record did not derive.
+        for g in range(20):
+            at = 0x978 + 0xa4 * g
+            record[at + 2] = generator.randrange(180); record[at + 3] = generator.randrange(150); record[at + 8] = generator.randrange(150)
+            for k in range(3): record[at + 9 + k] = generator.randrange(150)
+            record[at + 0x75] = generator.randrange(8)
         # Names in byte form from single-byte characters the code table holds (the conversion is exact for them).
         letters = [trail for lead, trail in card.codes if lead == 0 and 0 < trail < card.lead and card.codes.index((0, trail)) != 0]
         for n in range(31):
@@ -257,8 +265,9 @@ def main():
         for o, d in mapping.items():
             if o < 0x26c: continue
             if loaded[o] != data[d]:
-                # Only the pilots' ability words (+4, +6, +0x1a of 0x16c0 + 0x20 * id) are rewritten by 801e433c.
-                assert 0x16c0 <= o < 0x1820 and (o - 0x16c0) % 0x20 in (4, 5, 6, 7, 0x1a, 0x1b), hex(o)
+                # Only the pilots' ability words (+4, +6, +0x1a of 0x16c0 + 0x20 * id) are rewritten by 801e433c; its pilot
+                # table 801e9808 names 15 for Gears 17..19, whose words lie at 0x18a0.
+                assert (0x16c0 <= o < 0x1820 or 0x18a0 <= o < 0x18c0) and (o - 0x16c0) % 0x20 in (4, 5, 6, 7, 0x1a, 0x1b), hex(o)
                 ability_rewrites.add(o)
         for n in range(31): assert loaded[20 * n:20 * n + 20].split(b'\0')[0] == record[20 * n:20 * n + 20].split(b'\0')[0], n
         recomputed = [o for g in range(20) for o in range(0x978 + 0xa4 * g, 0x978 + 0xa4 * (g + 1)) if o not in mapping and loaded[o] != prior[o]]

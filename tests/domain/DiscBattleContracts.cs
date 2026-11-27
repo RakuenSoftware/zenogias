@@ -35,7 +35,7 @@ internal static class DiscBattleContracts
         public bool Dialogue(int actor, int message, int portrait, int flags)
         {
             if (_dialogueOpen < 0) { Note("Dialogue"); _dialogueOpen = _frame; return false; }
-            if (_frame - _dialogueOpen < 3) return false;
+            if (_frame - _dialogueOpen < DialogueFrames) return false;
             _dialogueOpen = -1; State!.Dialogue = Xeno.Battle.BattleEventInterpreter.DialogueDefaults; return true;
         }
         public void Fader(int frames, int mode, int red, int green, int blue) => Note("Fader");
@@ -80,12 +80,24 @@ internal static class DiscBattleContracts
     /// <summary>--battle-world: the save the campaign starts from (null: New Game).</summary>
     internal static string? World;
 
+    /// <summary>--battle-entry=N: the battle's entry mode (the route driver's battle_world line prints it; default Encounter).</summary>
+    internal static BattleEntryMode Entry = BattleEntryMode.Encounter;
+
+    /// <summary>--battle-trace: BattleTrace's per-frame log (the route driver's --battle-trace prints the same lines).</summary>
+    internal static bool Trace;
+
+    /// <summary>--disc-battle-frames=N: the drawn-frame budget of one run (default 36000).</summary>
+    public static int Frames = 36000;
+    /// <summary>--disc-battle-dialogue-frames=N: frames an event dialogue window stays open before the player closes it (default 3).</summary>
+    public static int DialogueFrames = 3;
     public static void Run(string spec, string image, bool drawn = false, bool menu = false, bool items = false, bool fight = false, bool ether = false, bool player = false, bool gear = false)
     {
         var parts = spec.Split(':'); int field = int.Parse(parts[0].Split('.')[0], CultureInfo.InvariantCulture), formation = int.Parse(parts[0].Split('.')[1], CultureInfo.InvariantCulture);
         using var disc = XenoDisc.OpenImage(image);
         var world = Campaign(disc, parts, out string newGame);
         var arena = BattleArenaSource.Load(disc, BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation));
+        // The battle start's entry step (TitleLoop.EnterDiscBattle runs the same): the standard entry's pieces and their rand().
+        BattleEntryCapture.Begin(world, disc, Entry);
         var encounter = BattleEncounter.FromDisc(world, disc, field, formation);
         Run(disc, world, encounter, arena, field, formation, newGame, parts, drawn, menu, items, fight, ether, player, gear);
     }
@@ -132,6 +144,9 @@ internal static class DiscBattleContracts
             Console.WriteLine($"  slot={slot} {(slot < 3 ? "character=" + actor.Character.Id + (live ? " (live roster record)" : " (copy)") : "enemy_type=" + actor.EnemyType)} mounted={actor.Mounted} hp={actor.Hp}/{actor.MaxHp} attack={actor.Character.Attack} defence={actor.Character.Defence} agility={actor.Character.Agility} row={actor.Row} home=({actor.Home.X:0.###},{actor.Home.Z:0.###})" + (slot >= 3 ? $" exp={actor.ExpReward} gold={actor.GoldReward}" : ""));
             if (slot < 3 && !live && !actor.Guest) throw new Exception("A party slot does not hold the live roster record.");
         }
+        // XENO_DUMP_ITEMS=1: the battle's consumable definitions (8009ab.., 16-byte records) as loaded.
+        if (Environment.GetEnvironmentVariable("XENO_DUMP_ITEMS") == "1") for (int id = 1; id < 48; id++) Console.WriteLine($"DISC_BATTLE_ITEM {id} {encounter.ItemDefinition(id)}");
+        var gearFeedback=new Xeno.Tests.GearPlayer.Feedback();
         var routePlayer = player ? new Xeno.Tests.RouteBattlePlayer(line => Console.WriteLine($"DISC_BATTLE_PLAYER {line}")) : null;
         int itemsUsed = 0, itemTurns = 2, listTicks = 0, ethers = 0, abilityGearFrames = 0, etherShown = 0;
         int ticks = 0, attacks = 0, receipts = 0, eventFrames = 0, calls = 0, warpFrames = 0; string stop = ""; bool calling = false;
@@ -142,6 +157,25 @@ internal static class DiscBattleContracts
         // acknowledged at once; the run stops at the first opcode or state the interpreter does not have.
         var drawing = drawn ? new Xeno.Battle.BattlePlayback(encounter, disc, new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).EnemySet, arena.Configuration, world.NextRandom, entry, arena.ModelParts) : null;
         if (drawing != null) drawing.Vm.PictureSlots = world.PictureSlots;
+        // The battle camera's framings (800bc404) as the rendered battle (DiscBattleView.Camera) makes them: the battle start's
+        // framing of the living, shown combatants (80071230: 800bc404(800d39dc)), and in the command phase the acting member
+        // and the selected targets (BattleControls.CameraMask) whenever that mask changes; then the frame's camera update
+        // (800bbab8). Without them the camera's moves, which the action drivers wait on, ran from another place, so a
+        // drawing could last a few frames longer or shorter than in the rendered battle and its per-frame random draws
+        // (8003fa38) moved the generator away from the route's.
+        int framedMask = int.MinValue;
+        void PresentCamera()
+        {
+            if (drawing == null) return;
+            if (state.Cycle.Stage != TurnStage.Finished && encounter.PlayerCanAct && state.Controls.CameraMask != framedMask) { drawing.FrameCamera(state.Controls.CameraMask); framedMask = state.Controls.CameraMask; }
+            drawing.UpdateCamera();
+        }
+        if (drawing != null)
+        {
+            int startMask = 0;
+            for (int slot = 0; slot < BattleState.SlotCount; slot++) if (state[slot] is { Filled: true, Hidden: false } shown && (shown.Status7c & 0xc000) == 0) startMask |= 1 << slot;
+            drawing.FrameCamera(startMask); framedMask = startMask;
+        }
         Host? host = null;
         if (encounter.EventProgram != null) { host = new Host { State = state.Script, Playback = drawing, Encounter = encounter }; host.Interpreter = encounter.AttachEvent(host); }
         int gearPresses = 0, gearCalls = 0;
@@ -162,18 +196,22 @@ internal static class DiscBattleContracts
             if (encounter.Event is { } waits && state.Script is { CameraMode: 2 }) for (int tick = 0; tick < clock.HudTicks; tick++) waits.Tick();
             clock.End(Xeno.Battle.BattleFrameCost.Elapsed(state));
         }
-        for (; ticks < 36000; ticks++, EndFrame())
+        var trace = Trace ? new Xeno.Tests.BattleTrace(line => Console.WriteLine("DISC_BATTLE_PLAYER " + line)) : null;
+        if (trace != null && randomTrace == null) world.RandomDrawn = _ => trace.Drawn();
+        for (; ticks < Frames; ticks++, EndFrame())
         {
+            trace?.Observe(encounter, world.RandomSeed);
+            gearFeedback.Observe(encounter);
             // c3 54's screen warp holds the battle frame for its own loop (BattleEffectVm.HoldFrame).
             if (drawing?.Vm.ScreenWarp != null) { drawing.Vm.HoldFrame(); warpFrames++; continue; }
             // Then the battle frame the warp stopped goes on (the rest of the effect tasks and of the playback's frame).
-            if (drawing?.Vm.FrameHeld == true) { drawing.Frame(clock, drawing.UpdateCamera); continue; }
+            if (drawing?.Vm.FrameHeld == true) { drawing.Frame(clock, drawing.UpdateCamera); PresentCamera(); continue; }
             if (host != null)
             {
                 host.Frame();
                 try
                 {
-                    if (encounter.AdvanceEvent()) { drawing?.Frame(clock, drawing.UpdateCamera); drawing?.UpdateCamera(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
+                    if (encounter.AdvanceEvent()) { drawing?.Frame(clock, drawing.UpdateCamera); PresentCamera(); eventFrames++; if (!calling) calls++; calling = encounter.Event!.Calling; continue; }
                 }
                 catch (Xeno.Battle.BattleEventException error) { stop = "event: " + error.Message; break; }
                 catch (Xeno.Battle.BattleEffectException error) { stop = "event drawing: " + error.Message; break; }
@@ -233,7 +271,7 @@ internal static class DiscBattleContracts
                 // the Gear page as a player would (GearPlayer: Booster while the tank is at least half full, Bart's Wild Smile,
                 // attack levels, learned Deathblows, Charge); on foot the player
                 // confirms the ring's command.
-                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? state[state.Cycle.Slot].Mounted ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0x20 : 0;
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? state[state.Cycle.Slot].Mounted ? Xeno.Tests.GearPlayer.Command(encounter, booster: true, feedback: gearFeedback) : 0x20 : 0;
                 if (buttons != 0) attacks++;
                 encounter.SetButtons(buttons);
             }
@@ -250,7 +288,7 @@ internal static class DiscBattleContracts
                 // tank allows, learned Deathblows, Booster while the tank is at least half full, Charge when fuel runs short;
                 // pressed on one tick, released on the next. Tapping only the weakest attack decided 62.2 by a few HP either
                 // way, by nothing but the random sequence.
-                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? Xeno.Tests.GearPlayer.Command(encounter, booster: true) : 0;
+                int buttons = ticks % 2 == 0 && encounter.PlayerCanAct ? Xeno.Tests.GearPlayer.Command(encounter, booster: true, feedback: gearFeedback) : 0;
                 if (buttons != 0) attacks++;
                 encounter.SetButtons(buttons);
             }
@@ -264,13 +302,13 @@ internal static class DiscBattleContracts
                 else if (!encounter.EndAttack() && !encounter.Defend()) { stop = "the player has no accepted input"; break; }
             }
             ticked:
-            var result = encounter.AdvanceTick();
+            var result = encounter.AdvanceTick(clock.HudTicks);
             if (!result.Succeeded) { stop = result.Error ?? ""; break; }
             var playback = state.Queue.Playback;
             if (drawing != null)
             {
                 long before = playback.Completed;
-                try { drawing.Frame(clock, drawing.UpdateCamera); drawing.UpdateCamera(); if (drawing.Gears?.Controllers[Xeno.Battle.BattleGears.AbilitySlot] != null) abilityGearFrames++; } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; } catch (Xeno.Battle.GearProgramException error) { stop = error.Message; break; }
+                try { drawing.Frame(clock, drawing.UpdateCamera); PresentCamera(); if (drawing.Gears?.Controllers[Xeno.Battle.BattleGears.AbilitySlot] != null) abilityGearFrames++; } catch (Xeno.Battle.BattleEffectException error) { stop = error.Message; break; } catch (Xeno.Battle.GearProgramException error) { stop = error.Message; break; }
                 if (playback.Completed != before) receipts++;
             }
             else if (playback.AwaitingPlayback && encounter.CompletePlayback(playback.Requested)) receipts++;
@@ -279,7 +317,7 @@ internal static class DiscBattleContracts
             stop = $"tick budget: waiting on {state.Queue.Playback.Current.Kind} of slot {state.Queue.Actor?.Slot}; " + drawing.Describe();
         Console.WriteLine($"DISC_BATTLE_RUN battle={field}.{formation}{(drawn ? $" drawn drawings={drawing!.Drawings} frames={drawing.Frames} spawns={drawing.Vm.Spawns} controllers={drawing.Vm.ControllersStarted} most_tasks={drawing.Vm.MostTasks} modules={drawing.Vm.ModuleDrawingsStarted}{(drawing.Vm.ModuleKinds.Count > 0 ? "(" + string.Join(',', drawing.Vm.ModuleKinds.Select(k => $"{k.Key}:{k.Value}")) + ")" : "")} {(warpFrames > 0 ? $" warp_frames={warpFrames}" : "")} status_drawings={drawing.StatusDrawingsStarted} vram_moves={drawing.VramMoves}" : "")} ticks={ticks}{(items ? $" item_commits={itemsUsed}" : "")}{(ether ? $" ether_commits={ethers} ability_gear_frames={abilityGearFrames}" : "")} player_attacks={attacks}{(gear ? $" gear_calls={gearCalls} boarded={string.Join(',', Enumerable.Range(0, 3).Where(slot => state[slot].Filled && state[slot].Mounted))}" : "")} receipts={receipts} stop=\"{stop}\"");
         world.RandomDrawn = null;
-        Console.WriteLine($"DISC_BATTLE_END battle={field}.{formation} " + string.Join(" ", Enumerable.Range(0, BattleState.SlotCount).Where(slot => state[slot].Filled).Select(slot => $"slot{slot}={state[slot].Hp}/{state[slot].MaxHp}")));
+        Console.WriteLine($"DISC_BATTLE_END battle={field}.{formation} " + string.Join(" ", Enumerable.Range(0, BattleState.SlotCount).Where(slot => state[slot].Filled).Select(slot => $"slot{slot}={state[slot].Hp}/{state[slot].MaxHp}")) + $" turns={state.Cycle.Requested}");
         if (host != null) Console.WriteLine($"DISC_BATTLE_EVENT battle={field}.{formation} event={new BattleFormation(BattleArenaSource.Formation(FieldArchive.Load(disc, field).Encounters, formation)).Event} calls={calls} event_frames={eventFrames} executed={encounter.Event!.Executed} halted={(state.Script!.Halted ? 1 : 0)} camera_mode={state.Script.CameraMode} routines={string.Join(',', host.Calls.Select(p => $"{p.Key}:{p.Value}"))}");
         world.EndBattle();
     }

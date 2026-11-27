@@ -10,33 +10,6 @@ namespace Xeno.Tests.Domain;
 /// <summary>Native Gear attack levels, Deathblow input, fuel and Charge against retail routine results.</summary>
 internal static class GearCombatContracts
 {
-    /// <summary>The route qualifier's Gear command policy: only ordinary button edges, chosen from visible state.</summary>
-    internal static int Policy(BattleEncounter encounter)
-    {
-        var state=encounter.State;var selection=state.Selection;var actor=state[state.Cycle.Slot];var pilot=actor.Character;long fuel=pilot.Gear.Fuel;var table=encounter.GearAttacks;
-        if(selection.Stage is BattleSelectionStage.Targeting or BattleSelectionStage.List)return 0x20;
-        var controls=state.Controls;int opening=0;
-        for(int tier=Math.Min(state.GearTurnLevel,3);tier>=1 && opening==0 && table.Length==15;tier--)
-            for(int strength=3;strength>=1;strength--)
-            {
-                int record=3+(tier-1)*3+strength-1;
-                if((pilot.Abilities2&(0x8000>>record))!=0 && table[record].Installed && fuel>=table[tier-1].Fuel+table[record].Fuel){opening=tier;break;}
-            }
-        if(controls.AttackPage)
-        {
-            if(state.GearStep!=0)
-            {
-                for(int strength=3;strength>=1;strength--){int record=encounter.GearRecord(strength);if(record>=0 && fuel>=table[record].Fuel)return strength==3?0x20:strength==2?0x10:0x80;}
-                return 0x40;
-            }
-            if(opening!=0)return opening==3?0x20:opening==2?0x10:0x80;
-            return fuel>=table[2].Fuel?0x20:fuel>=table[1].Fuel?0x10:fuel>=table[0].Fuel?0x80:0x40;
-        }
-        BattleParticipant? enemy=null;for(int slot=3;slot<BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
-        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
-        if(fuel<table[0].Fuel+table[3].Fuel)return controls.GuardCommand?0x20:controls.AttackCommand?0x8000:0x2000;
-        return controls.AttackCommand?0x20:0x2000;
-    }
     public static void Simulate(string argument)
     {
         var parts=argument.Split('|');using var save=JsonDocument.Parse(File.ReadAllText(parts[0]));using var combat=JsonDocument.Parse(File.ReadAllText(parts[1]));int runs=int.Parse(parts[2]),wins=0;
@@ -44,15 +17,17 @@ internal static class GearCombatContracts
         {
             var world=XenoWorld.ReadSave(save.RootElement);world.RandomSeed=unchecked(world.RandomSeed+(uint)run*2654435761u);
             var encounter=new BattleEncounter(world,combat.RootElement,new(new XenogearsCombatRules()));var state=encounter.State;
+            var feedback=new Xeno.Tests.GearPlayer.Feedback();
             long enemyHp=state[3].Hp;var dealt=new long[3];var taken=new long[3];var actions=new int[3];int enemyActions=0,smiles=0,charges=0,deathblows=0;long[] before=[state[0].Hp,state[1].Hp];bool released=true;
             for(int tick=0;tick<400000 && state.Phase is not (BattlePhase.Victory or BattlePhase.Defeat);tick++)
             {
+                feedback.Observe(encounter);
                 if(encounter.PlayerCanAct)
                 {
                     if(!released){encounter.SetButtons(0);released=true;}
                     else
                     {
-                        int slot=state.Cycle.Slot,menu=state.Controls.Menu,buttons=Policy(encounter);long fuel=state[slot].Character.Gear.Fuel;
+                        int slot=state.Cycle.Slot,menu=state.Controls.Menu,buttons=Xeno.Tests.GearPlayer.Command(encounter,feedback:feedback);long fuel=state[slot].Character.Gear.Fuel;
                         encounter.SetButtons(buttons);released=false;
                         if(menu is 3 or 0x12 && buttons==0x20)charges++;
                     }

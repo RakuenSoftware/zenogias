@@ -6,10 +6,8 @@ namespace Xeno.Battle;
 /// <summary>The battle's answers to the Gear interpreter (IGearHost battle members), from the one battle state.</summary>
 public sealed partial class BattleGears
 {
-    /// <summary>800bf6f8: 80059464 - (800d2d68 != 0): the tasks the action allocated that are still alive (the effect
-    /// interpreter's count, <see cref="BattleEffectVm.CountedTasks"/>); the hit display's task 800d2d68 is not one of the
-    /// effect interpreter's tasks here, so nothing is subtracted.</summary>
-    public int Pending() => (Effects ?? throw new GearProgramException("Gear 800bf6f8: the effect interpreter's task count (80059464) is not connected.")).CountedTasks;
+    /// <summary>800bf6f8: the shared kernel count 80059464 minus the total object's presence (800d2d68 != 0).</summary>
+    public int Pending() => (Effects ?? throw new GearProgramException("Gear 800bf6f8: the effect interpreter's task count (80059464) is not connected.")).PendingTasks;
     /// <summary>02/03 with +35 -> 800ab1d8: the count closes (80059464 = 800591ac = 0), then 80080c6c(slot): the slot's
     /// action is over; the playback of the acting combatant completes.</summary>
     public void EndAction(int slot) { Effects?.CloseTaskCount(); ActionDone(slot); }
@@ -27,6 +25,19 @@ public sealed partial class BattleGears
         Controllers[slot] = null; if (slot >= 0x13) Rigs[slot] = null;
         SetUpBlocks[slot]?.Release(Heap); SetUpBlocks[slot] = null;
     }
+    /// <summary>800ae824 -> 800a3484 with an index at or past +10c: the halfword -1 at +110 + 70h * index, an address in the
+    /// heap past the emitter block (800aa6e0's, 70h * +10c bytes), stored into whatever <see cref="Heap"/> holds there (the
+    /// set-up's next blocks: the screen slots, the moved model, ...). A clone (800ab8e0) shares its owner's +110 and +20.</summary>
+    public void StopEmitterPast(GearController c, int index)
+    {
+        string writer = $"Gear {c.Name}: timeline emitter {index} of {c.Emitters.Length} (800ae824 -> 800a3484: -1 at +110 + 70h * {index})";
+        var blocks = SetUpBlocks[c.Slot] ?? throw new GearProgramException($"{writer}: the set-up's heap blocks of slot {c.Slot} are not modelled.");
+        int emitters = blocks.Blocks.FindIndex(b => b.Role == "emitters");
+        if (emitters < 0) throw new GearProgramException($"{writer}: the Gear has no emitter block (+10c 0: 800aa6e0 leaves +110 as the controller block held it, which is not modelled).");
+        try { Heap.WriteHalf(blocks.Blocks[emitters].Address + 0x70u * (uint)index, 0xffff, writer); }
+        catch (KernelHeapUnknownException e) { throw new GearProgramException(e.Message); }
+    }
+
     /// <summary>800c3e30: the target mask of the action being started.</summary>
     public int Targets => Target;
     /// <summary>800c3d40: the slot whose Gear the last start named.</summary>

@@ -170,6 +170,9 @@ public sealed partial class BattleActionRecords
     public int Amount(int record, int slot, string reader) => (short)Read16((uint)(Base + record * Size + Amounts + 2 * slot), reader);
     /// <summary>800c4000 + record*48h + slot: a record's result type byte.</summary>
     public int Type(int record, int slot, string reader) => Read8((uint)(Base + record * Size + Types + slot), reader);
+    /// <summary>800c400b + record*48h: the consumed record's acting slot (+23), also for inlined reactions.</summary>
+    public int ActorOf(int record, string reader) => Read8((uint)(Base + record * Size + Actor), reader);
+
     /// <summary>800c402f + record*48h: a record's kind byte.</summary>
     public int KindOf(int record, string reader) => Read8((uint)(Base + record * Size + Kind), reader);
 

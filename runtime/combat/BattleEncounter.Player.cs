@@ -83,6 +83,8 @@ public sealed partial class BattleEncounter
     public FootDeathblowPatterns? FootPatterns=>_footPatterns;
     /// <summary>Whether the slot's on-foot Deathblow row has a drawing (its attack record is installed).</summary>
     public bool FootDeathblowInstalled(int slot,int row)=>(uint)slot<3 && (uint)row<7 && _footDeathblows[slot] is { } table && table[row].Installed;
+    /// <summary>The current on-foot actor's installed source rows and native banked-AP costs (record byte 17h).</summary>
+    public ReadOnlySpan<BattleFootDeathblow> FootDeathblows=>State.Cycle.Slot is >=0 and <3 && !State[State.Cycle.Slot].Mounted && _footDeathblows[State.Cycle.Slot] is { } table?table:[];
     /// <summary>The Gear attack table the current mounted player uses, or empty.</summary>
     public ReadOnlySpan<BattleGearAttack> GearAttacks=>State.Cycle.Slot is >=0 and <3 && State[State.Cycle.Slot].Mounted && _gearAttacks[State.Cycle.Slot] is { } table?table:ReadOnlySpan<BattleGearAttack>.Empty;
     /// <summary>The record a strength input would queue now: a basic attack, or the opened tier's Deathblow. -1 when retail ignores the input.</summary>
@@ -126,8 +128,20 @@ public sealed partial class BattleEncounter
         // 8008afa0: 800bc404(800d2c94 | actor), the hit target and the actor.
         State.Controls.CameraActor=actor.Slot;State.Controls.CameraTarget=target;
         FirstGearInput(actor,target);   // 80083f00 -> 80087af0
-        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:attack.DamageRecord,Animation:attack.Animation,TargetMask:1<<target));
+        State.PlayerPlan.Add(new(BattleActionKind.Attack,DamageRecord:attack.DamageRecord,Animation:GearAnimation(actor,attack.DamageRecord,attack.Animation,target),TargetMask:1<<target));
         var queue=State.Queue;queue.ExpectedActor=actor;queue.ExpectedProgram=BattleProgram.PlayerAttack;queue.Requested=checked(queue.Requested+1);return true;
+    }
+    /// <summary>
+    /// The action kind (the Gear animation 800b9f04 plays) of a mounted party attack: the calculation stores the evaluated
+    /// record's halfword +2 in 800d2c98 (8009c418..8009c428), which 80087af0 writes as the record's kind (80087e24); against
+    /// a recipient on foot (entity +15ah bit 80h clear) 8009ca90 has moved the basic records 0..2 to 15..17 and the mode-4
+    /// records 12..14 to the same three, so their animation is that record's. Deathblow records 3..11 keep their own.
+    /// </summary>
+    private int GearAnimation(BattleParticipant actor,int record,int animation,int target)
+    {
+        if(!actor.Mounted || (uint)actor.Slot>=3 || State[target].Mounted || record is not (<3 or >=12 and <15) || record<0)return animation;
+        var animations=_gearFootAnimations[actor.Slot]??throw new InvalidOperationException($"Slot {actor.Slot}: Gear record {record} against a recipient on foot needs records 15..17 (8009ca90), which the Gear bank does not hold.");
+        return animations[record<3?record:record-12];
     }
     public bool Defend()
     {

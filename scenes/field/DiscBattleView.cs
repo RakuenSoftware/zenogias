@@ -1,6 +1,7 @@
 using Godot;
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using Wol.Engine.Combat;
 using Wol.Engine.World;
 using Xeno.Combat;
@@ -41,6 +42,7 @@ public partial class DiscBattleView : Node3D
     public IReadOnlyDictionary<int, int> Stances => _stances;
     private readonly Dictionary<int, int> _stances = new();
     private readonly List<CharacterAsset> _assets = new();
+    private readonly Dictionary<CharacterAsset, Texture2D[]> _assetPictures = new();
     /// <summary>The engine routines of the battle (fader, dialogue, sprites, ...) the event interpreter and battle start call.</summary>
     public DiscBattleEventHost Host { get; private set; } = null!;
     /// <summary>Battle end's closing run (the event's included) has finished.</summary>
@@ -75,18 +77,37 @@ public partial class DiscBattleView : Node3D
             _sheetReads[slot] = reads;
         });
         var made = CharacterAsset.Load(content.Definition, content.Images, BattleHz, out var asset);
-        if (made != Error.Ok) { asset.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
-        _assets.Add(asset); _slotAssets[slot] = asset;
-        // A Gear's body has no sprite: its drawing is carried by the effect actors alone (PresentTask).
-        if (Playback.Sprites[slot] == null) return;
-        string id = Encounter.State[slot].ActorId;
-        var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
-        if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
+        if (made != Error.Ok) { asset.Dispose(); foreach (var picture in content.Images.Values.Distinct()) picture.Dispose(); throw new InvalidOperationException($"Battle drawing of slot {slot} did not load: {made}"); }
+        _slotAssets.TryGetValue(slot, out var previous);
+        _assets.Add(asset); _assetPictures.Add(asset, content.Images.Values.Distinct().ToArray()); _slotAssets[slot] = asset;
+        // A Gear's body has no sprite; pooled effect actors can still carry its previous bank, even while hidden.
+        if (Playback.Sprites[slot] != null)
+        {
+            string id = Encounter.State[slot].ActorId;
+            var set = Field.SetCharacter(id, asset, preservePresentation: Field.SpriteStates.ContainsKey(id));
+            if (set != Error.Ok) throw new InvalidOperationException($"Slot {slot} cannot take its battle drawing ({set}).");
+        }
+        if (previous != null)
+        {
+            foreach (var (actor, shown) in _shownEffects.ToArray())
+                if (ReferenceEquals(shown.Asset, previous))
+                {
+                    var set = Field.SetCharacter(actor, asset, preservePresentation: true);
+                    if (set != Error.Ok) throw new InvalidOperationException($"Effect {actor} cannot refresh its battle drawing ({set}).");
+                    _shownEffects[actor] = (asset, shown.Clip, shown.Look);
+                }
+            var retired = Field.RetireCharacterAsset(previous);
+            if (retired != Error.Ok) throw new InvalidOperationException($"Slot {slot}'s previous drawing is still owned ({retired}).");
+            foreach (var picture in _assetPictures[previous]) picture.Dispose();
+            _assetPictures.Remove(previous); _assets.Remove(previous);
+        }
     }
 
     private Xeno.Sound.XenoSound? _sound;
     /// <summary>The battle's starter owns the music (<see cref="BattleHandoff.StarterMusic"/>).</summary>
     private bool _starterMusic;
+    /// <summary>The next queued battle owns the current battle track; its final return restores the original field piece.</summary>
+    internal bool PreserveMusicOnExit { get; set; }
 
     public override void _Ready()
     {
@@ -96,7 +117,7 @@ public partial class DiscBattleView : Node3D
             var request = loop.DiscBattleRequest ?? throw new InvalidOperationException("The disc battle scene has no request.");
             LoadTimings.Start();
             FieldId = request.Field & 0x3fff; Formation = request.Formation;
-            var disc = DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1);
+            var disc = loop.Disc;
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
             // The formation buffer 800658dc: the field's encounter section, or the world-map region the map chose (80075e7c).
             var encounters = request.EncounterBlock(disc);
@@ -213,10 +234,9 @@ public partial class DiscBattleView : Node3D
             }
             StartCamera(arena); LoadTimings.Lap("camera");
             StartInterface(disc, enemySet); LoadTimings.Lap("interface");
-            // The battle's sound on the one sound service: entry sounds (8001bbac, entry mode 0 as an encounter starts,
-            // 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
+            // The battle's sound on the one sound service: entry sounds (8001bbac, requested mode 8005954c), the field's battle piece with the field piece held (800783a0), the battle event set.
             _sound = assets.Sound(disc);
-            _sound.BattleEntry(0); if (!request.StarterMusic) _sound.StartBattleMusic(_sound.BattleMusic); _starterMusic = request.StarterMusic; _sound.EnterBattle();
+            _sound.BattleEntry((int)request.Entry); if (!request.StarterMusic && !loop.DiscBattleMusicContinues) _sound.StartBattleMusic(_sound.BattleMusic); _starterMusic = request.StarterMusic; _sound.EnterBattle();
             GD.Print($"XENO_BATTLE_SOUND battle={FieldId}.{Formation} music={_sound.CurrentMusic} held={(_sound.HasHeldMusic ? 1 : 0)} field_music={_sound.FieldMusicBeforeBattle}");
             Host = new DiscBattleEventHost(Field, Encounter, _sound, XenoNames.Load(disc), Camera, Playback, disc);
             // The effect interpreter's tremor (cb, 800c1410) starts the one scene shake (800b3658), as the event's does.
@@ -287,7 +307,13 @@ public partial class DiscBattleView : Node3D
         Playback.Vm.ClearVram = (x, y, width, height) => { Pictures.Words.Fill(x, y, width, height, 0, 0, 0); SheetWritten(x, y, width, height); };
         Playback.Vm.StoreVram = (x, y, width, height) => Pictures.Words.Read(x, y, width, height);
         Playback.Vm.CaptureDisplay = () => XenoVramPictures.CaptureDisplay(Field) is { } frame ? XenoVramPictures.FrameWords(frame) : null;
-        Playback.ReloadResidentWaves = () => throw new NotSupportedException("800bf9ec: directory 0x2c file 1's waves are uploaded again through 8002dde4, which the sound host does not model.");
+        Playback.ReloadResidentPictures = () =>
+        {
+            Xeno.Battle.BattleEffectBanks.UploadCommonPictures(disc, Pictures.Words);
+            foreach (var slot in _sheetSetSlots) _staleSheetSlots.Add(slot);
+        };
+        // The initial common-bank loader (801e6dc8) makes the same uploads before the first battle frame.
+        Playback.ReloadResidentPictures();
         Playback.LoadGearBank = sound.LoadGearBank;
         // The Gears' sounds (800ae220 sets resolved): play 80039e60, level 8003a2e4, volume 8003a3b8.
         if (Playback.Gears is { } gears)
@@ -370,12 +396,13 @@ public partial class DiscBattleView : Node3D
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             // Battle end may hand the frame back to the title loop, which leaves this scene: the view is drawn first.
+            Playback.Frame(Clock, CatchUpCamera);
             PresentFrame(); Clock.End(Xeno.Battle.BattleFrameCost.Elapsed(Encounter.State)); Close(); return;
         }
         else
         {
             Encounter.SetButtons(buttons);
-            var result = Encounter.AdvanceTick();
+            var result = Encounter.AdvanceTick(Clock.HudTicks);
             if (!result.Succeeded) throw new InvalidOperationException(result.Error);
             var playback = Encounter.State.Queue.Playback;
             if (playback.AwaitingPlayback && AcknowledgePlayback)
@@ -434,7 +461,14 @@ public partial class DiscBattleView : Node3D
     private void Close()
     {
         var state = Encounter.State;
-        if (!_closed) { if (!Encounter.AdvanceClosing()) return; _closed = true; }
+        if (!_closed)
+        {
+            if (!Encounter.AdvanceClosing()) return;
+            _closed = true;
+            Playback.BeginEndAnimation(Encounter.EndAnimation);
+            if (Encounter.EndAnimation == BattleEndAnimation.Victory) FrameCamera(-1);
+            else if (Encounter.EndAnimation == BattleEndAnimation.Escape) FrameCamera(0);
+        }
         if (!_finalized)
         {
             if (state.Phase == BattlePhase.Victory && !state.Rewards.Cancelled)
@@ -446,7 +480,7 @@ public partial class DiscBattleView : Node3D
                     var delivered = Encounter.DeliverResults(); if (!delivered.Succeeded) throw new InvalidOperationException(delivered.Error);
                 }
             }
-            if (state.Phase == BattlePhase.Escaped)
+            if (Encounter.EndAnimation == BattleEndAnimation.Escape)
             {
                 // The fader runs 0x28 * 2 task steps (one per blank); the battle steps 0x28 drawn frames.
                 if (_leaveTicks == 0 && Field.SetScreenColorEffect(new(1, 1, 1, 1), 0x28 * 2, CanvasItemMaterial.BlendModeEnum.Sub) != Error.Ok) throw new InvalidOperationException("Cannot present the escape fader.");
@@ -466,9 +500,10 @@ public partial class DiscBattleView : Node3D
         if (Encounter != null && ReferenceEquals(Encounter.World.Battle, Encounter.State)) Encounter.World.EndBattle();
         RetireInterface();
         foreach (var asset in _assets) asset.Dispose();
-        _assets.Clear();
+        foreach (var pictures in _assetPictures.Values) foreach (var picture in pictures) picture.Dispose();
+        _assetPictures.Clear(); _assets.Clear();
         // Battle end: the sets are released and the field piece returns (800790b0).
         Host?.ReleaseEventSet();
-        if (_sound != null) { _sound.LeaveBattle(); if (!_starterMusic) _sound.EndBattleMusic(); _sound = null; }
+        if (_sound != null) { _sound.LeaveBattle(); if (!_starterMusic && !PreserveMusicOnExit) _sound.EndBattleMusic(); _sound = null; }
     }
 }

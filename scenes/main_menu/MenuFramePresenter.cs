@@ -29,6 +29,8 @@ public sealed class MenuFramePresenter : IDisposable
 {
     public static readonly Vector2 Frame = new(320, 224);
     private readonly Dictionary<string, ImageTexture> _textures = new(StringComparer.Ordinal);
+    /// <summary>Direct-copy pictures belong to this frame; reusable page pictures remain in the cache.</summary>
+    private readonly List<ImageTexture> _copies = new();
     /// <summary>The VRAM words each decoded picture read (its texel rectangle and CLUT row), for <see cref="Invalidate(int, int, int, int)"/>.</summary>
     private readonly Dictionary<string, (Rect2I Texels, Rect2I Colours)> _reads = new(StringComparer.Ordinal);
     public PsxVram? Vram { get; set; }
@@ -44,6 +46,7 @@ public sealed class MenuFramePresenter : IDisposable
 
     public List<CanvasPolygon> Polygons(IEnumerable<MenuPacket> packets)
     {
+        foreach (var copy in _copies) copy.Dispose(); _copies.Clear();
         var polygons = new List<CanvasPolygon>(); int mode = 0; uint window = 0;
         foreach (var packet in packets)
         {
@@ -63,7 +66,8 @@ public sealed class MenuFramePresenter : IDisposable
                     if (Vram != null && cw > 0 && ch > 0)
                     {
                         var picture = Vram.DecodeDirect(sx, sy, cw, ch);
-                        var texture = ImageTexture.CreateFromImage(Image.CreateFromData(cw, ch, false, Image.Format.Rgba8, picture.Pixels));
+                        using var image = Image.CreateFromData(cw, ch, false, Image.Format.Rgba8, picture.Pixels);
+                        var texture = ImageTexture.CreateFromImage(image); _copies.Add(texture);
                         var o = new Vector2(dx, dy);
                         polygons.Add(new(texture, [o, o + new Vector2(cw, 0), o + new Vector2(0, ch), o + new Vector2(cw, ch)], [Vector2.Zero, Vector2.Right, Vector2.Down, Vector2.One], [Colors.White, Colors.White, Colors.White, Colors.White]));
                     }
@@ -261,7 +265,11 @@ public sealed class MenuFramePresenter : IDisposable
     }
 
     /// <summary>Forget the decoded pictures (the VRAM changed under them).</summary>
-    public void Invalidate() { foreach (var texture in _textures.Values) texture.Dispose(); _textures.Clear(); _reads.Clear(); }
+    public void Invalidate()
+    {
+        foreach (var copy in _copies) copy.Dispose(); _copies.Clear();
+        foreach (var texture in _textures.Values) texture.Dispose(); _textures.Clear(); _reads.Clear();
+    }
 
     /// <summary>Forget only the decoded pictures that read a word of the written rectangle (a VRAM upload); the others still
     /// show what the VRAM holds.</summary>

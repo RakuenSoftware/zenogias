@@ -19,12 +19,12 @@ At start the content owner (`XenogearsAssets`) checks that both discs are instal
 The discs are opened once per process (`DiscFieldView.Discs`): the start reads only the two `disc.json` indexes, each
 later read checks its own file's size, and the install verified every hash.
 
-Development requirements are Godot 4.7.2 .NET, .NET 10 and the native shared engine build:
+Development requirements are .NET 10 and the vendored engine SDK's qualified Godot 4.7.2 .NET editor:
 
 ```sh
-python3 -m SCons -C addons/wol_engine game_root=../.. platform=linux target=template_release arch=x86_64 precision=single -j4
+python3 packaging/vendor_engine.py --commit "$(python3 -c 'import json; print(json.load(open("addons/wol_engine/VENDOR.json"))["commit"])')" --replace
 dotnet build
-godot-dotnet --path .
+.cache/engine-editor/linux-x64/Godot_v4.7.2-stable_mono_linux.x86_64 --path .
 ```
 
 ## Runtime

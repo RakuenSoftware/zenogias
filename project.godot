@@ -1,8 +1,10 @@
 config_version=5
 
 [application]
-config/name="Xeno"
-config/description="Xenogears reconstruction on the shared WoL engine."
+config/name="Project Zenogias"
+config/description="Project Zenogias: a Xenogears reconstruction on the shared WoL engine."
+config/use_custom_user_dir=true
+config/custom_user_dir_name="godot/app_userdata/Xeno"
 run/main_scene="res://scenes/startup.tscn"
 config/features=PackedStringArray("4.7", "C#", "Forward Plus")
 config/icon="res://assets/branding/wol_icon.png"
@@ -14,6 +16,7 @@ boot_splash/use_filter=true
 boot_splash/minimum_display_time=0
 
 [autoload]
+EngineScripts="*res://runtime/EngineScripts.cs"
 DisplaySettings="*res://addons/wol_engine/runtime/display/DisplaySettings.cs"
 SceneManager="*res://addons/wol_engine/runtime/SceneManager.cs"
 InputBindings="*res://addons/wol_engine/runtime/controls/InputBindings.cs"

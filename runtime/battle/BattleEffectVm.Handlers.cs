@@ -573,36 +573,44 @@ public sealed partial class BattleEffectVm
     /// object's rotation and scale; then the program starts (80023538) and the type's start (80024730).</summary>
     public BattleEffectTask Spawn(BattleEffectTask parent, byte[] bank, int header, SpriteSetRecord? record = null)
     {
-        parent.Set32(0xb0, parent.U32(0xb0) | 0x800);
-        var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? parent.Place };
-        child.Initialize();
-        int type = HeaderType(bank, header);
-        if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
-        int mode = DrawingMode(type); child.HasObject = mode != 0;
-        uint drawing = (uint)(type & 0xf) << 13 | (parent.U32(0x40) & 0x1f00u) | (parent.U32(0x40) & 0x40000u);
-        uint word = (uint)(mode & 3) | (parent.U32(0x3c) & 8u) | (parent.U32(0x3c) & 0x10u) | (parent.U32(0x3c) & 0xff00u);
-        child.Set32(0x3c, (word | 0x04000000u) & ~4u);
-        child.Set32(0x18, parent.S32(0x18)); child.Set16(0x32, parent.S16(0x32)); child.Set16(0x2c, parent.S16(0x2c)); child.Set16(0x34, parent.U16(0x34));
-        uint b0 = parent.U32(0xb0) & 0x200u;
-        if ((parent.U32(0xb0) & 0x200u) != 0) { drawing = (drawing & ~0x1f00u) | 0x300u; child.Set16(0x3a, parent.U16(0x3a)); }
-        child.Set32(0x40, drawing);
-        child.Slot = parent.Slot;
-        child.Set32(0xb0, (b0 & ~0x100u) | (parent.U32(0xb0) & 0x100u));
-        child.SpeedWord = (child.SpeedWord & ~0x40u) | (parent.SpeedWord & 0x40u);
-        child.SpeedWord = (child.SpeedWord & 0xfff8007fu) | (parent.SpeedWord & 0x7ff80u);
-        child.SpeedWord = (child.SpeedWord & ~4u) | (parent.SpeedWord & 4u);
-        // 80023e4c..80023e6c: outside a travelling parent (+a8 bit 0 clear) the child shares the parent's +7c record.
-        child.Travel = parent.Travelling ? null : parent.Travel;
-        child.VmWord &= ~1u;
-        child.Set16(0x82, parent.S16(0x82)); child.Set8(0x8d, parent.U8(0xaf)); child.Set32(0x78, parent.S32(0x78));
-        foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
-        if (mode != 0) Array.Copy(parent.Object, child.Object, 0xc);
-        Start(child, bank, header);
-        parent.Children.Add(child); Add(child);
-        TypeStart(child, type);
-        Spawns++; if (child.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
-        Host.Spawned(child);
-        return child;
+        // 80023bbc..80023bdc: bit 8 suppresses the kernel allocation count for this spawn,
+        // including nested initial program execution; the caller's flag is restored at the tail.
+        bool counting = CountTasks;
+        if ((parent.U32(0xb0) & 0x100) != 0) CountTasks = false;
+        try
+        {
+            parent.Set32(0xb0, parent.U32(0xb0) | 0x800);
+            var child = new BattleEffectTask { Name = $"{parent.Name}/{header:x}", Parent = parent, Target = parent.Target, Animations = parent.Animations, Primary = parent.Primary, Alternate = parent.Alternate, OnAlternate = parent.OnAlternate, AliasTable = parent.AliasTable, SoundSet = parent.SoundSet, Ticker = BattleEffectTicker.EndsWithProgram, SetRecord = record ?? parent.Place };
+            child.Initialize();
+            int type = HeaderType(bank, header);
+            if (type == 3) type = (int)((parent.U32(0x40) >> 13) & 0xf);
+            int mode = DrawingMode(type); child.HasObject = mode != 0;
+            uint drawing = (uint)(type & 0xf) << 13 | (parent.U32(0x40) & 0x1f00u) | (parent.U32(0x40) & 0x40000u);
+            uint word = (uint)(mode & 3) | (parent.U32(0x3c) & 8u) | (parent.U32(0x3c) & 0x10u) | (parent.U32(0x3c) & 0xff00u);
+            child.Set32(0x3c, (word | 0x04000000u) & ~4u);
+            child.Set32(0x18, parent.S32(0x18)); child.Set16(0x32, parent.S16(0x32)); child.Set16(0x2c, parent.S16(0x2c)); child.Set16(0x34, parent.U16(0x34));
+            uint b0 = parent.U32(0xb0) & 0x200u;
+            if ((parent.U32(0xb0) & 0x200u) != 0) { drawing = (drawing & ~0x1f00u) | 0x300u; child.Set16(0x3a, parent.U16(0x3a)); }
+            child.Set32(0x40, drawing);
+            child.Slot = parent.Slot;
+            child.Set32(0xb0, (b0 & ~0x100u) | (parent.U32(0xb0) & 0x100u));
+            child.SpeedWord = (child.SpeedWord & ~0x40u) | (parent.SpeedWord & 0x40u);
+            child.SpeedWord = (child.SpeedWord & 0xfff8007fu) | (parent.SpeedWord & 0x7ff80u);
+            child.SpeedWord = (child.SpeedWord & ~4u) | (parent.SpeedWord & 4u);
+            // 80023e4c..80023e6c: outside a travelling parent (+a8 bit 0 clear) the child shares the parent's +7c record.
+            child.Travel = parent.Travelling ? null : parent.Travel;
+            child.VmWord &= ~1u;
+            child.Set16(0x82, parent.S16(0x82)); child.Set8(0x8d, parent.U8(0xaf)); child.Set32(0x78, parent.S32(0x78));
+            foreach (int field in new[] { 0x0, 0x4, 0x8, 0xc, 0x10, 0x14 }) child.Set32(field, parent.S32(field));
+            if (mode != 0) Array.Copy(parent.Object, child.Object, 0xc);
+            Start(child, bank, header);
+            parent.Children.Add(child); Add(child);
+            TypeStart(child, type);
+            Spawns++; if (child.Ticker == BattleEffectTicker.CameraController) ControllersStarted++;
+            Host.Spawned(child);
+            return child;
+        }
+        finally { CountTasks = counting; }
     }
 
     /// <summary>

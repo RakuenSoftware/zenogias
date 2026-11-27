@@ -10,7 +10,8 @@ field's own code runs (its loader, its scripts, its camera, its draw); only hard
   - the GTE (COP2) through tests/psx_gte.py (the model tests/fieldvm/psx_gte_full.py, with its lighting and depth cue),
     on every COP2 instruction of the
     executable's and the overlay's code, including those in branch delay slots;
-  - the heap 80031bdc / 800320e8 (first fit between 800c4a70 and 801dc000), the pad (no buttons), sound (the SPU transfer queue 8003bca0 returns;
+  - the executable's heap (initialised with 80031a68; allocations, locks and tagged retirement all run its own code),
+    sampled pad input, sound (the SPU transfer queue 8003bca0 returns;
     the sound driver's memory pool is set as the boot sets it, 80038ec0);
   - the field mecha module's COP2 words (directory 4 file 0x6b9 at 801dc000, which Gear fields load);
   - the LZSS decompressor 80032eb4 runs in Python (same bytes, faster);
@@ -42,7 +43,7 @@ from psx_gte import Gte
 
 P = lambda a: a & 0x1fffffff
 # The heap: the boot places it after the game mode's code (80019b3c: 80031b10(end + 0x800)); its top is below the stack.
-OVERLAY, SAVE, HEAP0, HEAP1 = 0x8006faf0, 0x8006d634, 0x800c4a70, 0x801f0000
+OVERLAY, SAVE, HEAP0, HEAP1 = 0x8006faf0, 0x8006d634, 0x800c4a70, 0x801fc000
 BSS = (0x800af5e4, 0x800c426c)
 ENTRY = 0x80077e88
 MECHA = 0x801dc000
@@ -56,8 +57,9 @@ class Field:
     def __init__(self, image, frames, pads, field=None, entry=None, dumps=(), out=None):
         with XenogearsDisc(image) as d:
             exe = d.executable(); self.overlay = unpack(d.file(36)); kernel = d.file(d.dirs[16] + 1)
-            self.dirs = d.dirs; self.image = image
+            self.dirs = d.dirs; self.entries = d.entries; self.image = image
         self.frames_wanted = frames; self.pads = pads
+        self.pad_frame = -1; self.pad_held = 0; self.pad_repeat_delay = 0
         c = self.cpu = Uc(UC_ARCH_MIPS, UC_MODE_MIPS32 | UC_MODE_LITTLE_ENDIAN)
         # 2 MB of RAM, seen four times over the first 8 MB as the hardware mirrors it (a read past 0x200000 wraps).
         import ctypes
@@ -84,16 +86,21 @@ class Field:
         for at in range(0, size - 8, 4):
             a, j = struct.unpack_from('<2I', exe, 2048 + at)
             if a in (0x240a00a0, 0x240a00b0, 0x240a00c0) and j == 0x01400008: self.bios_calls[load + at + 4] = (a & 0xff, struct.unpack_from('<I', exe, 2048 + at + 8)[0] & 0xffff)
-        self.vram = bytearray(1024 * 512 * 2); self.blocks = {}; self.base = 0
+        self.vram = bytearray(1024 * 512 * 2); self.base = 0
         self.frames = []; self.drawenv = None; self.screens = []; self.panorama = []; self.count = 0
         self.gte = Gte(lighting=True); self.stubs = {}; self.vram_calls = []
         S = self.stubs
         def ret(v=0):
             def f(m): m.reg_write(UC_MIPS_REG_V0, v & 0xffffffff)
             return f
-        S[0x80031bdc] = self.malloc; S[0x800320e8] = self.free; S[0x80031ff8] = ret()   # the heap walk (first fit here)
+        S[0x80035cdc] = self.pad_sample
         def setdir(m): self.base = self.dirs[self.a(0) + self.a(1)] - 2; m.reg_write(UC_MIPS_REG_V0, self.base)
         def fsize(m): m.reg_write(UC_MIPS_REG_V0, (len(self.file(self.base + self.a(0))) + 3) & ~3)
+        # The stream setup 80029eb0 first reads raw FAT size (80028738), then the file's LBA (800289d0). Those helpers
+        # normally read the boot-loaded FAT through 8004fdf0 and the directory word 8004fe14. The boundary's setdir/read
+        # bypass those globals, so supply the same owned FAT metadata here too. Without it a valid stream returns -3.
+        S[0x80028738] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][1] & 0xffffffff)
+        S[0x800289d0] = lambda m: m.reg_write(UC_MIPS_REG_V0, self.entries[self.base + self.a(0)][0] & 0xffffffff)
         def read(m):
             # 800295d8(file, destination, offset, mode): mode 0x100 streams the file through the ring buffer a1 (8002a260:
             # n slots of 8-byte headers at +4, n sectors of 0x800 at +0x24 + 8n; 80029740 makes it current, 8004fe30) and
@@ -187,6 +194,9 @@ class Field:
         def distance(uc, access, address, size, value, data):
             self.distance_writes.append((len(self.frames), '%08x' % uc.reg_read(UC_MIPS_REG_PC), value))
         c.hook_add(UC_HOOK_MEM_WRITE, distance, begin=P(0x800af9f8), end=P(0x800af9fb))
+        # Use one native heap for allocation and retirement. Field changes call 8003218c(tag); a Python allocation map
+        # cannot supply the native block chain that routine walks (GP+1b0). Keep its locks, tags and headers native too.
+        self.call(0x80031a68, HEAP0, HEAP1)
 
     def record_start(self):
         # --field / --entry: the save record's field (+0x231a) and variable 2 (+0x2320, the entrance) the mode starts in.
@@ -202,15 +212,36 @@ class Field:
 
     def boot_state(self):
         """What the boot leaves for the field mode that the field's text reads: the dialogue font and the system text
-        (80033558 / 800335f4 with kernel directory 1 files 4 and 5, each in a heap block of its own, as the boot keeps them),
+        (80033558 / 800335f4 with kernel directory 1 files 4 and 5, locked mode-1 allocations at the heap's top),
         New Game's record (8001b970: the kernel record into 8006d634 with the names as font codes, 80033b34) and New Game's
         window colour (800594d4 = 88 76 54, 8001bb74)."""
         c = self.cpu
-        for data, routine in ((self.font, 0x80033558), (self.system_text, 0x800335f4)):
-            c.reg_write(UC_MIPS_REG_A0, len(data)); c.reg_write(UC_MIPS_REG_A1, 0); self.malloc(c); at = c.reg_read(UC_MIPS_REG_V0)
-            c.mem_write(P(at), data); self.call(routine, at)
+        # Boot 80019660 -> 80028230 -> 800282ec sets mode a0 through this original helper; stream setup retains it.
+        self.call(0x8002a428, 0xa0)
+        # 80019638 starts below the later overlay. Compressed temporary files come from the bottom; 80032e88(file,1)
+        # unpacks to the top and the initializers lock those blocks. A mode-0 unpack would incorrectly put retained text
+        # inside the field's later packet allocations and turn native heap-alias probes into false text mutations.
+        self.call(0x80031a68, OVERLAY, HEAP1)
+        self.call(0x80028470, 0, 1)
+        for number, routine in ((6, 0x80033558), (7, 0x800335f4)):
+            size = self.call(0x80028738, number)
+            packed = self.call(0x80031bdc, size, 0)
+            self.call(0x800295d8, number, packed, 0, 0)
+            self.call(0x800324b8, 0x31)
+            at = self.call(0x80032e88, packed, 1)
+            self.call(routine, at)
+            self.call(0x800320e8, packed)
         self.call(0x8001b970); self.record_start()
         c.mem_write(P(0x800594d4), bytes([0x88, 0x76, 0x54]))
+        # 80019acc: retire unlocked boot blocks above the future BSS, read the overlay, clear BSS, then lower the free
+        # heap to BSS end+4 and reset tags. Retained font/system blocks survive both original 31b10 calls.
+        self.call(0x80031b10, BSS[1] + 0x800)
+        c.mem_write(P(OVERLAY), self.overlay)
+        c.mem_write(P(BSS[0]), bytes(BSS[1] - BSS[0]))
+        for address in self.code_words:
+            if OVERLAY <= address < OVERLAY + len(self.overlay): c.mem_write(P(address), bytes(4))
+        self.call(0x80031b10, BSS[1] + 4)
+        self.call(0x80031a30)
 
     def a(self, i): return self.cpu.reg_read((UC_MIPS_REG_A0, UC_MIPS_REG_A1, UC_MIPS_REG_A2, UC_MIPS_REG_A3)[i])
     def w32(self, a): return struct.unpack('<I', self.cpu.mem_read(P(a), 4))[0]
@@ -222,24 +253,31 @@ class Field:
                 if w in self.code_words: m.mem_write(P(w), bytes(4))
     def file(self, i):
         with XenogearsDisc(self.image) as d: return d.file(i)
-    def malloc(self, m):
-        """80031bdc(size, from_top): first fit over the free gaps, from the bottom or (a1 = 1) from the top; 800320e8 frees."""
-        # Each block has an 8-byte header before it (80031b10's layout; the word at -4 carries flags that 800320a4 /
-        # 800320b8 set and clear) and a size rounded to 4, so that a block taken from the top right under another lands
-        # where the field expects it (the mecha module's 801dc000 above).
-        size = self.a(0)
-        if size >= 0x80000000: raise RuntimeError('heap: negative size %x from %08x' % (size, m.reg_read(UC_MIPS_REG_RA)))
-        n = ((size + 3) & ~3) + 8; top = self.a(1) == 1
-        gaps = []; at = HEAP0
-        for p in sorted(self.blocks):
-            if p - 8 - at >= n: gaps.append((at, p - 8))
-            at = max(at, p - 8 + self.blocks[p])
-        if HEAP1 - at >= n: gaps.append((at, HEAP1))
-        if not gaps: raise RuntimeError('heap: %x bytes' % n)
-        p = (gaps[-1][1] - n if top else gaps[0][0]) + 8
-        self.blocks[p] = n; m.mem_write(P(p - 8), bytes(n)); m.reg_write(UC_MIPS_REG_V0, p)
-    def free(self, m):
-        self.blocks.pop(self.a(0), None); m.reg_write(UC_MIPS_REG_V0, 0)
+    def pad_sample(self, m):
+        """One sampled pad record per drawn frame, then an empty queue (80035cdc).
+
+        8007470c clears the field's held word before 80074738 drains this queue. The reader takes held from 80059570,
+        pressed from 8005948c and repeat from 800594a4 (80074748..800747d8). Writing 800afe9c at DrawOTag loses input.
+        Port 2 stays idle. Repeat follows 800359d4..80035a5c: a new press resets the 32-sample delay, then the held word
+        repeats on every fourth modelled vertical blank. This uses the oracle's existing VSync clock, not wall time.
+        """
+        frame = len(self.frames)
+        if frame == self.pad_frame:
+            m.reg_write(UC_MIPS_REG_V0, 0); return
+        held = 0
+        for word, at in self.pads:
+            if at == frame: held = word & 0xffff
+        pressed = held & ~self.pad_held
+        self.pad_frame, self.pad_held = frame, held
+        if pressed: self.pad_repeat_delay = 0
+        repeated = held
+        if self.pad_repeat_delay < 0x20:
+            self.pad_repeat_delay += 1; repeated = pressed
+        elif self.vblank & 3: repeated = pressed
+        for at, value in ((0x80059570, held), (0x80059574, 0), (0x8005948c, pressed),
+                          (0x80059490, 0), (0x800594a4, repeated), (0x800594a8, 0)):
+            m.mem_write(P(at), struct.pack('<H', value))
+        m.reg_write(UC_MIPS_REG_V0, 1)
     def unmapped(self, uc, access, address, size, value, data):
         uc.mem_map(address & ~0xfff, 0x1000); return True
 
@@ -338,10 +376,6 @@ class Field:
             self.dumped[self.passes] = len(self.frames)
             print('RETAIL_FIELD_DUMP frame=%d drawn=%d prims=%d screen=%s camera=%s clip=%s' % (self.passes, len(self.frames), len(frame['prims']), frame['screen'], frame['camera'], env), flush=True)
             if self.dumps and self.passes >= max(self.dumps): m.emu_stop(); self.frames_wanted = len(self.frames)
-        pad = 0
-        for word, at in self.pads:
-            if at == len(self.frames): pad = word
-        m.mem_write(P(0x800afe9c), struct.pack('<H', pad))
         if len(self.frames) >= self.frames_wanted: m.emu_stop()
 
     def run(self):

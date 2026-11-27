@@ -17,6 +17,11 @@ public partial class ValidateDiscMenus : Node
 {
     private string _prefix = "user://disc-menus";
     private int _captures;
+    private bool _gearService;
+    private int _enginePilot=-1,_engineTarget,_armorPilot=-1,_armorTarget;
+    private readonly System.Collections.Generic.List<(int Item,int Target)> _gearAccessories=new();
+    private int _medicineItem=-1,_medicineTarget;
+    private int _sellItem=-1,_sellKeep;
 
     public override async void _Ready()
     {
@@ -25,7 +30,7 @@ public partial class ValidateDiscMenus : Node
         int code = 1;
         try
         {
-            int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = [];
+            int field = 6, talk = -1, at = -1; bool menu = true, menuAfterShop = false; string[] skips = []; string worldCard="";
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 string Value() => arg[(arg.IndexOf('=') + 1)..];
@@ -34,9 +39,18 @@ public partial class ValidateDiscMenus : Node
                 else if (arg.StartsWith("--capture-prefix=", StringComparison.Ordinal)) _prefix = Value();
                 else if (arg == "--no-menu") menu = false;
                 else if (arg == "--menu-after-shop") menuAfterShop = true;
+                else if (arg == "--gear-service") _gearService = true;
+                // --gear-accessory=ITEM:TARGET_STOCK: the Gear service also buys that Gear accessory on Buy / Parts (as --buy-gear-accessory).
+                else if(arg.StartsWith("--gear-accessory=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-accessory=ITEM:TARGET_STOCK");_gearAccessories.Add((int.Parse(parts[0]),int.Parse(parts[1])));_gearService=true;}
+                else if(arg.StartsWith("--gear-armor=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-armor=PILOT:ARMOR");_armorPilot=int.Parse(parts[0]);_armorTarget=int.Parse(parts[1]);_gearService=true;}
+                else if(arg.StartsWith("--gear-engine=",StringComparison.Ordinal)){var parts=Value().Split(':');if(parts.Length!=2)throw new ArgumentException("--gear-engine=PILOT:ENGINE");_enginePilot=int.Parse(parts[0]);_engineTarget=int.Parse(parts[1]);_gearService=true;}
+                else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--buy-medicine=ITEM:TARGET_STOCK");_medicineItem=int.Parse(parts[0]);_medicineTarget=int.Parse(parts[1]); }
+                else if (arg.StartsWith("--sell-surplus=", StringComparison.Ordinal)) { var parts=Value().Split(':'); if(parts.Length!=2)throw new ArgumentException("--sell-surplus=ITEM:KEEP_STOCK");_sellItem=int.Parse(parts[0]);_sellKeep=int.Parse(parts[1]); }
+                else if (arg.StartsWith("--world-card=", StringComparison.Ordinal)) worldCard=Value();
                 else if (arg.StartsWith("--at=", StringComparison.Ordinal)) at = Convert.ToInt32(Value(), 16);
                 else if (arg.StartsWith("--skip=", StringComparison.Ordinal)) skips = Value().Split(',');
             }
+            if (_sellItem >= 0) _ = new RouteBattlePlayer.ShopSalePlayer(_sellItem, _sellKeep);
             // --skip (analysis only, as ValidateDiscPictures): opcodes other lanes own are stepped over by their length and reported.
             var skipped = new System.Collections.Generic.SortedDictionary<string, int>();
             DiscFieldView.InterpreterCreated = vm =>
@@ -49,6 +63,7 @@ public partial class ValidateDiscMenus : Node
                     }
             };
             var loop = GetNode<TitleLoop>("/root/TitleLoop");
+            if(worldCard!="")loop.Campaign=TitleLoop.ReadCard(System.IO.File.ReadAllBytes(worldCard),DiscFieldView.Discs(TitleLoop.DiscRoot).Disc(1));
             loop.ChangeField(field);
             while (!IsInstanceValid(loop.DiscField) || loop.DiscField!.Interpreter == null) { await Frame(); if (loop.Failure != "") throw new Exception(loop.Failure); }
             var view = loop.DiscField!; var menus = view.State.Menus;
@@ -119,6 +134,7 @@ public partial class ValidateDiscMenus : Node
             }
             if (loop.GearShop.IsOpen) { await GearMerchant(loop, menus); goto talked; }
             if (!loop.Shop.IsOpen) throw new Exception($"The merchant did not open (800adb64={menus.Request:x2}, 8004f350={menus.Pending}; actor {talk} object={target.ObjectFlags:x4} flags4={target.Flags4:x8} pc={target.Pc:x4} current={target.CurrentSlot} slots={string.Join(",", target.Slots.Select(s => $"{s.Priority}@{s.Pc:x4}"))}).");
+            if(_medicineItem>=0 || _sellItem>=0) { await TradeItems(loop); goto talked; }
             var shop = loop.Shop.State!;
             GD.Print($"DISC_MENUS shop open merchant={shop.Catalog.Merchant} stock={shop.Catalog.Stock.Length} gold={shop.MoneyOwned} parameter={menus.Parameter} pending={menus.Pending}");
             for (int frame = 0; loop.Shop.Opening; frame++) { if (frame == 3) await Capture("shop-opening-3"); await Frame(); if (frame > 600) throw new Exception("The merchant's opening never ended."); }
@@ -188,6 +204,32 @@ public partial class ValidateDiscMenus : Node
     private async Task GearMerchant(TitleLoop loop, FieldMenus menus)
     {
         var shop = loop.GearShop.State!;
+        if (_gearService)
+        {
+            var player = new RouteBattlePlayer.DiscMenuPlayer(enginePilot:_enginePilot,engineTarget:_engineTarget,armorPilot:_armorPilot,armorTarget:_armorTarget,gearAccessories:_gearAccessories.ToArray());
+            var accessoriesBefore=_gearAccessories.ConvertAll(plan=>loop.Campaign!.Inventory.Quantity(4<<8|plan.Item));bool capturedPart=false;
+            uint beforeGold=loop.Campaign!.Gold;int beforeEngine=_enginePilot<0?-1:loop.Campaign.Roster.Get(_enginePilot).Gear.EngineId;int beforeArmor=_armorPilot<0?-1:loop.Campaign.Roster.Get(_armorPilot).Gear.ArmourId;bool capturedUpgrade=false;
+            await Capture("gear-service-start");
+            for (int frame = 0; loop.GearShop.IsOpen; frame++)
+            {
+                if (frame >= 2400) throw new Exception("Normal-pad Gear service exceeded 2400 frames.");
+                string? action = player.Step(loop);
+                if (player.Decision != "") throw new Exception(player.Decision);
+                if(!capturedUpgrade && (_enginePilot>=0 || _armorPilot>=0) && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-upgrade-confirm");capturedUpgrade=true;}
+                if(!capturedPart && _gearAccessories.Count>0 && shop.List is { Tune:false } && shop.Question is { Answer:GearShopAnswer.Purchase }){await Capture("gear-part-confirm");capturedPart=true;}
+                if (action != null) RouteBattlePlayer.PressInput(action,true);
+                await Frame();
+                if (action != null) RouteBattlePlayer.PressInput(action,false);
+                Fail(loop);
+            }
+            player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
+            await Capture("gear-service-closed");
+            if(_enginePilot>=0)GD.Print($"DISC_MENUS gear_engine pilot={_enginePilot} engine={beforeEngine}->{loop.Campaign!.Roster.Get(_enginePilot).Gear.EngineId} gold={beforeGold}->{loop.Campaign.Gold}");
+            if(_armorPilot>=0)GD.Print($"DISC_MENUS gear_armor pilot={_armorPilot} armor={beforeArmor}->{loop.Campaign!.Roster.Get(_armorPilot).Gear.ArmourId} gold={beforeGold}->{loop.Campaign.Gold}");
+            for(int index=0;index<_gearAccessories.Count;index++)GD.Print($"DISC_MENUS gear_accessory item={_gearAccessories[index].Item} ({shop.Name(GearPartKind.Accessory,_gearAccessories[index].Item)}) stock={accessoriesBefore[index]}->{loop.Campaign!.Inventory.Quantity(4<<8|_gearAccessories[index].Item)} target={_gearAccessories[index].Target}");
+            GD.Print($"DISC_MENUS gear_service closed pilots={player.GearPilotsChecked} gold={loop.Campaign!.Gold} request={menus.Request:x2} pending={menus.Pending}");
+            return;
+        }
         string GearFrame(string page) => $"DISC_MENUS gear_frame page={page} entry={shop.Selection} options={shop.Options} option={shop.Option} pilot={shop.Pilot!.Id} lines={loop.GearShop.DrawnFrame?.Drawn().Sum(static p => p.Lines().Count()) ?? -1} drawn_by={(loop.GearShop.DrawnFrame != null ? "menu_program" : "none")}";
         GD.Print($"DISC_MENUS gear_shop open merchant={shop.Merchant.Merchant} parameter={menus.Parameter} pilot={shop.Pilot!.Id} gear={shop.Pilot.Gear.Id}");
         // The opening (the arc unfolding, the marks): presses are lost until it ends.
@@ -213,6 +255,36 @@ public partial class ValidateDiscMenus : Node
         GD.Print($"DISC_MENUS gear_shop closed request={menus.Request:x2} pending={menus.Pending} paused={loop.Paused}");
     }
 
+    private async Task TradeItems(TitleLoop loop)
+    {
+        var state=loop.Shop.State!;
+        var player=new RouteBattlePlayer.DiscMenuPlayer(_medicineItem>0?[(_medicineItem,_medicineTarget)]:null,sellItem:Math.Max(0,_sellItem),sellKeep:_sellKeep);
+        int item=_medicineItem>=0?_medicineItem:_sellItem;
+        var world=state.Campaign!;int before=world.Inventory.Quantity(item);uint gold=world.Gold;
+        if(_sellItem>=0 && world.Inventory.Quantity(_sellItem)<=_sellKeep)throw new Exception("The sale UI fixture needs an actual owned surplus to exercise its transaction.");
+        string label=_sellItem>=0?"sale":"medicine";
+        GD.Print($"DISC_MENUS {label}_plan merchant={state.Catalog.Merchant} item={item} owned={before} target={(_sellItem>=0?_sellKeep:_medicineTarget)} gold={gold}");
+        await Capture(label+"-start");bool question=false;
+        for(int frame=0;loop.Shop.IsOpen;frame++)
+        {
+            if(frame>=2400)throw new Exception("Normal-pad trade plan exceeded 2400 frames.");
+            if(!question && state.Page is ShopPage.BuyConfirm or ShopPage.SellConfirm){question=true;await Capture(label+"-total");}
+            string? action=player.Step(loop);
+            if(player.Decision!="")throw new Exception(player.Decision);
+            if(action!=null)RouteBattlePlayer.PressInput(action,true);
+            await Frame();
+            if(action!=null)RouteBattlePlayer.PressInput(action,false);
+            Fail(loop);
+        }
+        player.Finish(loop);if(player.Decision!="")throw new Exception(player.Decision);
+        if(_medicineItem>=0 && world.Inventory.Quantity(_medicineItem)<_medicineTarget)throw new Exception("Merchant closed without the planned medicine stock.");
+        if(_sellItem>=0 && world.Inventory.Quantity(_sellItem)>_sellKeep)throw new Exception("Merchant closed without the planned surplus sale.");
+        if(_sellItem>=0 && _medicineItem<0 && world.Gold!=(uint)Math.Min(9999999L,gold+(long)(before-world.Inventory.Quantity(item))*state.Catalog.Sale(item).Price))throw new Exception("The sale proceeds differ from the native price.");
+        await Capture(label+"-closed");
+        string receipt=_sellItem>=0?"sale_traded":"medicine_bought";
+        GD.Print($"DISC_MENUS {receipt} item={item} owned={before}->{world.Inventory.Quantity(item)} gold={gold}->{world.Gold} native_input=1");
+    }
+
     private static bool TopLevel(MainMenu menu) => menu.IsOpen && menu.Abilities == null && menu.GetType().GetField("_items", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
         && menu.GetType().GetField("_equip", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null
         && menu.GetType().GetField("_statusScreen", System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!.GetValue(menu) == null;
@@ -221,9 +293,9 @@ public partial class ValidateDiscMenus : Node
     private async Task Seconds(double seconds) { ulong end = Time.GetTicksMsec() + (ulong)(seconds * 1000); while (Time.GetTicksMsec() < end) await Frame(); }
     private async Task Tap(string action)
     {
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = true });
+        RouteBattlePlayer.PressInput(action,true);
         await Seconds(0.1);
-        Input.ParseInputEvent(new InputEventAction { Action = action, Pressed = false });
+        RouteBattlePlayer.PressInput(action,false);
         await Seconds(0.1);
     }
     private Task Capture(string name) => Capture(() => name);

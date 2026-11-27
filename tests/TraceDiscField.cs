@@ -38,9 +38,10 @@ public partial class TraceDiscField : Node
             else if (arg.StartsWith("--pad=", StringComparison.Ordinal))
                 foreach (string item in arg[6..].Split(',')) { var parts = item.Split('@'); pads.Add((Convert.ToInt32(parts[0], 16), int.Parse(parts[1]))); }
         }
+        Xeno.Field.FieldInterpreter? traced = null; int tracedFrame = 0;
         try
         {
-            
+
             var loop = GetNode<TitleLoop>("/root/TitleLoop"); loop.SetPhysicsProcess(false);
             var assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); assets.ReloadAssets(); if (assets.Failure != "") throw new InvalidOperationException(assets.Failure);
             bool prepared = false;
@@ -49,18 +50,25 @@ public partial class TraceDiscField : Node
             for (int wait = 0; wait < 2000 && !IsInstanceValid(loop.DiscField) && loop.Failure == ""; wait++) { loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); }
             if (!IsInstanceValid(loop.DiscField)) throw new InvalidOperationException("The field did not start: " + loop.Failure);
             loop.Paused = true;
-            var view = loop.DiscField!; var vm = view.Interpreter;
+            var view = loop.DiscField!; var vm = view.Interpreter; traced = vm;
             using var log = new StreamWriter(output);
             var last = new (int Slot, int Pc)[vm.Entities.Length];
             for (int actor = 0; actor < last.Length; actor++) last[actor] = (-1, -1);
-            string lastWindows = "", lastPortraits = "";
+            string lastWindows = "", lastPortraits = "", left = "";
             for (int frame = 1; frame <= frames && loop.Failure == ""; frame++)
             {
                 int pad = period > 0 && (frame / period) % 2 == 0 ? 0x20 : 0;
                 foreach (var (word, from) in pads) if (frame >= from) pad = word;
                 foreach (var (actor, x, z, at) in places)
                     if (at == frame) view.Host.PlaceActor(actor, x, z);
-                view.Tick(pad);
+                tracedFrame = frame; view.Tick(pad);
+                // The field left (a field change, the world map, a battle): the rest of the trace would tick a retired view.
+                if (loop.DiscMenuOpen) { left = $"frame {frame} to menu request {view.State.Menus.Request:x2}"; log.WriteLine($"f{frame} left {left}"); break; }
+                if (loop.FieldChange != null || !IsInstanceValid(loop.DiscField) || loop.DiscField != view)
+                {
+                    var d = view.State.Transition.Destination; left = $"frame {frame} to {(loop.FieldChange != null ? $"{d.Field & 0x3fff}.{d.Entry}" : "a battle or the world map")}";
+                    log.WriteLine($"f{frame} left {left}"); break;
+                }
                 for (int actor = 0; actor < last.Length; actor++)
                 {
                     var entity = vm.Entities[actor]; var now = (entity.CurrentSlot, (int)entity.Pc);
@@ -90,10 +98,14 @@ public partial class TraceDiscField : Node
                 if (portraits != lastPortraits) { lastPortraits = portraits; log.WriteLine($"f{frame} portraits {portraits}"); }
                 if (frame % 60 == 0) await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
             }
-            GD.Print($"TRACE_DISC_FIELD field={field} frames={frames} control={view.Host.PlayerControlTicked} failure={loop.Failure.Split('\n')[0]}");
+            GD.Print($"TRACE_DISC_FIELD field={field} frames={frames} control={view.Host.PlayerControlTicked} left={left} failure={loop.Failure.Split('\n')[0]}");
             code = 0;
         }
-        catch (Exception error) { GD.PrintErr("TRACE_DISC_FIELD error " + error); }
+        catch (Exception error)
+        {
+            string at = traced is { } t ? $" (frame {tracedFrame}, actor {t.Actor}, pc {t.Entity.Pc:x4})" : "";
+            GD.PrintErr("TRACE_DISC_FIELD error" + at + " " + error);
+        }
         GetTree().Quit(code);
     }
 }

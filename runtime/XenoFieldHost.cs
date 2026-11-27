@@ -252,15 +252,74 @@ public sealed partial class XenoFieldHost : IFieldHost
         Sprites.Add((actor, setup));
         if (Drawings?.Bind(Scene, actor, setup, PartyBank(slot, character)) is { } bound) SetUpSprite(actor, setup, bound.Bank, bound.Placement, bound.Asset);
     }
-    private readonly Dictionary<int, Xeno.Disc.SpriteBank> _partyBanks = new();
+    private readonly Dictionary<int, (Battle.BattleEffectTask Task, long Revision)> _changedPartyParts = new();
     /// <summary>Party slot <paramref name="slot"/>'s bank: the drawing staging chose (8006fabc), else the member itself (its
     /// Gear + 0x10 in a Gear field, 8001acf0), from directory 4 file drawing + 5.</summary>
     private Xeno.Disc.SpriteBank PartyBank(int slot, int character)
     {
+        // 80076ac0 draws from the slot's buffer as field init (800780f4), fe 1e or a menu return last prepared it.
         int drawing = Field.PartyDrawings[slot];
         if (drawing == 0xff) drawing = (CurrentField & 0xc000) != 0 ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10 : character;
-        if (!_partyBanks.TryGetValue(drawing, out var bank)) _partyBanks[drawing] = bank = new Xeno.Disc.SpriteBank(Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5)));
-        return bank;
+        return Field.PartySpriteBanks.TryGet(slot, out var loaded) && loaded.Drawing == drawing ? loaded.Bank : LoadPartyBank(slot, drawing);
+    }
+
+    private Xeno.Disc.SpriteBank LoadPartyBank(int slot, int drawing) => Field.PartySpriteBanks.Load(slot, drawing, ReadPartyBank(drawing), PartyBankReplaced);
+    private byte[] ReadPartyBank(int drawing) => Xeno.Disc.XenoDisc.Unpack(ReadFieldFile(drawing + 5));
+    private void PartyBankReplaced(Xeno.Disc.SpriteBank bank, byte[] previous)
+    {
+        // Native cursors remain offsets into the slot's same fixed buffer, including child programs.
+        if (_spriteVm != null) foreach (var task in _spriteVm.Tasks) { if (ReferenceEquals(task.Code, previous)) task.Code = bank.Data; if (ReferenceEquals(task.Model, previous)) task.Model = bank.Data; }
+        foreach (var task in _spriteTasks.Values) { if (ReferenceEquals(task.Code, previous)) task.Code = bank.Data; if (ReferenceEquals(task.Model, previous)) task.Model = bank.Data; }
+        PartyBankChanged(bank);
+    }
+    /// <summary>8001b044 / 8001b3a8: same-mode handoffs keep bytes; changed modes restore each occupied slot. Retail runs it
+    /// only at field init (800780f4), fe 1e (8009fbbc), menu return (8007a33c) and the leaving step (800a5e98 / 800a5f9c),
+    /// never per drawn frame.</summary>
+    public void PreparePartySpriteBanks(bool force = false)
+    {
+        int mode = (CurrentField & 0xc000) == 0 ? 1 : 2;
+        if (Field.PartySpriteBanks.Mode == mode && !force) return;
+        Span<int> drawings = stackalloc int[3];
+        for (int slot = 0; slot < 3; slot++)
+        {
+            int character = World.PartyIdentity(slot);
+            drawings[slot] = character == 0xff ? 0xff : mode == 1 ? character : (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10;
+        }
+        Field.PartySpriteBanks.Prepare(mode, drawings, ReadPartyBank, PartyBankReplaced, force);
+    }
+    /// <summary>8007a370 / restarted field module (8001b158(0)): decode the party files again into their retained slot
+    /// owners from the slots' drawings (8006fabc), including explicit script replacements; the prepared mode 8004f31c (which
+    /// the main loop's exit cleared, 80078b20) is not set again. The party organization (<paramref name="stageParty"/>)
+    /// restages the slots from the party list (8001b044 -> 8001ad4c / 8001aeb8).</summary>
+    public void RestorePartySpriteBanks(bool stageParty = false)
+    {
+        if (stageParty || !Field.PartySpriteBanks.Restore(ReadPartyBank, PartyBankReplaced)) PreparePartySpriteBanks(force: true);
+    }
+
+    /// <summary>800a3074 stores without a bank bound check. Field init first locks the common sound file (80085890,
+    /// directory 4 native file a8), then allocates three 14000-byte party drawing buffers (80077c98..80077d10).
+    /// Resolve only those owned sprite bytes; other native memory remains unmodelled and is rejected.</summary>
+    public bool WriteOutsideVariables(int offset, int value)
+    {
+        if ((uint)offset > ushort.MaxValue) return false;
+        uint address = 0x800c3a68u + ((uint)offset & ~1u);
+        // 80019b3c / 80077e88: the field BSS ends at 800c426c; heap reset uses end+4, with an eight-byte header.
+        uint first = 0x800c4278u + ((uint)ReadFieldFile(0xa8).Length + 3u & ~3u) + 8u;
+        const uint capacity = 0x14000, stride = capacity + 8;
+        if (address < first) return false;
+        uint relative = address - first, slot = relative / stride, at = relative % stride;
+        if (slot >= 3 || at + 2 > capacity || !Field.PartySpriteBanks.TryGet((int)slot, out var loaded) || at + 2 > loaded.Bank.Data.Length) return false;
+        if (System.Buffers.Binary.BinaryPrimitives.ReadUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at)) == (ushort)value) return true;
+        System.Buffers.Binary.BinaryPrimitives.WriteUInt16LittleEndian(loaded.Bank.Data.AsSpan((int)at), (ushort)value);
+        PartyBankChanged(loaded.Bank);
+        return true;
+    }
+    private void PartyBankChanged(Xeno.Disc.SpriteBank bank)
+    {
+        if (Drawings == null) return;
+        Drawings.Invalidate(bank);
+        foreach (var pair in _spriteSetups)
+            if (_spriteTasks.TryGetValue(pair.Key, out var task) && (ReferenceEquals(task.Primary, bank) || ReferenceEquals(task.Alternate, bank))) _changedPartyParts[pair.Key] = (task, task.PartsRevision);
     }
     public void AbsentPartyMember(int actor) { if (Scene.Actors.TryGetValue(Id(actor), out var node)) node.Visible = false; }
 
@@ -268,9 +327,17 @@ public sealed partial class XenoFieldHost : IFieldHost
     /// bytes go back to the interpreter (FieldInterpreter.Actors, <see cref="Xeno.Field.FieldEntranceView"/>).</summary>
     public (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
     {
-        if (Entrances.Count == 0) return null; // 8009fa54: a script without the 0xff entrance table places nothing
-        if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
-        var row = Entrances[entry];
+        Xeno.Disc.FieldEntrance row;
+        if (SceneData is { } source)
+        {
+            if (!Xeno.Disc.FieldSceneSource.TryEntrance(source.Archive.Script, entry, out row)) return null;
+        }
+        else
+        {
+            if (Entrances.Count == 0) return null;
+            if ((uint)entry >= (uint)Entrances.Count) throw new InvalidOperationException($"Field entry {entry} is past the {Entrances.Count} entrances of the field.");
+            row = Entrances[entry];
+        }
         Scene.ActorWalkmeshes[Id(actor)] = row.Layer;
         PlaceActor(actor, row.X, row.Z);
         return (row.Camera, row.Facing);
@@ -853,7 +920,7 @@ public sealed partial class XenoFieldHost : IFieldHost
             // goes to black or from it over the same frames; with no frames (a zero divisor) it stays where it starts.
             if (effect.Mode != 2 || effect.Red != effect.Green || effect.Red != effect.Blue) throw new InvalidOperationException($"Screen layer 0 is the fader; mode {effect.Mode} colour {effect.Red:x}/{effect.Green:x}/{effect.Blue:x} is not a fade.");
             if (effect.Active == 0) Scene.FadeScreen(fadeIn: true, 1);
-            else if ((short)effect.Ticks > 0) { Scene.FadeScreen(fadeIn: effect.RedStep < 0, effect.Ticks); Scene.ScreenFade.Color = new Color(0, 0, 0, effect.Red / 65280f); Scene.FadeJob.Start = Scene.ScreenFade.Color; }
+            else if ((short)effect.Ticks > 0) { float level = effect.Red / 65280f, end = effect.RedStep < 0 ? 0 : 1; Scene.SetScreenFade(ScreenFadeMode.Mix, level, (end - level) / effect.Ticks); }
             else Scene.FadeScreen(fadeIn: effect.Red == 0, 1);
             return;
         }

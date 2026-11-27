@@ -19,6 +19,9 @@ public sealed partial class FieldInterpreter
     /// <summary>Runs cut at <see cref="RunawayLimit"/> (retail's "EVENTLOOP ERROR" prints), and the last one's actor and PC.</summary>
     public int Runaways { get; private set; }
     public (int Actor, int Pc) LastRunaway { get; private set; }
+    /// <summary>05/06 at their native four-deep limit (800a1870): the actor yields without changing its call state.</summary>
+    public long CallStackOverflows { get; private set; }
+    public (int Actor, int Pc) LastCallStackOverflow { get; private set; }
     /// <summary>Budget of a synchronous run (field start 800a2f30, 800a2400): 0xffff.</summary>
     public const int Unlimited = 0xffff;
 
@@ -312,7 +315,14 @@ public sealed partial class FieldInterpreter
     /// <summary>800a3018: reads variable byte offset <paramref name="variable"/>, unsigned when the script's bitmap says so.</summary>
     public int Get(int variable) => Variables.Read(variable, Script.IsUnsigned(variable));
     /// <summary>800a3074: stores the low 16 bits.</summary>
-    public void Set(int variable, int value) => Variables.Write(variable, value);
+    /// <summary>Diagnostic (route lane only): sees each script store as (actor, pc, variable, value).</summary>
+    public static Action<int, int, int, int>? StoreWatch;
+    public void Set(int variable, int value)
+    {
+        StoreWatch?.Invoke(Actor, Entity.Pc, variable, value);
+        if ((uint)variable >= FieldVariableBank.Length && Host.WriteOutsideVariables(variable, value)) return;
+        Variables.Write(variable, value);
+    }
 
     /// <summary>800acdec: u16 at PC+offset; bit 15 set = the literal value &amp; 0x7fff, otherwise a variable reference.</summary>
     public int ImmediateOrVariable(int offset)

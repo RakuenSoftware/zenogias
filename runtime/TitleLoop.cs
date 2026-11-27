@@ -16,6 +16,22 @@ public partial class TitleLoop : Node
     private static readonly StringName AcceptAction = "ui_accept", CancelAction = "ui_cancel", JumpAction = "field_jump", MediumAction = "battle_medium", UpAction = "ui_up", RightAction = "ui_right", DownAction = "ui_down", LeftAction = "ui_left";
     public bool Paused;
     public int SoundMode, FieldId = -1, FieldEntry, SceneTickHz = 60;
+    // The requested full field word while its scene is being built. Once a field owns it, Control.Field is authoritative
+    // (fe 1e can add graphics flags after loading); FieldId remains the masked archive/routing identity.
+    private int _fieldWord = -1;
+    public int FieldWord
+    {
+        get
+        {
+            if (IsInstanceValid(DiscField) && DiscField!.State is { } activeState) return activeState.Control.Field;
+            if (_discSuspendedField is { } suspended) return suspended.View.State.Control.Field;
+            if (_discBattlingField is { } battling) return battling.View.State.Control.Field;
+            return _fieldWord;
+        }
+    }
+    /// <summary>The installed disc currently in the drive (80028530 / directory word 60), separate from a save's disc word.</summary>
+    public int DiscNumber { get; private set; } = 1;
+    public Xeno.Disc.XenoDisc Disc => DiscFieldView.Discs(DiscRoot).Disc(DiscNumber);
     /// <summary>0x80071b9c: the story map for arrival modes below 8 is chosen by progress against the program's thresholds
     /// (0x8009b566). Disc 1 and Disc 2 carry the same world-map program and map files, so the map reads Disc 1.</summary>
     public const int WorldMapDisc = 1;
@@ -60,12 +76,13 @@ public partial class TitleLoop : Node
     public void ReturnToTitle()
     {
         CloseSaveSlots();
+        FieldPartySpriteBanks.Retire();
         Campaign=null; DropFieldChange(); _discBattlingField=null; ActiveBattling=null;
 
         for (int channel = 0; channel < 8; channel++) Audio.StopSound(channel);
         // 800790a8: a field that starts with battle result 1 frees the piece an encounter kept (80085eec).
         Audio.StopMusic(); Audio.DiscardSuspendedMusic();
-        FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
+        _fieldWord = -1; FieldId = -1; FieldEntry = 0; WorldMapView = null; DiscField = null; DiscBattle = null; DiscBattleRequest = null; DiscBattleMusicContinues = false; _discSuspendedField = null; _discSuspendedMap = null; Failure = ""; Paused = false; SceneTickAccumulator = 0;
         if (MovieOverlay != null) { MovieOverlay.QueueFree(); MovieOverlay = null; }
         DropDiscBattleEntry();
         _ = _scenes.ChangeScene("res://scenes/startup.tscn", 0);
@@ -79,11 +96,12 @@ public partial class TitleLoop : Node
     /// <summary>Vertical blanks per second (NTSC): the clock a field's frames are counted in.</summary>
     public const int VblankHz = 60;
     /// <summary>The one sound service.</summary>
-    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(DiscFieldView.Discs(DiscRoot).Disc(1));
+    public Xeno.Sound.XenoSound DiscSound() => _assets.Sound(Disc);
     public DiscFieldView? DiscField;
 
     public void DiscFieldReady(DiscFieldView view)
     {
+        _fieldWord = view.State.Control.Field;
         DiscField = view; SceneTickHz = DiscFieldHz; SceneTickAccumulator = 0; Audio.PresentationHz = SceneTickHz; Paused = false;
         // 800a5c40 after the load: the old frame is drawn over the new field's first frames (modes 2 to 5); mode 5 first
         // moves it into the new field's VRAM at (320,255). The fade-in itself is the field's screen layer (DiscFieldView).
@@ -107,16 +125,21 @@ public partial class TitleLoop : Node
         }
     }
 
+    /// <summary>Transient party sprite buffers owned by the current field module, retained across its field scenes.</summary>
+    public Field.FieldPartySpriteBanks FieldPartySpriteBanks { get; } = new();
+
     public void ChangeField(int id, int entry = 0, WorldMapArrival? worldMap = null)
     {
+        _fieldWord = id & 0xffff;
         DiscField = null; DiscBattle = null; WorldMapView = null; FieldEntry = entry; SceneTickAccumulator = 0; Paused = true;
         if ((id & 0x3fff) != WorldMapField)
         {
             FieldId = id & 0x3fff;
-            FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1), FieldId); // decoded while the scene changes
+            FieldPreload.Begin(Disc, FieldId); // decoded while the scene changes
             _ = _scenes.ChangeScene("res://scenes/field/disc_field.tscn", 0);
             return;
         }
+        FieldPartySpriteBanks.Retire();
         // The world map is the one world-map owner's (WorldMapView, WorldMapTasks).
         _worldMapArrival = worldMap;
         _worldMapRecord = worldMap is { } cut && (cut.Mode & 0x7fff) >= 8 ? _assets.WorldMapProgram(WorldMapDisc).MapRecord(cut.Mode, Campaign?.Variables.Read(0, false) ?? 0) : null;

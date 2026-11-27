@@ -25,7 +25,8 @@ public partial class ValidateDiscBattle : Node
         int code = 1;
         try
         {
-            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; string traceSprites = ""; var traceTicks = new System.Collections.Generic.HashSet<int>(); var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
+            string battle = "15.0", capture = ""; int ticks = 600; bool escape = false; string party = ""; int wait = 0; bool fight = false, acknowledge = false, gearPlayer = false; int gearOption = -1; bool optionCommitted = false; var ringSeen = new System.Collections.Generic.Dictionary<int, int>(); string worldSave = ""; System.Collections.Generic.HashSet<int> shots = new(); string lastFx = ""; string dumpShatter = ""; string traceSprites = ""; var traceTicks = new System.Collections.Generic.HashSet<int>(); var keys = new System.Collections.Generic.List<(int Tick, string Action)>(); var keyShots = new System.Collections.Generic.HashSet<int>();
+            int readTicks = 0, readAge = 0, dialogueCaptureCount = 0; string readText = ""; Xeno.Tests.RouteBattlePlayer? routePlayer = null; string? routeHeld = null;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--battle=", StringComparison.Ordinal)) battle = arg[9..];
@@ -35,11 +36,23 @@ public partial class ValidateDiscBattle : Node
                 else if (arg.StartsWith("--party=", StringComparison.Ordinal)) party = arg[8..];
                 // --wait=N: the player waits N ticks at the first command before confirming (the camera frames the turn).
                 else if (arg.StartsWith("--wait=", StringComparison.Ordinal)) wait = int.Parse(arg[7..]);
+                // --read=N: read each event-dialogue page for N ticks after typing completes before confirming it.
+                // Default 0 retains the fast confirm taps used by existing battle checks.
+                else if (arg.StartsWith("--read=", StringComparison.Ordinal)) readTicks = int.Parse(arg[7..]);
                 // --fight: the player confirms the ring's command at every turn and confirms through the result screen.
                 else if (arg == "--fight") fight = true;
                 // --gear-player: in a fight a mounted fighter's turn is played on the Gear pages with the controller buttons a
                 // player would press (GearPlayer: Booster, Wild Smile, attack levels, Deathblows, Charge).
                 else if (arg == "--gear-player") gearPlayer = true;
+                // --route-player: in a fight every party turn (on foot and mounted) is the route's battle player's
+                // (RouteBattlePlayer: heals, Gear repairs, Ethers, Deathblows, GearPlayer's Gear page), with its policy switches
+                // (--heal-share, --gear-heal-share, --gear-tactics, ...; RouteBattlePlayer.Option).
+                else if (arg == "--route-player") routePlayer = new Xeno.Tests.RouteBattlePlayer(line => GD.Print($"DISC_BATTLE_PLAYER {line}"));
+                else if (Xeno.Tests.RouteBattlePlayer.Option(arg)) { }
+                // --gear-option=N: with --gear-player, the first mounted party turn turns the ring to Special Options (page 18h),
+                // picks option N and confirms its target; the pilots hold the option as learned (pilot word 8006ed0e bit
+                // 8000h >> N, as a save that learned it would).
+                else if (arg.StartsWith("--gear-option=", StringComparison.Ordinal)) gearOption = int.Parse(arg[14..]);
                 // --world=SAVE: the campaign a save holds (a route save earned by play) instead of New Game.
                 else if (arg.StartsWith("--world=", StringComparison.Ordinal)) worldSave = arg[8..];
                 // --acknowledge: action receipts are acknowledged without drawings (DiscBattleView.AcknowledgePlayback).
@@ -89,6 +102,7 @@ public partial class ValidateDiscBattle : Node
             if (loop.DiscBattle == null) throw new InvalidOperationException("The disc battle did not start.");
             var view = loop.DiscBattle ?? throw new InvalidOperationException("The disc battle did not start.");
             var state = view.Encounter.State; var world = loop.Campaign!;
+            if (gearOption >= 0) foreach (var member in world.Roster.Active) member.GearCommandFlags |= 0x8000 >> gearOption;var gearFeedback=new GearPlayer.Feedback();
             view.AcknowledgePlayback = acknowledge; int resultShown = -1, resultTick = -1;
             GD.Print($"DISC_BATTLE_VIEW battle={battle} arena_actors={view.Field.Actors.Count} sprites={view.Field.SpriteStates.Count} hz={DiscBattleView.BattleHz}");
             for (int slot = 0; slot < BattleState.SlotCount; slot++)
@@ -99,6 +113,25 @@ public partial class ValidateDiscBattle : Node
                 GD.Print($"  slot={slot} {(slot < 3 ? $"character={actor.Character.Id} live_record={live}" : $"enemy_type={actor.EnemyType}")} hp={actor.Hp}/{actor.MaxHp} drawing={view.Field.SpriteStates.ContainsKey(actor.ActorId)} rig={view.Field.Rigs.ContainsKey(actor.ActorId)} mounted={actor.Mounted} stance={view.Stances[slot]} at=({body.Position.X:0.##},{body.Position.Y:0.##},{body.Position.Z:0.##})");
             }
             int tick = 0, stage = 0, turnTick = -1, gearInputs = 0;
+            // --gear-option: the ring turned toward page 18h (an unvisited neighbour first), the list cursor to the option, then confirm.
+            int SpecialOption()
+            {
+                var selection = state.Selection; var controls = state.Controls;
+                if (selection.Stage == BattleSelectionStage.Targeting) { optionCommitted = true; GD.Print($"DISC_BATTLE_GEAR_OPTION tick={tick} option={gearOption} slot={state.Cycle.Slot} target={selection.Target} fuel={state[state.Cycle.Slot].Character.Gear.Fuel}"); return 0x20; }
+                if (selection.Stage == BattleSelectionStage.List && selection.Kind == BattleSelectionKind.SpecialOptions) return selection.Cursor < gearOption ? 0x4000 : selection.Cursor > gearOption ? 0x1000 : 0x20;
+                if (selection.Stage != BattleSelectionStage.Idle) return 0x40;
+                if (controls.SpecialCommand) return 0x20;
+                int[] pads = [0x2000, 0x4000, 0x8000, 0x1000]; int best = -1;
+                for (int d = 0; d < 4; d++)
+                {
+                    int to = view.Encounter.RingTarget(d); if (to == controls.Menu) continue;
+                    if (to == 0x18) { best = d; break; }
+                    if (best < 0 || ringSeen.GetValueOrDefault(to) < ringSeen.GetValueOrDefault(view.Encounter.RingTarget(best))) best = d;
+                }
+                if (best < 0) { optionCommitted = true; GD.Print($"DISC_BATTLE_GEAR_OPTION tick={tick} option={gearOption} unreachable from page {controls.Menu:x}"); return 0; }
+                ringSeen[view.Encounter.RingTarget(best)] = ringSeen.GetValueOrDefault(view.Encounter.RingTarget(best)) + 1;
+                return pads[best];
+            }
             var spriteTraced = new System.Collections.Generic.List<object>();
             if (traceSprites != "")
             {
@@ -125,6 +158,7 @@ public partial class ValidateDiscBattle : Node
             GD.Print($"DISC_BATTLE_EVENT battle={battle} program={(view.Encounter.EventProgram != null ? $"actors={view.Encounter.EventProgram.ActorCount}" : "none")}");
             for (; tick < ticks && (loop.Failure == "" || escape && pressed || fight); tick++)
             {
+                if(IsInstanceValid(view))gearFeedback.Observe(view.Encounter);
                 for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
                 if (turnTick >= 0) foreach (var (at, action) in keys) { if (tick == turnTick + at) Input.ActionPress(action); else if (tick == turnTick + at + 2) Input.ActionRelease(action); }
                 if (IsInstanceValid(view) && view.Encounter.Event is { Calling: true }) eventFrames++;
@@ -168,21 +202,27 @@ public partial class ValidateDiscBattle : Node
                 }
                 // Every dialogue window's open and close tick (timing comparisons against footage).
                 bool windowNow = IsInstanceValid(view) && view.Field.Dialogues.ContainsKey(DiscBattleEventHost.DialogueChannel);
+                if (!windowNow) { readAge = 0; readText = ""; dialogueCaptured = false; }
                 if (windowNow != windowShown) { GD.Print($"DISC_BATTLE_WINDOW tick={tick} frame={(IsInstanceValid(view) ? view.Clock.Frames : -1)} {(windowNow ? "open" : "close")}"); windowShown = windowNow; }
                 if (IsInstanceValid(view) && view.Field.Dialogues.TryGetValue(DiscBattleEventHost.DialogueChannel, out var window))
                 {
+                    if (readText != window.Label.Text) { readText = window.Label.Text; readAge = 0; dialogueCaptured = false; }
                     if (window.Label.VisibleCharacters < 0 || window.Label.VisibleCharacters >= window.Label.GetTotalCharacterCount())
                     {
+                        readAge++;
                         if (!dialogueCaptured && capture != "")
                         {
                             await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame); await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
-                            GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", "-dialogue.png"));
+                            dialogueCaptureCount++;
+                            GetViewport().GetTexture().GetImage().SavePng(capture.Replace(".png", dialogueCaptureCount == 1 ? "-dialogue.png" : $"-dialogue{dialogueCaptureCount}.png"));
                         }
                         if (!dialogueCaptured) GD.Print($"DISC_BATTLE_EVENT dialogue tick={tick} text=\"{window.Label.Text.Replace("\n", " ")}\" box={window.Panel.Position}/{window.Panel.Size} captured={dialogueCaptured == false && capture != ""}");
                         dialogueCaptured = true;
                     }
+                    else readAge = 0;
                     // A player reading the window: confirm every 16 ticks.
-                    if (tick % 16 == 0) Input.ActionPress("ui_accept"); else if (tick % 16 == 2) Input.ActionRelease("ui_accept");
+                    if (tick % 16 == 0 && readAge >= readTicks) Input.ActionPress("ui_accept");
+                    else if (tick % 16 == 2 || readAge < readTicks) Input.ActionRelease("ui_accept");
                     loop._PhysicsProcess(1.0 / 60); await ToSignal(GetTree(), SceneTree.SignalName.ProcessFrame);
                     continue;
                 }
@@ -228,10 +268,17 @@ public partial class ValidateDiscBattle : Node
                         GD.Print($"DISC_BATTLE_RESULT tick={tick} stage={view.ResultStage} gold={world.Gold} fei_exp={world.Roster.Get(0).PhysicalExp} fei_level={world.Roster.Get(0).Level} captured={shot}");
                         resultShown = view.ResultStage;
                     }
-                    if (gearPlayer && IsInstanceValid(view) && view.ResultStage < 0 && state.Cycle.Stage != Xeno.Combat.TurnStage.Finished && view.Encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted)
+                    if (routePlayer != null && IsInstanceValid(view) && view.ResultStage < 0 && state.Cycle.Stage != Xeno.Combat.TurnStage.Finished)
+                    {
+                        // The route's player holds one action at a time (its own press and rest timing), as the route driver feeds it.
+                        string? tap = routePlayer.Step(view.Encounter, view.PresentedAction);
+                        if (tap != routeHeld) { if (routeHeld != null) Input.ActionRelease(routeHeld); if (tap != null) Input.ActionPress(tap); routeHeld = tap; }
+                    }
+                    else if (routeHeld != null) { Input.ActionRelease(routeHeld); routeHeld = null; }
+                    else if (gearPlayer && IsInstanceValid(view) && view.ResultStage < 0 && state.Cycle.Stage != Xeno.Combat.TurnStage.Finished && view.Encounter.PlayerCanAct && state[state.Cycle.Slot].Mounted)
                     {
                         // Held for two frames, released for two: the battle reads one edge per press (DiscBattleView.Tick).
-                        int buttons = tick % 4 == 0 ? Xeno.Tests.GearPlayer.Command(view.Encounter, booster: true) : 0;
+                        int buttons = tick % 4 != 0 ? 0 : gearOption >= 0 && !optionCommitted && view.Encounter.SpecialOptionListed(gearOption) ? SpecialOption() : Xeno.Tests.GearPlayer.Command(view.Encounter, booster: true, feedback:gearFeedback);
                         if (tick % 4 == 0) { foreach (var (mask, action) in Buttons) if ((buttons & mask) != 0) Input.ActionPress(action); if (buttons != 0) gearInputs++; }
                         else if (tick % 4 == 2) foreach (var (_, action) in Buttons) Input.ActionRelease(action);
                     }
@@ -280,7 +327,9 @@ public partial class ValidateDiscBattle : Node
             for (; reported < host.Calls.Count; reported++) GD.Print($"DISC_BATTLE_EVENT tick={tick} {host.Calls[reported]}");
             if (IsInstanceValid(view) && view.Encounter.Event is { } ev) GD.Print($"DISC_BATTLE_EVENT summary executed={ev.Executed} event_frames={eventFrames} calling={ev.Calling} halted={view.Encounter.State.Script!.Halted} camera_mode={view.Encounter.State.Script.CameraMode} closed={view.Closed} phase={view.Encounter.State.Phase}");
             GD.Print($"DISC_BATTLE_VIEW stop tick={tick} reason=\"{(loop.Failure == "" ? "tick budget" : loop.Failure.Split('\n')[0])}\"");
-            code = captured && (!escape && !fight || returned) ? 0 : 1;
+            // A screenshot taken before a runtime failure is not a successful capture run. Return-mode checks retain
+            // their separate contract: the battle returned, even when the destination field stops at an unimplemented opcode.
+            code = captured && (escape || fight ? returned : loop.Failure == "") ? 0 : 1;
         }
         catch (Exception error) { GD.PrintErr("DISC_BATTLE_VIEW error " + error); }
         GetTree().Quit(code);

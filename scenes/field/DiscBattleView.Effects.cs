@@ -51,7 +51,7 @@ public partial class DiscBattleView
         int slot = Array.IndexOf(Playback.Sprites, task);
         if (slot >= 0) { ShowFrame(Encounter.State[slot].ActorId, task, slot); return; }
         if (task.Released) { RetireEffect(task); return; }
-        if ((task.U32(0x3c) & 3) != 1 || task.Frame == 0) return;
+        if ((task.U32(0x3c) & 3) != 1 || task.Frame == 0 || BuildsNoParts(task)) return;
         // The owner is the combatant whose entity (800c3eb0 + 8c8ch + slot*4) the task descends from: a sprite, or a Gear's
         // body, which a Gear program's cast (73 -> 800b8068 -> 800b7e94) spawns an ability's drawing on. A body draws no
         // sprite of its own: its first drawn set becomes the slot's drawing, which only effect actors carry.
@@ -73,9 +73,20 @@ public partial class DiscBattleView
         ShowFrame(actor, task, owner);
     }
 
+    /// <summary>8001dae8 (8001db50..8001db68): a frame past the count of the set record's frame table (word &amp; 1ffh)
+    /// builds no parts and returns, leaving +40 bits 2..7: the object keeps drawing the parts it had, and a task that never
+    /// built a frame draws nothing (<see cref="Xeno.Battle.BattleEffectVm"/>'s composer makes the same test). A set may declare
+    /// no frames of its own while its program still steps frame numbers (be): the ability resource e9 a Gear body casts
+    /// (800b7e94) is a sheet set with frame word 8000h, whose tasks show frames 1 and 74h; such a frame changes nothing on
+    /// screen, and such a set never becomes a body's drawing.</summary>
+    private static bool BuildsNoParts(BattleEffectTask task) => task.FrameSet is { } set && task.Frame > set.FrameCount;
+
     private void ShowFrame(string actor, BattleEffectTask task, int slot)
     {
-        if (task.Frame == 0) return;
+        if (task.Frame == 0 || BuildsNoParts(task)) return;
+        // Prefix can rebuild and retire the previous bank; read the actor's binding only after that replacement.
+        string? prefix = Prefix(slot, task.FrameSet);
+        if (prefix == null) return;
         _shownEffects.TryGetValue(actor, out var shown);
         if (slot >= 0 && Playback.Sprites[slot] != task && _slotAssets.TryGetValue(slot, out var asset) && !ReferenceEquals(shown.Asset, asset))
         {
@@ -84,8 +95,6 @@ public partial class DiscBattleView
             Field.SetCharacterVisibility(actor, true);
             shown = (asset, "", default);
         }
-        string? prefix = Prefix(slot, task.FrameSet);
-        if (prefix == null) return;
         string clip = $"{prefix}.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}";
         XenoFieldHost.ProgramMirror(Field, actor);
         if (clip != shown.Clip && Field.SetActorAnimation(actor, clip) != Error.Ok) throw new InvalidOperationException($"Battle sprite {task.Name} has no frame {clip}.");
@@ -94,7 +103,7 @@ public partial class DiscBattleView
 
     /// <summary>Sets a slot's drawing carries besides its own and its attack bundle (an ability bank a cast draws from).</summary>
     private readonly Dictionary<int, List<Xeno.Disc.SpriteBank>> _extraSets = new();
-    private readonly Dictionary<Xeno.Disc.SpriteBank, string> _knownSets = new(ReferenceEqualityComparer.Instance);
+    private readonly Dictionary<(int Slot, Xeno.Disc.SpriteBank Bank), string> _knownSets = new();
 
     /// <summary>The clip prefix of the set a task draws from in the slot's drawing; a set not yet in it is added (the drawing
     /// is rebuilt).</summary>
@@ -104,17 +113,18 @@ public partial class DiscBattleView
         // The playback and the drawing decode the same file separately: a set is the slot's own or its bundle when its bytes
         // are.
         static bool Same(Xeno.Disc.SpriteBank a, Xeno.Disc.SpriteBank b) => ReferenceEquals(a, b) || a.Data.AsSpan().SequenceEqual(b.Data);
-        if (_knownSets.TryGetValue(set, out var known)) { RefreshSheets(slot, set); return known; }
-        if (Same(set, drawing.Bank)) return _knownSets[set] = "frame";
-        if (_attackBanks.TryGetValue(slot, out var attacks) && Same(set, attacks)) return _knownSets[set] = "alternate";
+        var identity = (slot, set);
+        if (_knownSets.TryGetValue(identity, out var known)) { RefreshSheets(slot, set); return known; }
+        if (Same(set, drawing.Bank)) return _knownSets[identity] = "frame";
+        if (_attackBanks.TryGetValue(slot, out var attacks) && Same(set, attacks)) return _knownSets[identity] = "alternate";
         if (!_extraSets.TryGetValue(slot, out var extra)) _extraSets[slot] = extra = new();
-        int index = extra.IndexOf(set);
+        int index = extra.FindIndex(candidate => Same(candidate, set));
         if (index >= 0) { RefreshSheets(slot, set); return $"set{index}"; }
         // A set whose pictures lie in VRAM (8001ee68) is composed from the battle's VRAM (the ability's picture stream put
         // every word its frames sample there, `battlefx pictures`).
         if (set.SheetPictures) _sheetSetSlots.Add(slot);
         extra.Add(set); Draw(slot, GetNode<XenogearsAssets>("/root/XenogearsAssets"));
-        return $"set{extra.Count - 1}";
+        return _knownSets[identity] = $"set{extra.Count - 1}";
     }
 
     /// <summary>Slots whose drawing carries a set composed from VRAM, and those whose VRAM was written since it was composed.</summary>

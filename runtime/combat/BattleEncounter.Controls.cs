@@ -71,6 +71,7 @@ public sealed partial class BattleEncounter
         if (controls.BoosterCommand && confirm) return Booster();
         // Special Options: 80083780 -> 8008cfb8 (BattleEncounter.SpecialOptions).
         if (controls.SpecialCommand && confirm) return OpenSpecialOptions();
+        if (controls.ComboCommand && confirm) return OpenCombo();
         int direction=(pressed&0x2000)!=0?0:(pressed&0x4000)!=0?1:(pressed&0x8000)!=0?2:(pressed&0x1000)!=0?3:-1;
         if (direction>=0 && controls.Menu is 1 or 2 or 3 or 4 or 7 or 8 or 9 or 10 or (>=0x10 and <=0x13) or (>=0x15 and <=0x18))
         {

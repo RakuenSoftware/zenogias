@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using Wol.Engine.World;
 using Xeno.Battle;
+using System.Linq;
 using Xeno.Disc;
 using GDictionary = Godot.Collections.Dictionary;
 
@@ -22,8 +23,10 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
 {
     private readonly Dictionary<BattleEffectTask, string> _actors = new(ReferenceEqualityComparer.Instance);
     private readonly Stack<string> _free = new();
-    private readonly Dictionary<(byte[] Bank, int At, int Rate), int> _indices = new();
+    private readonly Dictionary<(byte[] Bank, int At, int Rate, bool Scaled), int> _indices = new();
     private readonly Dictionary<string, int> _shown = new();
+    private sealed record PacketSource(TmdObject Model, MeshGroup[] Groups, byte[] Prepared, Color[]?[] Colours);
+    private readonly Dictionary<int, PacketSource> _packetSources = new();
     private VramPictureSet? _pictures;
     private bool _prepared;
     /// <summary>Model tasks drawn in the last frame.</summary>
@@ -39,14 +42,18 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
     /// <summary>The engine model of a task's TMD at its rate (built once per bank offset and rate).</summary>
     private int ModelIndex(BattleEffectTask task, int rate)
     {
-        var key = (task.Model!, task.ModelAt, rate);
+        // A TMD whose first object f3 scaled in its bank (800b1ea0 marks word +18 bit 8000h) is built again from the scaled vertices.
+        bool scaled = task.ModelKind == SpriteModelKind.Tmd && (System.Buffers.Binary.BinaryPrimitives.ReadUInt32LittleEndian(task.Model!.AsSpan(task.ModelAt + 0xc + 0x18)) & 0x8000) != 0;
+        var key = (task.Model!, task.ModelAt, rate, scaled);
         if (_indices.TryGetValue(key, out int index)) return index;
         FieldModel model;
+        TmdObject? packetModel = null;
         switch (task.ModelKind)
         {
             case SpriteModelKind.Tmd:
             {
                 var tmd = PsxTmd.Decode(task.Model!, task.ModelAt);
+                packetModel = tmd[0];
                 model = PsxTmd.ToFieldModel(tmd[0], rate < 0 ? null : rate, out int skipped);
                 if (skipped > 0) report($"tmd{task.ModelAt}", $"model_primitives task={task.Name} lines_sprites={skipped} reason=\"TMD lines and sprites of an effect model are not drawn\"");
                 break;
@@ -70,23 +77,27 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
         }
         index = scene.ModelMeshes.Count;
         if (scene.LoadModels(FieldDiscDocument.Models([mesh], null), textures) != Error.Ok || scene.ModelMeshes.Count != index + 1) throw new InvalidOperationException($"The effect model of task {task.Name} (TMD at 0x{task.ModelAt:x}) did not load.");
+        if (packetModel != null)
+        {
+            var groups = mesh.Blocks.SelectMany(b => b.Groups).ToArray();
+            _packetSources[index] = new(packetModel, groups, BattleModelPackets.Prepared(packetModel), groups.Select(g => g.Texture == "" && g.PacketCorners.Count != 0 ? new Color[g.VertexCount] : null).ToArray());
+        }
         return _indices[key] = index;
     }
 
     /// <summary>Once per frame: every model task of <paramref name="tasks"/> shows its model, place and object matrix; an
     /// actor whose task left the list or stopped drawing a model is freed.</summary>
-    public void Present(IReadOnlyCollection<BattleEffectTask> tasks)
+    public void Present(IReadOnlyCollection<BattleEffectTask> tasks, int packetBuffer = 0)
     {
         if (!_prepared) { for (int n = actorCount - 1; n >= 0; n--) _free.Push((actorBase + n).ToString(System.Globalization.CultureInfo.InvariantCulture)); _prepared = true; }
         var live = new HashSet<BattleEffectTask>(tasks, ReferenceEqualityComparer.Instance);
         foreach (var (task, actor) in new List<KeyValuePair<BattleEffectTask, string>>(_actors))
-            if (task.Released || !live.Contains(task) || task.Model == null || (task.U32(0x3c) & 3) != 2) Retire(task);
+            if (task.Released || !live.Contains(task) || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0 || ((task.U32(0x40) >> 13) & 0xf) is not (2 or 7 or 15)) Retire(task);
         foreach (var task in tasks)
         {
             if (task.Released || task.Model == null || (task.U32(0x3c) & 3) != 2 || task.DrawRoutine != 0) continue;
             int type = (int)((task.U32(0x40) >> 13) & 0xf);
             if (type is not (2 or 7 or 15)) continue;
-            if (type == 15) report("type15", $"model_recolour task={task.Name} reason=\"type 15's recolour of the model primitives (800b2aec) is not drawn; the model shows its own colours\"");
             if (!_actors.TryGetValue(task, out var actor))
             {
                 if (!_free.TryPop(out actor!)) throw new InvalidOperationException($"Sprite task {task.Name}: all {actorCount} model actors are drawing.");
@@ -102,6 +113,44 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
                 // its average depth: placed so in a scene with an ordering table (the field's), as the field's objects are.
                 var ordered = scene.SetModelOrder(actor, ModelOrder.Average);
                 if (ordered is not (Error.Ok or Error.Unavailable)) throw new InvalidOperationException($"Model actor {actor}: the ordering rule was refused ({ordered}).");
+            }
+            if (_packetSources.TryGetValue(model, out var packets))
+            {
+                byte[] colours = task.PacketColours[packetBuffer] ?? packets.Prepared;
+                bool litUntextured = packets.Model.Primitives.Any(p => p.Kind == TmdPrimitiveKind.Polygon && !p.Textured && p.Lit);
+                bool knownLighting = type == 7 && task.PacketColours[packetBuffer] != null && !task.PacketLightsUnknown[packetBuffer];
+                if (type == 7 && task.PacketLightsUnknown[packetBuffer])
+                    report("model_light", $"model_light task={task.Name} reason=\"type 7 retains preceding GTE light registers, which are not available\"");
+                else if (litUntextured && !knownLighting)
+                {
+                    // The native type2/15 lit-untextured draw has not yet been qualified: preserve its previous lighting,
+                    // including an unlit polygon grouped into the same mesh, rather than broadly removing Lambert shading.
+                    if (!colours.AsSpan().SequenceEqual(packets.Prepared)) report("model_packet_lighting", $"model_recolour task={task.Name} reason=\"lit-untextured model draw lighting remains unqualified\"");
+                }
+                else if (packets.Groups.Any(g => g.Texture == "" && g.PacketCorners.Count != 0))
+                {
+                    for (int surface = 0; surface < packets.Groups.Length; surface++)
+                    {
+                        if (packets.Colours[surface] is not { } row) continue;
+                        var mapping = packets.Groups[surface].PacketCorners;
+                        for (int vertex = 0; vertex < row.Length; vertex++)
+                        {
+                            var source = mapping[vertex]; int offset = source.Primitive * BattleModelPackets.Stride + source.Corner * 3; float gain = (float)(source.Gain / 255.0);
+                            row[vertex] = new Color(colours[offset] * gain, colours[offset + 1] * gain, colours[offset + 2] * gain, 1);
+                        }
+                    }
+                    if (scene.SetModelVertexColours(actor, packets.Colours, unshaded: true) != Error.Ok)
+                        throw new InvalidOperationException($"Model actor {actor} cannot take its native packet colours.");
+                }
+                // The raw-texture bit only matters on textured polygons; an untextured G3/G4 still uses its corner RGB.
+                for (int primitive = 0; primitive < packets.Model.Primitives.Length; primitive++)
+                {
+                    var p = packets.Model.Primitives[primitive];
+                    if (!p.Textured || p.RawTexture) continue;
+                    int start = primitive * BattleModelPackets.Stride;
+                    if (colours.AsSpan(start, p.Corners * 3).SequenceEqual(packets.Prepared.AsSpan(start, p.Corners * 3))) continue;
+                    report("model_recolour_texture", $"model_recolour task={task.Name} reason=\"textured packet RGB modulation (128 = neutral) is not drawn\""); break;
+                }
             }
             var node = scene.Actors[actor]; node.Visible = true;
             scene.SetActorPosition(actor, place(task));
@@ -122,6 +171,7 @@ public sealed class SpriteTaskModels(FieldScene scene, PsxVram vram, XenoVramPic
     {
         if (!_actors.Remove(task, out var actor)) return;
         scene.Actors[actor].Visible = false;
+        if (scene.SetModelVertexColours(actor, null) is not (Error.Ok or Error.DoesNotExist)) throw new InvalidOperationException($"Model actor {actor} cannot restore its source colours.");
         _free.Push(actor);
     }
 }

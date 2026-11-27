@@ -103,6 +103,8 @@ public sealed partial class WorldMapShip
     public int Y { get; private set; }
     private int _ground;
     public int State { get; private set; } = 3;
+    /// <summary>The passability row (80094060 travel mode) the hull's terrain steps test now (read-only, for planning tools).</summary>
+    public int Mover => _mover;
     /// <summary>+0x78: the heading the disembark search found.</summary>
     public int DisembarkHeading { get; private set; } = -1;
     /// <summary>8009bd24 / 800a2e68 / 800ad7d8 after this frame's exit test (80094238, group 2): the shown exit's name,

@@ -208,8 +208,7 @@ public sealed partial class BattleEffectVm
             int record = o.At + o.S16(0); var d = o.Data;
             if (vm.ModuleIdentity() != ShatterModule) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} calls 801fc4c4 of module {vm.ModuleLoaded}, whose code is not module 3's shatter (the routine at that address is not ported).");
             if (task.Model is not { } model || task.ModelKind != SpriteModelKind.Tmd) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} shatters the drawing object's TMD object (+34), and the task draws no TMD (f3).");
-            // f3 scales the model's vertices by +3a first (800b1ea0), which the interpreter does not keep.
-            if (task.U16(0x3a) != 0) throw new BattleEffectException($"Battle effect f9 1d on {task.Name} shatters a model f3 scaled by the motion scale +3a = {task.U16(0x3a):x} (800b1ea0), whose scaled vertices the interpreter does not keep.");
+            // With a motion scale f3 left the vertices scaled in the bank (800b1ea0, ScaleTmdVertices); the shatter reads them so.
             int gravity, speed, spread;
             int packed = (sbyte)d[record + 1] << 3 | d[record];
             if (task.U16(0x3a) != 0) { gravity = MotionScale(task, packed) << 8; speed = MotionScale(task, d[record + 2]) << 16; spread = MotionScale(task, d[record + 3]) << 16; }
@@ -217,6 +216,30 @@ public sealed partial class BattleEffectVm
             vm.StartShatter(task, model, task.ModelAt, gravity, speed, spread, d[record + 4] << 4, d[record + 5] << 2);
             task.Model = null; task.ModelAt = -1; vm.Host.Drew(task);
         }, 0x1d);
+    }
+
+    /// <summary>800b1ea0(TMD object, shift): unless the object's word +18 has bit 8000h (set here), each of its vertices
+    /// (the s16 x, y, z at the object + word +00, word +04 of them, 8 bytes apart) is shifted left by <paramref name="shift"/>
+    /// in place, in the loaded bank, so a later f3 of the same model does not scale it again. f3 (800c1b0c) calls it on the
+    /// first object (800b168c: TMD + 0ch) with shift 3 when the task has a motion scale +3a; the object's matrix then carries
+    /// the scale (+3a &gt;&gt; 1, 1000h = 1, see <see cref="DrawModelMatrices"/>). True when the vertices changed.</summary>
+    internal bool ScaleTmdVertices(byte[] bank, int tmd, int shift)
+    {
+        int obj = tmd + 0xc;
+        if (obj < 0 || obj + 0x1c > bank.Length) throw new BattleEffectException($"800b1ea0: the TMD object at 0x{obj:x} is outside its bank (0x{bank.Length:x} bytes).");
+        uint flags = BinaryPrimitives.ReadUInt32LittleEndian(bank.AsSpan(obj + 0x18));
+        if ((flags & 0x8000) != 0) return false;
+        BinaryPrimitives.WriteUInt32LittleEndian(bank.AsSpan(obj + 0x18), flags | 0x8000);
+        int vertices = obj + BinaryPrimitives.ReadInt32LittleEndian(bank.AsSpan(obj)), count = BinaryPrimitives.ReadInt32LittleEndian(bank.AsSpan(obj + 4));
+        if (count == 0) return true;
+        if (count < 0 || vertices < 0 || vertices + count * 8 > bank.Length) throw new BattleEffectException($"800b1ea0: the TMD object at 0x{obj:x} has {count} vertices at 0x{vertices:x}, outside its bank (0x{bank.Length:x} bytes).");
+        for (int n = 0; n < count; n++)
+            for (int axis = 0; axis < 3; axis++)
+            {
+                var at = bank.AsSpan(vertices + n * 8 + axis * 2);
+                BinaryPrimitives.WriteInt16LittleEndian(at, unchecked((short)(BinaryPrimitives.ReadInt16LittleEndian(at) << shift)));
+            }
+        return true;
     }
 
     /// <summary>801fc4c4(TMD object, packets, matrix, gravity, speed, spread, spin, life).</summary>

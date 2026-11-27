@@ -44,7 +44,7 @@ public readonly record struct BattleHudTechniques(int Character, bool Mounted, i
 /// entry 25h + k, +0 descriptor, +24h fuel cost) and the descriptions 8007fe3c read (directory 35 file 1).</summary>
 public readonly record struct BattleHudOptions(int Learned, int Disabled, int Gear, byte[] Records, byte[] Lines);
 
-public sealed class BattleHudLists
+public sealed partial class BattleHudLists
 {
     public const int BlockSize = 0x670, Windows = 4, Places = 48;
     /// <summary>The Item records (directory 12 file 1 part 2 at 800d2200: 10h bytes each, the descriptor at +4) and the Item
@@ -624,6 +624,7 @@ public sealed class BattleHudLists
         if (Kind == 1) { LinkTechniques(table, entry); return; }
         if (Kind == 4) { LinkOptions(table, entry); return; }
         if (Kind == 5) { LinkRows(table, entry); return; }
+        if (Kind == 3) { LinkRows(table, entry); return; }
         if (Kind != 2) throw new InvalidOperationException($"List kind {Kind} (work2 + b7h) is not drawn by this port.");
         if (Flag(0x669)) foreach (int prim in (ReadOnlySpan<int>)[0, 0x50, 0xa0, 0xf0]) table.Add(entry, Packet(Slot(prim, Block[0x668])));
         if (!Flag(0x66b)) return;

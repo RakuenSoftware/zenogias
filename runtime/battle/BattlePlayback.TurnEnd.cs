@@ -47,7 +47,7 @@ public sealed partial class BattlePlayback
         if ((s7c & 0x1000) != 0) return 6;
         if ((s7c & 2) != 0) return 3;
         if (((c.Status84 | c.Status86) & 0x8000) != 0) return 7;
-        return (ushort)c.Hp < ((ushort)c.MaxHp >> 3) ? 5 : 0;
+        return (ushort)c.Hp < ((ushort)c.CombatMaxHp >> 3) ? 5 : 0;
     }
 
     /// <summary>The on-foot sprite of a slot the routine visits (sprite table entry set, record +8 clear), or null.</summary>

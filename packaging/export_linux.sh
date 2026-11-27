@@ -3,12 +3,13 @@
 #
 #   packaging/export_linux.sh [--validation] [--out DIR]
 #
-# Output (local, ignored by git): build/export/linux/ with Xeno.x86_64 (the official release template), Xeno.pck,
+# Output (local, ignored by git): build/export/linux/ with ProjectZenogias.x86_64 (the official release template), ProjectZenogias.pck,
 # data_Xeno_linuxbsd_x86_64/ (self-contained .NET, ReadyToRun) and BUILD_INFO.txt. --validation also builds
 # build/export/linux-validation/: the same files plus the test scenes, run by packaging/check_export_linux.sh.
 #
 # Inputs, all pinned and checked:
-# - the editor binary the project already runs on (SHA-256 from addons/wol_engine/.dependencies/godot-api/qualified.json);
+# - the vendored engine SDK's qualified editor (.cache/engine-editor/linux-x64, extracted by packaging/vendor_engine.py;
+#   SHA-256 from addons/wol_engine/platforms/linux-x64/RUNTIME.json);
 # - the official Godot 4.7.2 .NET export templates (Godot_v4.7.2-stable_mono_export_templates.tpz, SHA-512 below from
 #   the release's SHA512-SUMS.txt), downloaded once into $WOL_TOOLS_CACHE (default ~/.cache/wol-tools);
 # - the .NET SDK of global.json; `dotnet publish` (run by the editor's export) restores the crossgen2 pack from NuGet.
@@ -23,7 +24,7 @@ GODOT_VERSION=4.7.2
 TEMPLATES_NAME=Godot_v${GODOT_VERSION}-stable_mono_export_templates.tpz
 TEMPLATES_URL=https://github.com/godotengine/godot/releases/download/${GODOT_VERSION}-stable/${TEMPLATES_NAME}
 TEMPLATES_SHA512=bb5c41d72370ed743660361f6228006f808ab04ca33abdc545d740b044f3fe057f32ae8cb7873a1bc86ddcd82ae683b9f6dfdfe4179852f2c0f1acde2ff6bd5a
-EDITOR=$ROOT/addons/wol_engine/.dependencies/godot-api/editor/Godot_v${GODOT_VERSION}-stable_mono_linux.x86_64
+EDITOR=$ROOT/.cache/engine-editor/linux-x64/Godot_v${GODOT_VERSION}-stable_mono_linux.x86_64
 CACHE=${WOL_TOOLS_CACHE:-$HOME/.cache/wol-tools}/godot-${GODOT_VERSION}-dotnet
 
 VALIDATION=0; OUT=$ROOT/build/export/linux
@@ -43,8 +44,8 @@ case "$OUT" in "$ROOT"|"$ROOT"/*/..*|/|"$HOME") fail "refusing to replace $OUT";
 mkdir -p "$ROOT/build"; touch "$ROOT/build/.gdignore"
 
 # The editor: the pinned binary, unchanged.
-[ -x "$EDITOR" ] || fail "missing editor $EDITOR (build the engine's pinned dependencies first)"
-want=$(python3 -c 'import json,sys; print(json.load(open(sys.argv[1]))["inputs"]["editor_sha256"])' "$ROOT/addons/wol_engine/.dependencies/godot-api/qualified.json")
+[ -x "$EDITOR" ] || fail "missing editor $EDITOR (run packaging/vendor_engine.py for the vendored SDK's commit)"
+want=$(python3 -c 'import json,sys; m=json.load(open(sys.argv[1])); print(m["files"][m["editor"]])' "$ROOT/addons/wol_engine/platforms/linux-x64/RUNTIME.json")
 have=$(sha256sum "$EDITOR" | cut -d' ' -f1)
 [ "$have" = "$want" ] || fail "editor checksum $have does not match the pinned $want"
 
@@ -68,16 +69,13 @@ done
 chmod +x "$TEMPLATES"/linux_*.x86_64
 
 # The editor rewrites project.godot and adds .uid files when it opens a project, so it exports a copy of the source:
-# build/export/project (kept between runs for its import cache), with the engine's pinned dependencies linked, not
-# copied, and the Godot solution file the .NET export asks for (packaging/Xeno.sln; not at the root, where it would make
+# build/export/project (kept between runs for its import cache), with the vendored engine SDK, and the Godot solution file the .NET export asks for (packaging/Xeno.sln; not at the root, where it would make
 # `dotnet build` ambiguous).
 PROJECT=$ROOT/build/export/project
 mkdir -p "$PROJECT"
 rsync -a --delete --exclude=/.git --exclude=/build --exclude=/bin --exclude=/obj --exclude=/.godot --exclude='*.import' \
-  --exclude=/restoration --exclude=/addons/wol_engine/.dependencies --exclude=/addons/wol_engine/.godot \
-  --exclude=/addons/wol_engine/bin --exclude=/addons/wol_engine/obj --exclude='/tests/*/bin' --exclude='/tests/*/obj' \
+  --exclude=/restoration --exclude=/.cache --exclude='/tests/*/bin' --exclude='/tests/*/obj' \
   "$ROOT/" "$PROJECT/"
-ln -sfn "$ROOT/addons/wol_engine/.dependencies" "$PROJECT/addons/wol_engine/.dependencies"
 cp "$ROOT/packaging/Xeno.sln" "$PROJECT/Xeno.sln"
 
 # A clean output directory (only this script writes it).
@@ -97,17 +95,17 @@ run_editor() {
 dotnet build "$PROJECT/Xeno.csproj" -nologo -v q 2>&1 | tail -3
 # Import first (a fresh checkout has no .godot/imported), then export. The editor exits non-zero on a failed export.
 run_editor --import 2>&1 | tee "$ROOT/build/export/import.log" | grep -E "ERROR|error" | head -20 || true
-run_editor --export-release "Linux" "$OUT/Xeno.x86_64" 2>&1 | tee "$ROOT/build/export/export.log" | tail -5
-[ -x "$OUT/Xeno.x86_64" ] && [ -f "$OUT/Xeno.pck" ] && [ -d "$OUT/data_Xeno_linuxbsd_x86_64" ] || fail "export incomplete; see $ROOT/build/export/export.log"
+run_editor --export-release "Linux" "$OUT/ProjectZenogias.x86_64" 2>&1 | tee "$ROOT/build/export/export.log" | tail -5
+[ -x "$OUT/ProjectZenogias.x86_64" ] && [ -f "$OUT/ProjectZenogias.pck" ] && [ -d "$OUT/data_Xeno_linuxbsd_x86_64" ] || fail "export incomplete; see $ROOT/build/export/export.log"
 if [ "$VALIDATION" = 1 ]; then
   # The validation build: the same executable, .NET data and native library (hard links), with the validation pack (the
-  # shipped resources plus tests/) as its Xeno.pck. A release template takes no scene argument and no --main-pack, so
+  # shipped resources plus tests/) as its ProjectZenogias.pck. A release template takes no scene argument and no --main-pack, so
   # override.cfg next to the executable makes the boot validator the main scene; it launches the game's main scene
   # itself (--launch-scene=res://scenes/startup.tscn).
   VOUT=$OUT-validation; rm -rf "$VOUT"; mkdir -p "$VOUT"
-  run_editor --export-pack "Linux validation" "$VOUT/Xeno.pck" 2>&1 | tee "$ROOT/build/export/export-validation.log" | tail -5
-  [ -f "$VOUT/Xeno.pck" ] || fail "validation pack export failed; see $ROOT/build/export/export-validation.log"
-  cp -al "$OUT/Xeno.x86_64" "$OUT/data_Xeno_linuxbsd_x86_64" "$VOUT/"
+  run_editor --export-pack "Linux validation" "$VOUT/ProjectZenogias.pck" 2>&1 | tee "$ROOT/build/export/export-validation.log" | tail -5
+  [ -f "$VOUT/ProjectZenogias.pck" ] || fail "validation pack export failed; see $ROOT/build/export/export-validation.log"
+  cp -al "$OUT/ProjectZenogias.x86_64" "$OUT/data_Xeno_linuxbsd_x86_64" "$VOUT/"
   for lib in "$OUT"/*.so; do [ -e "$lib" ] && cp -al "$lib" "$VOUT/"; done
   printf '[application]\nrun/main_scene="res://tests/validate_disc_title.tscn"\n' > "$VOUT/override.cfg"
 fi

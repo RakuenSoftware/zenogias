@@ -10,7 +10,6 @@
     <RootNamespace>Xeno.Tests.FieldVm</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
@@ -45,4 +44,5 @@
   <Target Name="FieldArchitectureRules" AfterTargets="Build">
     <Exec Command="dotnet &quot;$(TargetPath)&quot; architecture --root=&quot;$(MSBuildProjectDirectory)/../..&quot;" />
   </Target>
+  <Import Project="../EngineSdk.props" />
 </Project>

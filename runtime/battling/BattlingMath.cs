@@ -189,6 +189,26 @@ public static class BattlingMath
         result = product;
     }
 
+    /// <summary>Kernel RotMatrix 8004abbc (the library routine, distinct from 8003f738): the rotation Rz.Ry.Rx of three s16
+    /// angles into the 3x3 part, translation left. A negative angle reads the pairs 800523f0 at the low 12 bits of its
+    /// negation, the sine negated; each product keeps its low 32 bits (multu) and shifts right by 12 on its own, in the
+    /// routine's order.</summary>
+    public static void RotMatrixZyx(short angleX, short angleY, short angleZ, ref BattlingMatrix matrix)
+    {
+        static (int Sin, int Cos) Pair(short angle) => angle < 0 ? (-Sine[-angle & 0xfff], Cosine[-angle & 0xfff]) : (Sine[angle & 0xfff], Cosine[angle & 0xfff]);
+        static int P(int a, int b) => unchecked(a * b) >> 12;
+        var (sinX, cosX) = Pair(angleX); var (sinY, cosY) = Pair(angleY); var (sinZ, cosZ) = Pair(angleZ);
+        matrix.M20 = (short)-sinY;                                                    // 8004ac90 / 8004ac58
+        matrix.M21 = (short)P(sinX, cosY); matrix.M22 = (short)P(cosX, cosY);
+        matrix.M00 = (short)P(cosY, cosZ); matrix.M10 = (short)P(sinZ, cosY);
+        int sinXsinY = P(sinX, sinY);
+        matrix.M01 = (short)(P(sinXsinY, cosZ) - P(sinZ, cosX));
+        matrix.M11 = (short)(P(sinXsinY, sinZ) + P(cosX, cosZ));
+        int cosXsinY = P(sinY, cosX);
+        matrix.M02 = (short)(P(cosXsinY, cosZ) + P(sinX, sinZ));
+        matrix.M12 = (short)(P(cosXsinY, sinZ) - P(sinX, cosZ));
+    }
+
     /// <summary>Kernel RotMatrix 8003f738: writes the rotation Rx.Ry.Rz of three angles into the 3x3 part and
     /// leaves the translation. Every product is shifted right by 12 on its own, and the three-factor terms shift
     /// twice, exactly in the retail order.</summary>

@@ -48,7 +48,7 @@ public partial class TitleLoop
         Paused=true;
         var overlay=new FieldChangeOverlay(destination.Mode,destination.FadeTicks,picture,frame) { ArchiveRead=archiveRead }; _fieldChange=overlay;
         // The new field's disc data is decoded on a worker while the old field leaves (FieldPreload).
-        if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(DiscFieldView.Discs(DiscRoot).Disc(1),destination.Field&0x3fff);
+        if ((destination.Field&0x3fff)!=WorldMapField) FieldPreload.Begin(Disc,destination.Field&0x3fff);
         overlay.Left+=()=> { if (_fieldChange==overlay && Failure=="") ChangeField(destination.Field,destination.Entry); };
         overlay.Completed+=()=> { if (_fieldChange==overlay) _fieldChange=null; };
         AddChild(overlay);
@@ -88,7 +88,7 @@ public partial class TitleLoop
     /// <summary>The main menu's one catalogue: the disc's (<see cref="DiscMenuCatalogs"/>, the same tables the fields' owners read).</summary>
     private void PrepareMainMenu()
     {
-        var disc = DiscFieldView.Discs(DiscRoot).Disc(1);
+        var disc = Disc;
         MainMenu.Prepare(DiscMenuCatalogs.For(disc).MainMenu); MainMenu.PrepareDrawing(disc);
     }
     private void OpenMapMainMenu(WorldMapView view,XenoFieldState state)

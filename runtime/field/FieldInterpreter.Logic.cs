@@ -236,7 +236,14 @@ public sealed partial class FieldInterpreter
     {
         var entity = Entity;
         if (entity.Depth == FieldScriptEntity.StackDepth)
-            throw Error("call stack overflow: retail prints a debug message and parks the script here (800a1870)");
+        {
+            // 800a1810 / 800a1870 -> 800a18a4: the optional debug print is followed only by
+            // 800b00c0 = 1. Keep this actor's PC, stack and running slot for the next frame.
+            CallStackOverflows++;
+            LastCallStackOverflow = (Actor, entity.Pc);
+            Yielded = true;
+            return;
+        }
         entity.Stack[entity.Depth] = (ushort)(entity.Pc + length);
         entity.Pc = (ushort)U16(1);
         entity.Depth = entity.Depth + 1;

@@ -10,6 +10,9 @@ public interface IKernelHeapContents
     string Name { get; }
     /// <summary>The byte at <paramref name="offset"/> from the block's data start, or null when the owner does not model it.</summary>
     byte? Byte(int offset);
+    /// <summary>A retail store of <paramref name="value"/> at <paramref name="offset"/> (a routine writing past its own block):
+    /// false when the owner does not model that byte.</summary>
+    bool Write(int offset, byte value) => false;
 }
 
 /// <summary>A read of heap memory whose bytes the model does not have.</summary>
@@ -367,6 +370,39 @@ public sealed class KernelHeap
             if (span.Owner == null) { limit = span.Sequence; continue; }
             writer = span.Owner.Name;
             return span.Owner.Byte((int)(address - span.Start));
+        }
+    }
+
+    /// <summary>A retail store of the halfword <paramref name="value"/> at <paramref name="address"/> by <paramref name="writer"/>
+    /// (a routine writing past its own block): each byte goes to the newest writer there, a header word the heap wrote (its
+    /// bits then known) or the owner of the block, which takes it into its contents; throws when neither models the byte.</summary>
+    public void WriteHalf(uint address, ushort value, string writer)
+    {
+        for (int k = 0; k < 2; k++) WriteByte(address + (uint)k, (byte)(value >> (8 * k)), writer);
+    }
+
+    private void WriteByte(uint address, byte value, string writer)
+    {
+        int shift = (int)(address & 3) * 8;
+        long limit = long.MaxValue;
+        while (true)
+        {
+            var span = Writer(address, limit, out var header);
+            if (header is { } h)
+            {
+                uint word = address & ~3u;
+                if (AddressesNominal && _nextWords.Contains(word))
+                    throw new KernelHeapUnknownException($"{writer} writes {address:x8}, a block's next address (heap header word {word:x8}); the battle's absolute addresses are not modelled.");
+                bool next = _nextWords.Contains(word);
+                Write(word, new Word((h.Value & ~(0xffu << shift)) | (uint)value << shift, h.Known | 0xffu << shift));
+                if (next) _nextWords.Add(word);
+                return;
+            }
+            if (span == null) throw new KernelHeapUnknownException($"{writer} writes {address:x8}, which holds {BackingName}: that memory is not modelled.");
+            if (span.Owner == null) { limit = span.Sequence; continue; }
+            if (!span.Owner.Write((int)(address - span.Start), value))
+                throw new KernelHeapUnknownException($"{writer} writes {address:x8}, byte +{address - span.Start:x} in {span.Owner.Name}: those bytes are not modelled.");
+            return;
         }
     }
 

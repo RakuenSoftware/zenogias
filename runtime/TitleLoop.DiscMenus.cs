@@ -66,7 +66,7 @@ public partial class TitleLoop
             case FieldMenus.GearShop:
             {
                 var shop = state.GearShop ?? throw new InvalidOperationException("The disc field has no Gear merchant owner.");
-                var catalogs = DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1));
+                var catalogs = DiscMenuCatalogs.For(Disc);
                 if (menus.Parameter < catalogs.GearMerchantErrors.Length && catalogs.GearMerchantErrors[menus.Parameter] is { } refused) throw new InvalidOperationException("fe 5a: " + refused);
                 if (!shop.Request(world, receipt, menus.Parameter)) throw new InvalidOperationException($"fe 5a: Gear merchant {menus.Parameter} did not open (no pilot with a Gear).");
                 var opened = GearShop.OpenDisc(shop, receipt, () => DiscMenuClosed(view));
@@ -76,8 +76,8 @@ public partial class TitleLoop
             }
             case FieldMenus.SavePrompt:
             {
-                var plan = DiscMenuCatalogs.For(DiscFieldView.Discs(DiscRoot).Disc(1)).SavePrompt;
-                OpenDiscSavePrompt(plan, () => DiscMenuClosed(view));
+                var plan = DiscMenuCatalogs.For(Disc).SavePrompt;
+                OpenDiscSavePrompt(plan, () => RequireDisc(menus.Parameter + 1, () => DiscMenuClosed(view)));
                 GD.Print($"DISC_MENUS save_prompt open question=\"{string.Join(" ", plan.Question.Lines)}\"");
                 break;
             }

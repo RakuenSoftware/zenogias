@@ -20,12 +20,12 @@ internal static class WorldMapCloudsContracts
         foreach (var expected in document.RootElement.EnumerateArray())
         {
             string name = $"{expected.GetProperty("kind").GetString()} progress {expected.GetProperty("progress").GetInt32()}";
-            var program = WorldMapPackage.Load(set, 1, expected.GetProperty("record").GetInt32()).Program;
+            var package = WorldMapPackage.Load(set, 1, expected.GetProperty("record").GetInt32()); var program = package.Program;
             var world = new XenoWorld { RandomSeed = expected.GetProperty("seed").GetUInt32() };
             var clouds = WorldMapClouds.Start(program, world.NextRandom);
             if (world.RandomSeed != expected.GetProperty("after").GetUInt32()) throw new Exception($"{name}: the generator after 800863e0 is {world.RandomSeed:x8}, retail {expected.GetProperty("after").GetUInt32():x8}.");
             Compare(name + " set-up", clouds, expected.GetProperty("clouds"));
-            int h = 0x100; var cue = WorldMapClouds.Cue(h); int frame = 0; var drawn = new List<WorldMapQuad>();
+            int h = program.Projection; var cue = WorldMapTrees.Cue(package); int frame = 0; var drawn = new List<WorldMapQuad>();
             foreach (var row in expected.GetProperty("frames").EnumerateArray())
             {
                 var v = row.GetProperty("view").EnumerateArray().Select(e => e.GetInt32()).ToArray();

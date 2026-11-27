@@ -41,6 +41,7 @@ public sealed partial class XenoFieldHost
         public int EntityScale(int actor) => (ushort)host.Actor(actor).ScaleX;
         public GteMatrix WholeMatrix(int actor) => (host.Interpreter ?? throw new InvalidOperationException("The particle pass needs the field interpreter's actors.")).ActorWholeMatrix(actor);
         public GteMatrix RigRecordFrame(int slot, int record) => host.RigRecordFrame(slot, record);
+        public GteMatrix? RigRecordFrameIfWritten(int slot, int record) => host.RigRecordFrameIfWritten(slot, record);
     }
     private ParticleSource? _particleSource;
 

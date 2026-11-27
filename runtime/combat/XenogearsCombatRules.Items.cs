@@ -75,7 +75,8 @@ public sealed partial class XenogearsCombatRules
         if (command.Operation==CombatOperation.SelectAbilityTargets)
         {
             int descriptor=command.Mask;
-            if ((descriptor&~0xf001)!=0 || caster.Slot>=3) return new(false,"Unsupported original ability target descriptor.");
+            // Scope nibble 0 (one), 1 (all) or 2 (the cursor target's row, 80084d28); 80085084 does nothing for any other.
+            if ((descriptor&~0xf003)!=0 || (descriptor&3)==3 || caster.Slot>=3) return new(false,"Unsupported original ability target descriptor.");
             var selection=battle.AbilityTargets;Array.Fill(selection.Order,-1);selection.Count=selection.CandidateCount=selection.Mask=0;selection.Default=-1;
             bool revival=(descriptor&0x8000)!=0,opponents=(descriptor&0x1000)!=0,both=(descriptor&0x2000)!=0;
             for (int ordinal=0;ordinal<11;ordinal++)
@@ -110,7 +111,7 @@ public sealed partial class XenogearsCombatRules
         {
             if (actor.CommandLoadout==2 && (actor.Status88&0x400)!=0) for (int index=22;index<=32;index++) if (index!=23) recipient.AbilityTargets[index]=0x2000;
             actor.Status7c=actor.Status80=actor.Status84=actor.Status88=actor.Status8c=0;
-            actor.Hp=unchecked((ushort)(unchecked((int)actor.MaxHp*factor)/10));items.ResultMask|=1<<recipient.Slot;
+            actor.Hp=unchecked((ushort)(unchecked((int)actor.CombatMaxHp*factor)/10));items.ResultMask|=1<<recipient.Slot;
         }
         for (int lane=0;lane<3;lane++)
         {

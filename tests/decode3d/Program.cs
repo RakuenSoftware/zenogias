@@ -21,6 +21,7 @@ internal static class Program
         switch (mode)
         {
             case "fields": return Coverage.Fields(image);
+            case "load": return FieldSceneChecks.Run(image,positional.Skip(1));
             case "tmds": return Coverage.Tmds(image);
             case "dump":
             {

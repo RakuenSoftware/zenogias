@@ -45,6 +45,12 @@ public partial class DiscBattleView
         for (int slot = 0; slot < _bodyOf.Length; slot++)
         {
             var controller = gears.Controllers[slot];
+            if (controller == null)
+            {
+                if (_gearBodies[slot] != null) { Field.Rigs[Encounter.State[slot].ActorId].Visible = false; _gearBodies[slot] = null; }
+                _bodyOf[slot] = null;
+                continue;
+            }
             if (_bodyOf[slot] == null && _gearBodies[slot] != null) _bodyOf[slot] = controller;   // built at the battle's start
             if (!ReferenceEquals(controller, _bodyOf[slot]))
             {

@@ -13,6 +13,70 @@ internal static class UnitTests
     {
         int checks = 0, failures = 0;
         void Check(bool ok, string what) { checks++; if (!ok) { failures++; Console.WriteLine("FAIL " + what); } }
+        // Retail 800c2008 / 80024eec reload the current task's +64 AFTER the handler.
+        // A target may alias its issuer: E3 and animation-starting handlers replace that same program.
+        // These are isolated VM records, not campaign/ActorWorld snapshots or battle outcomes.
+        {
+            Xeno.Disc.SpriteBank DispatchBank(int program)
+            {
+                var bytes = new byte[256];
+                void Word(int at, int value) { bytes[at] = (byte)value; bytes[at + 1] = (byte)(value >> 8); }
+                bytes[0] = 3; bytes[4] = 0x10; bytes[8] = 0xe0; bytes[12] = 0xf0;
+                Word(0x10, 1); Word(0x12, 8); Word(0x1a, program - 0x1a); Word(0x1c, 0x20 - 0x1c);
+                return new Xeno.Disc.SpriteBank(bytes);
+            }
+            var original = DispatchBank(0x40); var replacement = DispatchBank(0x70);
+            BattleEffectTask DispatchTask()
+            {
+                var task = new BattleEffectTask { Name = "dispatch", HasObject = false, Primary = replacement, Alternate = original, OnAlternate = true, Code = original.Data, Cursor = 0x90, Travel = new byte[0x14] };
+                task.Initialize(); task.LocalStack = 0; task.Code = original.Data; task.Cursor = 0x90;
+                task.Animations = n => n >= 0 ? (replacement.Data, replacement.AnimationHeader(n)) : (original.Data, original.AnimationHeader(~n));
+                return task;
+            }
+            foreach (bool overlay in new[] { false, true })
+            foreach (bool alias in new[] { false, true })
+            {
+                var vm = new BattleEffectVm(new RetailCases.Host(0)) { OverlayStep = overlay };
+                var issuer = DispatchTask(); var target = alias ? issuer : DispatchTask(); issuer.Target = target;
+                original.Data[0x90] = 0xa4; original.Data[0x91] = 0;
+                vm.Execute(issuer);
+                Check(issuer.Cursor == (alias ? 0x72 : 0x92), $"current cursor A4 overlay={overlay} alias={alias}: {issuer.Cursor:x}");
+                Check(ReferenceEquals(target.Code, replacement.Data) && target.Cursor == (alias ? 0x72 : 0x70), $"A4 target starts original new program overlay={overlay} alias={alias}");
+            }
+            foreach (bool alias in new[] { false, true })
+            {
+                var vm = new BattleEffectVm(new RetailCases.Host(0)); var issuer = DispatchTask(); var target = alias ? issuer : DispatchTask(); issuer.Target = target;
+                original.Data[0x90] = 0xe3; original.Data[0x91] = 0x88; original.Data[0x92] = 0xff; // header 18h - instruction 90h
+                vm.Execute(issuer);
+                Check(issuer.Cursor == (alias ? 0x43 : 0x93), $"current cursor E3 alias={alias}: {issuer.Cursor:x}");
+                Check(ReferenceEquals(target.Code, original.Data) && target.Cursor == (alias ? 0x43 : 0x40), $"E3 source bank and target cursor alias={alias}");
+            }
+            foreach (int prefix in new[] { 0xc3, 0xec, 0xf9, 0xe8 })
+            {
+                var vm = new BattleEffectVm(new RetailCases.Host(0)); var task = DispatchTask();
+                original.Data[0x90] = (byte)prefix; original.Data[0x91] = 0x33; original.Data[0x92] = 0; original.Data[0x93] = 0;
+                vm.Execute(task);
+                Check(ReferenceEquals(task.Code, replacement.Data) && task.Cursor == 0x70 + BattleEffectOpcodes.TableLength(prefix), $"current cursor sub33 prefix={prefix:x}: {task.Cursor:x}");
+            }
+            foreach (bool alias in new[] { false, true })
+            {
+                var vm = new BattleEffectVm(new RetailCases.Host(0)); var issuer = DispatchTask(); var target = alias ? issuer : DispatchTask(); issuer.Target = target;
+                original.Data[0x90] = 0xc8; original.Data[0x91] = 0xa4; original.Data[0x92] = 0;
+                vm.Execute(issuer);
+                Check(issuer.Cursor == (alias ? 0x73 : 0x93), $"C8 uses outer length3 alias={alias}: {issuer.Cursor:x}");
+                Check(target.Cursor == (alias ? 0x73 : 0x70), $"C8 kernel target cursor alias={alias}");
+            }
+            foreach (int op in new[] { 0x40, 0x64, 0x7f })
+            {
+                var task = new BattleEffectTask { Name = "invalid draw", Code = [(byte)op], Cursor = 0 };
+                var vm = new BattleEffectVm(new RetailCases.Host(0)); bool refused = false;
+                try { vm.Execute(task); } catch (BattleEffectException) { refused = true; }
+                Check(refused, $"undefined drawing {op:x2} still refuses");
+                refused = false; try { BattleEffectDecoder.Decode([(byte)op], 0); } catch (InvalidDataException) { refused = true; }
+                Check(refused && !BattleEffectVm.KernelStepImplemented(op), $"undefined drawing {op:x2} decoder/kernel guard retained");
+            }
+        }
+
         string retail = Path.Combine(root, "tests", "battlefx", "retail");
         using (var probe = JsonDocument.Parse(File.ReadAllText(Path.Combine(retail, "probe_gear_lengths.json"))))
         using (var stubbed = JsonDocument.Parse(File.ReadAllText(Path.Combine(retail, "probe_gear_stubbed.json"))))
@@ -64,6 +128,20 @@ internal static class UnitTests
             Check(string.Join(' ', order) == "c n2 b n1 a", $"update pass order [{string.Join(' ', order)}], retail newest first [c n2 b n1 a]");
             order.Clear(); vm.Frame();
             Check(string.Join(' ', order) == "late c n2 b n1 a", $"next pass [{string.Join(' ', order)}] after an object made in a pass, retail [late c n2 b n1 a]");
+        }
+        // 800b1ea0 (f3 with a motion scale): the first TMD object's vertices shift left 3 in the bank once; word +18 bit 8000h
+        // marks the object so a second f3 of the same model leaves it.
+        {
+            var bank = new byte[0x60];
+            void W32(int at, int v) => System.Buffers.Binary.BinaryPrimitives.WriteInt32LittleEndian(bank.AsSpan(at), v);
+            short V(int at) => System.Buffers.Binary.BinaryPrimitives.ReadInt16LittleEndian(bank.AsSpan(at));
+            W32(0, 0x41); W32(8, 1); W32(0xc, 0x1c); W32(0x10, 2);   // object 0 at 0ch: 2 vertices at 0ch + 1ch
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x28), 3);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x2a), -5);
+            System.Buffers.Binary.BinaryPrimitives.WriteInt16LittleEndian(bank.AsSpan(0x34), 0x1001);
+            var vm = new BattleEffectVm(new RetailCases.Host(0));
+            Check(vm.ScaleTmdVertices(bank, 0, 3) && V(0x28) == 24 && V(0x2a) == -40 && V(0x34) == unchecked((short)0x8008) && (bank[0x25] & 0x80) != 0, "800b1ea0 shifts the vertices and marks word +18");
+            Check(!vm.ScaleTmdVertices(bank, 0, 3) && V(0x28) == 24, "800b1ea0 leaves a marked object");
         }
         Console.WriteLine($"BATTLEFX_UNIT checks={checks} failures={failures}");
         return failures == 0 ? 0 : 1;

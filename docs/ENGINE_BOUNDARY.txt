@@ -2,8 +2,8 @@ XENO AND THE SHARED WOL ENGINE
 Requirement recorded2026-11-01
 
 Xeno repository:git@github.com:RakuenSoftware/xeno.git
-Engine repository:git@github.com:RakuenSoftware/wol-engine.git
-Local development uses sibling checkouts:../xeno and ../wol-engine.
+Engine SDK releases:https://github.com/RakuenSoftware/wol-engine-release/releases
+Xeno never contains engine source; it vendors the published binary SDK.
 
 AUTHOR'S REQUIREMENT
 Xeno uses wol-engine for its renderer and the same underlying HD2.5D foundation
@@ -23,13 +23,16 @@ art, materials and content configure that foundation. They do not redefine the
 shared renderer or require WoL's gameplay or campaign to become Xeno's rules.
 
 CURRENT INTEGRATION STATUS
-Xeno embeds the shared engine as a pinned git submodule at addons/wol_engine.
-The current testbed uses revisione430926 on the engine's
-feature/xeno-event-testbed branch, extending the existing
-shared-engine split/lifecycle implementation, not a copied renderer in Xeno.
-Its native library is built locally with game_root=../.. so the consumer gets
-the extension startup index. Xeno directly registers runtime/scene_manager.gd
-from that addon; the engine owns scene transitions and rendered-node retirement.
+Xeno vendors the engine's published binary SDK at addons/wol_engine
+(packaging/vendor_engine.py): the managed WolEngine and WolEngine.Core assemblies,
+the native spatial extension for Linux, Windows and macOS, the Godot API
+assemblies the engine is qualified against, empty C# resource identity stubs
+and engine scenes. VENDOR.json names the wol-engine-release runtime-<commit>
+release and every file hash; CI checks them and refuses non-empty engine
+source. Xeno registers the engine's SceneManager, DisplaySettings and
+InputBindings autoloads from the SDK; the engine owns scene transitions and
+rendered-node retirement. Engine changes are made in wol-engine and reach Xeno
+through a new SDK release.
 
 NEXT IMPLEMENTATION BOUNDARY
 The boot/title milestone now loads original local content through Godot's

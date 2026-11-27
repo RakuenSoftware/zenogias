@@ -117,6 +117,8 @@ public sealed partial class BattleEffectVm
                 int model = at + 1 + offset;
                 if (model < 0 || model + 0x10 > task.Code.Length) throw new BattleEffectException($"Battle effect f3 at 0x{at:x} (task {task.Name}) names a model at 0x{model:x}, outside its bank.");
                 task.Model = task.Code; task.ModelAt = model; task.ModelKind = SpriteModelKind.Tmd;
+                // 800c1aec..800c1b10: with a motion scale the first object's vertices are scaled first (800b1ea0, shift 3).
+                if (task.U16(0x3a) != 0 && vm.ScaleTmdVertices(task.Code, model, 3)) vm._tmds.Remove((task.Code, model));
             }
             task.PacketColours[0] = task.PacketColours[1] = null; task.PacketLightsUnknown[0] = task.PacketLightsUnknown[1] = false;
             vm.Host.Drew(task); return Exit.Advance;

@@ -40,6 +40,8 @@ internal static class GearEquipmentContracts
         foreach(var test in fixture.RootElement.GetProperty("services").EnumerateArray())
         {
             var world=new XenoWorld {Gold=test.GetProperty("gold").GetUInt32(),PartyFrameMask=0xffff};var pilot=new CharacterState(0) {Available=true};pilot.Gear.ReadSave(initial);world.Roster.AddInactive(pilot);world.Roster.SetActive(new[]{0});
+            // The record's derived fields as 801d6150 leaves them (the merchant's opening recalculates nothing).
+            catalog.Recalculate(pilot);
             var shop=new GearShopState(catalog,merchant);if(!shop.Request(world,new PresentationReceipt(900,0,1),2))throw new Exception("The Gear merchant rejected its available canonical pilot.");
             pilot.Gear.Hp=test.GetProperty("hp").GetInt64();pilot.Gear.Fuel=test.GetProperty("fuel").GetInt64();
             // Played as on the console: Up to Tune-up, Confirm (the cursor starts on Fuel), Confirm; Yes (Left, Confirm); "Buy as

@@ -34,6 +34,7 @@ internal static class Coverage
             FieldArchive archive;
             try { archive = FieldArchive.Load(disc, field); } catch (Exception error) { Fail("archive", field, error); continue; }
             var vram = shared.SharedVram.Clone();
+            try { Add("sprite page uploads", FieldVram.UploadSpritePages(vram, archive.Raw, archive.SpritePages)); } catch (Exception error) { Fail("sprite pages", field, error); ok = false; }
             try { FieldVram.UploadStream(vram, archive.TextureStream); } catch (Exception error) { Fail("texture stream", field, error); ok = false; }
             try { int images = FieldVram.UploadArchiveImages(vram, archive.Images); Add("archive TIMs", images); if (images > 0) Add("fields with archive TIMs", 1); } catch (Exception error) { Fail("archive images", field, error); ok = false; }
             try

@@ -5,9 +5,12 @@ namespace Xeno.Combat;
 
 public sealed partial class BattleEncounter
 {
-    /// <summary>One original 60 Hz battle tick. Readiness advances once; action playback waits on its exact renderer receipt.</summary>
-    public CommandResult AdvanceTick()
+    /// <summary>One drawn battle frame of the battle loop. Readiness steps once per HUD tick of the frame
+    /// (<paramref name="hudTicks"/>: 8008a9c0 runs once per vertical blank, BattleFrameClock.HudTicks, and calls the readiness
+    /// step 8007171c in HUD mode 1) before the next actor is chosen; action playback waits on its exact renderer receipt.</summary>
+    public CommandResult AdvanceTick(int hudTicks = 1)
     {
+        if (hudTicks < 1) return new(false, "A battle frame runs at least one HUD tick (8008a9c0).");
         if (!ReferenceEquals(World.Battle,State)) return new(false,"The encounter has retired.");
         if(State.Script is {CombatActive:false})return CommandResult.Success;
         // The hit display's objects run in the battle frame's update pass when a playback runs it (BattlePlayback: 8001c964).
@@ -26,8 +29,13 @@ public sealed partial class BattleEncounter
                     result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.InitializeReadiness));break;
                 case TurnStage.Time:
                     if (clockAdvanced) return CommandResult.Success;
-                    clockAdvanced=true;timing.Requested=checked(timing.Requested+1);
-                    result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.TickReadiness));break;
+                    clockAdvanced=true;result=CommandResult.Success;
+                    for(int tick=0;tick<hudTicks && result.Succeeded;tick++)
+                    {
+                        timing.Requested=checked(timing.Requested+1);
+                        result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.TickReadiness));
+                    }
+                    break;
                 case TurnStage.Selected:
                     result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.SelectReady));break;
                 case TurnStage.Status:
@@ -58,7 +66,10 @@ public sealed partial class BattleEncounter
                         result=Calculate(actor.Slot);if (!result.Succeeded) return result;
                         bool returnsHome=false;
                         foreach(ref var action in queue.Playback.Preparation)
-                            returnsHome|=action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate;
+                            returnsHome|=action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate or BattleActionKind.Item;
+                        // An item input (8008b908) ends like the ability input: after its f5h record it advances the record
+                        // index (+2da) and writes the return record (8008bba8..8008bbac -> 80080b64: kind feh, actor +0bh),
+                        // whose playback restarts the actor's stance (a held item pose, e.g. Billy's 13h ending 81h, ends there).
                         bool continues=queue.ExpectedProgram==BattleProgram.PlayerAttack && State.RemainingAp>0 && actor.Hp>0 && (uint)State.SelectedTarget<11 && State[State.SelectedTarget].Hp>0 && !InputEndsTurn(actor);
                         if (returnsHome && queue.ExpectedProgram!=BattleProgram.PlayerApproach && queue.ExpectedProgram!=BattleProgram.PlayerReturn && !continues)
                             queue.Playback.AppendPrepared(new BattleAction(BattleActionKind.Return) { Home=actor.Home,Target=actor.CurrentTarget });
@@ -71,7 +82,12 @@ public sealed partial class BattleEncounter
                     // Player AP choices own the remaining turn. Completing an animation does not end it.
                     if (cycle.Stage==TurnStage.Active && cycle.Slot<3)
                     {
-                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || InputEndsTurn(State[cycle.Slot]))) cycle.Completed=cycle.Requested;
+                        if (queue.Program is BattleProgram.PlayerReturn or BattleProgram.PlayerItem or BattleProgram.PlayerTechnique or BattleProgram.PlayerCombo || queue.Program==BattleProgram.PlayerAttack && (State.RemainingAp<=0 || State[cycle.Slot].Hp<=0 || (uint)State.SelectedTarget>=11 || State[State.SelectedTarget].Hp<=0 || InputEndsTurn(State[cycle.Slot])))
+                        {
+                            cycle.Completed=cycle.Requested;
+                            // 80080ac0 is the command epilogue, before the main loop's condition notice.
+                            if(queue.Program==BattleProgram.PlayerCombo)State.Combo=false;
+                        }
                         return result;
                     }
                     break;

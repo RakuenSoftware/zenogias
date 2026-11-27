@@ -97,11 +97,26 @@ public sealed partial class FieldInterpreter
         me.Motion40 = new(unchecked(me.Motion40.X + x), me.Motion40.Y, unchecked(me.Motion40.Z + z));
     }
 
-    /// <summary>The frame's draw pass (80075c54): every actor's field entity +0x40..+0x48 takes its whole drawn position.</summary>
+    /// <summary>
+    /// The frame's draw passes write field entity +0x2c..+0x48, the whole matrix, whose translation +0x40..+0x48 is the
+    /// drawn position (2d reads it, 8009a024). Every entity first copies its model matrix +0xc (80074a88 for models,
+    /// 80075c34 for sprites): its own position. A model (+0x58 without 0x40) without a turn axis (+0x12c bits 0..1, the
+    /// 80074b40 branch) and without a rig record (+0x128 = 0xffff, else 801e72cc) that is linked (+0x75, 80074c74) takes
+    /// the linked actor's whole matrix times its own (80074d20, CompMatrix): its place in the field, not the offset.
+    /// </summary>
     public void DrawPass()
     {
         for (int index = 0; index < Entities.Length; index++)
-            if (Host.TryActorPosition(index, out var at)) Host.Actor(index).Drawn = ((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+        {
+            if (!Host.TryActorPosition(index, out var at)) continue;
+            var actor = Host.Actor(index); var entity = Entities[index];
+            if ((entity.ObjectFlags & 0x40) == 0 && (entity.Flags12C & 3) == 0 && actor.RigRecord == 0xffff && actor.Linked != 0xff)
+            {
+                var whole = WholeMatrix(index, 0);
+                actor.Drawn = ((short)whole.TX, (short)whole.TY, (short)whole.TZ);
+            }
+            else actor.Drawn = ((short)(at.X >> 16), (short)(at.Y >> 16), (short)(at.Z >> 16));
+        }
     }
 
     /// <summary>80080968: 0 when +4 bit (layer + 3) frees the actor of its layer, else its triangle's material word.</summary>

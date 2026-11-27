@@ -41,8 +41,7 @@ public sealed partial class SpriteBank
         var queued = new List<SpriteUpload>();
         if (palettes && PaletteCount != 0)
         {
-            var words = new ushort[PaletteCount * 16];
-            for (int i = 0; i < words.Length; i++) words[i] = U16(PaletteTable + 4 + (PaletteCount * (variant << 4) + i) * 2);
+            var words = PaletteWords(variant);
             queued.Add(new(place.Clut.X, place.Clut.Y, PaletteCount * 16, 1, words));
         }
         int data = FrameTable + U16(FrameTable + frame * 2), header = U8(data), pieces = header & 0x3f;

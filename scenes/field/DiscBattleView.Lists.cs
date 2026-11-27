@@ -45,7 +45,7 @@ public partial class DiscBattleView
         {
             // The choice cancelled: work2 + c6h cleared and 8008bc98 / 8008b168 / 8008cd28: the list back as it was left.
             _listTargeting = false; frame.Arrows.Enable(false);
-            lists.Reshow(windows, _listKind switch { BattleSelectionKind.Techniques => 1, BattleSelectionKind.SpecialOptions => 4, _ => 2 });
+            lists.Reshow(windows, _listKind switch { BattleSelectionKind.Techniques => 1, BattleSelectionKind.SpecialOptions => 4, BattleSelectionKind.Combo=>3, _ => 2 });
         }
         if (_listStep >= 0 && (!open || selection.Kind != _listKind))
         {
@@ -61,8 +61,26 @@ public partial class DiscBattleView
         {
             case BattleSelectionKind.Items: PresentItems(lists, mode, frame); break;
             case BattleSelectionKind.Techniques: PresentTechniques(lists, mode, frame); break;
+            case BattleSelectionKind.Combo: PresentCombo(lists,mode,frame);break;
             default: PresentOptions(lists, mode, frame); break;
         }
+    }
+
+    private long _comboRevision=-1;
+    /// <summary>8008c988: two native windows, then92784's learned list and92b74's local-budget updates.</summary>
+    private void PresentCombo(BattleHudLists lists,int mode,BattleHudFrame frame)
+    {
+        var state=Encounter.State;var selection=state.Selection;
+        switch(_listStep)
+        {
+            case 0:lists.Window(0,0x16,0x5c,0x122,0x4c,mode);return;
+            case 1:lists.Window(1,0x10,0x2c,0xe8,0x2c,mode);return;
+            case 2:
+                frame.Arrows.Build(frame.Buffer);lists.Allocate();lists.Labels();lists.Combo(state[state.Cycle.Slot].Character.Id,state.ComboSelection);
+                _comboRevision=selection.Revision;_hudPresenter.Invalidate();break;
+        }
+        if(_comboRevision!=selection.Revision){lists.ComboBudget(state.ComboSelection);_comboRevision=selection.Revision;}
+        lists.Cursor(0x1e+0x8c*(selection.Cursor&1),0x64+0x10*(selection.Cursor>>1),selection.Pointer);
     }
 
     /// <summary>The arrows' flags (+e6h + direction): 80084854(target, direction) reaches another candidate of the mask.</summary>
@@ -164,7 +182,7 @@ public partial class DiscBattleView
                 lists.Allocate(); lists.Labels(); lists.Bar(0x20, 0x30, 0x98, 0x38, 12);
                 lists.Techniques(new BattleHudTechniques(character.Id, mounted, mounted ? character.Abilities3 : character.Abilities1,
                     mounted ? _bank.GearAttacks(character.Gear.Id) : _bank.CharacterAttacks(character.Id), character.CommandLoadout, character.Gear.Id,
-                    (int)character.Ep, (int)character.MaxEp, character.Ether, _disc!.DirectoryFile(35, mounted ? 0 : -1)));
+                    (int)character.Ep, (int)character.CombatMaxEp, character.CombatEther, _disc!.DirectoryFile(35, mounted ? 0 : -1)));
                 _hudPresenter.Invalidate();
                 return;
             }

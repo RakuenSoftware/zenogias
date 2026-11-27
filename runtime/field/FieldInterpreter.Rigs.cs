@@ -54,8 +54,20 @@ public sealed partial class FieldInterpreter
         Register(0x1af, static vm =>
         {
             int flags = vm.U8(0xc);
-            var frame = vm.Host.RigRecordFrame(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40));
-            var point = PsxGte.RotTransShort(frame, vm.Operand(6, flags, 0x20), vm.Operand(8, flags, 0x10), vm.Operand(10, flags, 0x08));
+            var written = vm.Host.RigRecordFrameIfWritten(vm.Operand(2, flags, 0x80), vm.Operand(4, flags, 0x40));
+            int x = vm.Operand(6, flags, 0x20), y = vm.Operand(8, flags, 0x10), z = vm.Operand(10, flags, 0x08);
+            // 8008800c clears the stack matrix's translation (80088028..80088030: sp+24..sp+2c) but never initialises its
+            // rotation (sp+10..sp+21); an empty slot (801e72cc: 801f8670[slot] == 0 branches to 801e7368) writes nothing.
+            // 8004a54c is MVMVA 4a480012 (TR + RT * V0, IR saturated), so the result is TR = (0, 0, 0) plus RT * point,
+            // RT being whatever older calls left 0x78..0x64 below the interpreter run's sp (8007554c > 800739c0 >
+            // 8008110c > 800a2030 > 800a1ec8 > fe dispatcher 800869b8 > 8008800c). The stores that reach those words are
+            // callee-save spills and stack arguments of the handlers and start-up calls that ran before (8009e574's
+            // s0..s2 and 80076ac0's arguments under 16 / 800a08b8, 80079288's s0..s2 under a7 / 8009f5f4, 80042ddc /
+            // 8004b694 under 80075910 and 800a732c): RAM-dependent residue, never a matrix. Field 537 entry 0 (field
+            // 520's exit) reaches this: actor 14 skips its 93 there and actors 4..11 place their sprites (fe 1c, the only
+            // readers of these variables) on rig slot 0's records. The defined part is kept and the undefined rotation
+            // contributes nothing: every point gives the cleared translation (0, 0, 0), exact for the origin (actor 4).
+            var point = written is { } frame ? PsxGte.RotTransShort(frame, x, y, z) : default;   // (0, 0, 0)
             vm.Set(vm.U16(0xd), point.X); vm.Set(vm.U16(0xf), point.Y); vm.Set(vm.U16(0x11), point.Z);
             vm.Advance(0x13);
         });

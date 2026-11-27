@@ -14,6 +14,8 @@ public partial class TitleLoop
     public DiscBattleView? DiscBattle;
     public BattleHandoff? DiscBattleRequest { get; private set; }
     public int DiscBattleFormation => DiscBattleRequest?.Formation ?? -1;
+    /// <summary>OP24 re-enters the battle module without returning the held field/map music (800594f8 stays clear).</summary>
+    public bool DiscBattleMusicContinues { get; private set; }
     private (DiscFieldView View, int Field, int Entry, int Hz, double Accumulator)? _discSuspendedField;
     /// <summary>The world map retained beneath its random battle: the map keeps its owner (timers, fade, party place) as
     /// retail keeps them in the block 80075460 saves to 8005a4e4 when the battle starts (80072a58) and 8007565c restores
@@ -36,8 +38,10 @@ public partial class TitleLoop
         if (request.Resume && !retain) throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} resumes its field, but no disc field is running.");
         if (map) _discSuspendedMap = (WorldMapView!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
         else if (retain) _discSuspendedField = (DiscField!, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
-        DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
-        _ = EnterDiscBattle(request, retain);
+        FieldPartySpriteBanks.InvalidateMode();
+        _fieldWord = FieldWord;
+        DiscField = null; DiscBattle = null; DiscBattleRequest = request; DiscBattleMovie = null; DiscBattleMusicContinues = false; FieldId = request.Field & 0x3fff; WorldMapView = null; SceneTickAccumulator = 0; Paused = true;
+        _ = EnterDiscBattle(request, retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
     }
 
     /// <summary>The battle program's entry routine (800b8098, <see cref="BattleEntryTransition"/>) in the request's entry mode
@@ -46,19 +50,25 @@ public partial class TitleLoop
     /// steps the routine while the disc loads the battle and waits for both (800b7bd0): the battle starts once the scene
     /// is ready and the routine has run its frames. A headless run has no frame and changes scene at once.</summary>
     private BattleEntryOverlay? _discBattleEntry;
-    private async Task EnterDiscBattle(BattleHandoff request, bool retain)
+    /// <summary>Diagnostics: the campaign as each battle is entered, before the entry's own state is set up.</summary>
+    public Action<XenoWorld, BattleHandoff>? DiscBattleEntering;
+    private async Task EnterDiscBattle(BattleHandoff request, SceneManager.SceneChangeMode mode)
     {
         try
         {
+            // The entry's logic side runs headless or drawn alike: the standard routine's pieces (800b7424) and their
+            // rand() before the battle's own start (the loader reads them past a short bank).
+            if (Campaign is { } entering) { DiscBattleEntering?.Invoke(entering, request); Xeno.Combat.BattleEntryCapture.Begin(entering, Disc, request.Entry); }
+            var pieces = Campaign?.EntryCapture;
             if (DisplayServer.GetName() != "headless" && Campaign is { } campaign)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 if (DiscBattleRequest != request || Failure != "") return;
                 using var image = ViewportCapture.Take(GetViewport());
-                _discBattleEntry = new BattleEntryOverlay(new BattleEntryTransition(request.Entry, campaign.NextRandom), ImageTexture.CreateFromImage(image));
+                _discBattleEntry = new BattleEntryOverlay(new BattleEntryTransition(request.Entry, pieces), ImageTexture.CreateFromImage(image));
                 _discBattleEntry.Completed += DiscBattleEntryCompleted; AddChild(_discBattleEntry);
             }
-            await _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: retain ? SceneManager.SceneChangeMode.Suspend : SceneManager.SceneChangeMode.Replace);
+            await _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: mode);
         }
         catch (Exception error) { FieldFailed("Disc battle entry failed: " + error); }
     }
@@ -93,23 +103,35 @@ public partial class TitleLoop
     public void DiscBattleReturned(BattleExit exit)
     {
         var request = DiscBattleRequest ?? throw new InvalidOperationException("A disc battle returned without its request.");
+        var finished = DiscBattle ?? throw new InvalidOperationException("A disc battle returned without its scene owner.");
+        var next = ChainedBattle.Next(request, finished.Encounter.State.Script?.Chain, exit);
         // 800594d0 = the result. Nothing writes variable 0x46 here: the field main loop's start after the battle
         // (80078d44 -> 80079118, DiscFieldView.Restarted or a new field's start) runs the record step, which publishes the
         // byte as variable 0x46 (800a314c), and every record step after it does again.
         var campaign = Campaign ?? throw new InvalidOperationException("A battle return has no campaign.");
         campaign.ResultByte = (int)exit & 0xff;
         GD.Print($"XENO_DISC_BATTLE_RETURN battle={request.Field}.{request.Formation} exit={exit} ({(int)exit:x})");
-        DiscBattle = null; DiscBattleRequest = null; Paused = true; DropDiscBattleEntry();
+        DiscBattle = null; DiscBattleRequest = null; DiscBattleMusicContinues = false; Paused = true; DropDiscBattleEntry();
         if (exit == BattleExit.GameOver) { _discSuspendedField = null; _discSuspendedMap = null; _startupAction = "title.return"; ReturnToTitle(); return; }
         // 8001b77c..8001b808: with 800d3338 set (battle event op 27) the battle mode leaves for game mode 6, the movie, which
         // then enters the field mode from the record's resume words.
         if (DiscBattleMovie is { } movie)
         {
             DiscBattleMovie = null; _discSuspendedField = null; _discSuspendedMap = null;
-            Boot = new XenoBootProgram(DiscFieldView.Discs(DiscRoot).Disc(1), movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
+            Boot = new XenoBootProgram(Disc, movie.Mode, movie.Selector, movie.SkipLock, movie.LastFrame);
             GD.Print($"XENO_BOOT battle_movie file={Boot.MovieFile} plays={Boot.Plays} last={Boot.FinalFrame} next_mode={Boot.Next}");
             if (!Boot.Plays) { FieldFailed($"Battle movie {movie.Selector} is not on the disc."); return; }
             _ = _scenes.ChangeScene("res://scenes/movie/boot.tscn", 0); return;
+        }
+        // 8001b790..8001b7cc: OP24 selects battle mode again before the original field/map can resume.
+        // Replace only the current battle: the first launch's suspended owner and return destination remain intact.
+        if (next is { } chained)
+        {
+            finished.PreserveMusicOnExit = true;
+            DiscBattleRequest = chained; DiscBattleMusicContinues = true; SceneTickAccumulator = 0;
+            GD.Print($"XENO_DISC_BATTLE_CHAIN battle={chained.Field}.{chained.Formation} entry={(int)chained.Entry} resume={chained.Resume}");
+            _ = EnterDiscBattle(chained, SceneManager.SceneChangeMode.ReplaceActive);
+            return;
         }
         if (request.Resume) { _ = _discSuspendedMap != null ? ResumeDiscMap() : ResumeDiscField(); return; }
         var destination = request.Return ?? throw new InvalidOperationException($"Battle {request.Field}.{request.Formation} has no field to return to.");
@@ -128,6 +150,7 @@ public partial class TitleLoop
             _discSuspendedField = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
+            _fieldWord = saved.View.State.Control.Field;
             DiscField = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }
@@ -153,6 +176,7 @@ public partial class TitleLoop
             if (ActiveBattling != null || _discBattlingField != null || DiscBattleRequest != null) throw new InvalidOperationException("The Battling program cannot start while a bout or a battle is active.");
             world.Resume.StoreLeaving(view.Interpreter.RecordEntryCopy, view.Host.Sound.RequestedMusic);   // 80079644..80079658: the record's +0x1932
             _discBattlingField = (view, FieldId, FieldEntry, SceneTickHz, SceneTickAccumulator);
+            _fieldWord = view.State.Control.Field;
             DiscField = null; WorldMapView = null; ActiveBattling = request; SceneTickAccumulator = 0; Paused = true;
             _ = EnterBattling();
         }
@@ -172,6 +196,7 @@ public partial class TitleLoop
             _discBattlingField = null; ActiveBattling = null;
             await _scenes.ChangeScene("", 0, mode: SceneManager.SceneChangeMode.Resume);
             if (Failure != "") return;
+            _fieldWord = saved.View.State.Control.Field;
             DiscField = saved.View; FieldId = saved.Field; FieldEntry = saved.Entry; SceneTickHz = saved.Hz; SceneTickAccumulator = saved.Accumulator;
             Audio.PresentationHz = SceneTickHz; Paused = false;
         }

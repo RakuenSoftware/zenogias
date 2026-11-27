@@ -181,6 +181,7 @@ public sealed partial class BattleGears : IGearHost
     {
         var controller = Controllers[slot] ?? throw new GearProgramException($"Slot {slot} has no Gear controller.");
         Acting = slot; ActionEnded = false; Target = target; ActingGear = slot;
+        ReportReplacedEventAction(slot);
         controller.Set8(0x35, 0);
         Vm.Start(controller, animation, target);
     }
@@ -204,6 +205,7 @@ public sealed partial class BattleGears : IGearHost
     {
         ActingGear = slot & 0xffff; Target = mask & 0xffff;
         if (Gear(slot & 0xffff) is not { } controller) throw new GearProgramException($"800aa320: slot {slot} has no Gear controller (800d3368).");
+        ReportReplacedEventAction(slot & 0xffff);
         controller.Set8(0x35, 0);
         Vm.Start(controller, animation, Target);
     }
@@ -221,6 +223,21 @@ public sealed partial class BattleGears : IGearHost
         Vm.Start(controller, action, Target);
     }
     private readonly System.Collections.Generic.Dictionary<int, Action> _eventEnds = new();
+    /// <summary>
+    /// DIVERGENCE FROM RETAIL (soft-lock safety). 800aa320 (battle actions through 800bee2c, event OP38) and 800aa454 (a hit
+    /// reaction on a Gear target) clear the controller's action flag +35 and start another program while a battle event's
+    /// Gear action (800aa384, +35 = 1) may still be running on that slot. Its 02/03 then never reach 800ab1d8 -> 80080c6c,
+    /// so event state +34 stays 2 and the event's OP23 (801e74e0) waits forever. Retail soft-locks here (e.g. a command
+    /// entered within the frames between an event call's return and the action's end, battle 456.14). Xeno resolves it:
+    /// the replaced action's end is reported first (the 80080c6c half of 800ab1d8: +34 = 1). The 800ab1d8 count reset is
+    /// not repeated, because the new owner (the action driver, 800bed4c) has opened its own count. Nothing changes when the
+    /// action already ended, so every case in which retail does not hang plays as retail.
+    /// </summary>
+    private void ReportReplacedEventAction(int slot)
+    {
+        if (Gear(slot) is { } controller && controller.U8(0x35) != 0 && _eventEnds.Remove(slot, out var ended)) ended();
+    }
+
     /// <summary>80080c6c(slot) from 800ab1d8: the slot's action record is done; an event's Gear action reports its end.</summary>
     private void ActionDone(int slot)
     {
@@ -235,6 +252,7 @@ public sealed partial class BattleGears : IGearHost
         var saved = (ActingGear, Target);
         ActingGear = slot & 0xffff; Target = mask & 0xffff;
         if (Gear(slot & 0xffff) is not { } controller) throw new GearProgramException($"800aa454: slot {slot} has no Gear controller (800d3368).");
+        ReportReplacedEventAction(slot & 0xffff);
         controller.Set8(0x35, 0);
         int first = 0; while (first < 13 && ((Target >> first) & 1) == 0) first++;
         if ((slot & 0xffff) != first) Vm.Start(controller, animation, Target);

@@ -45,7 +45,7 @@ public partial class DiscFieldView : Node3D
         {
             FieldId = loop.FieldId;
             LoadTimings.Start();
-            var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+            var disc = loop.Disc;
             // The archive was decoded ahead when the destination became known (FieldPreload); the archive is the data's own.
             var (data, document, textures) = FieldPreload.Take(disc, FieldId); var archive = data.Archive; LoadTimings.Lap("source");
             XenoFieldHost.AddChildActors(document); // the actors the sprite programs' spawned children draw on
@@ -61,7 +61,8 @@ public partial class DiscFieldView : Node3D
             Vram = XenoVramPictures.ForDisc(Field, data.Textures, textures);
             Field.PrepareEnvironment(); LoadTimings.Lap("environment");
             if (Field.SetAmbientLight(Colors.White, false) != Error.Ok) throw new InvalidOperationException("Cannot light the disc field.");
-            State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc));
+            State = new XenoFieldState(FieldId, 0, DiscMenuCatalogs.For(disc)) { PartySpriteBanks = loop.FieldPartySpriteBanks };
+            State.Control.Field = loop.FieldWord; // 80078070: retain the saved/destination graphics bits; only archive reads mask them.
             State.ControlledEntity = 0; // 80070ac8: field init makes actor 0 the controlled actor until 16 binds the party
             // New Game starts from the kernel's initial game state on the disc (XenoNewGame).
             var world = loop.Campaign ??= XenoNewGame.Create(disc);
@@ -70,9 +71,10 @@ public partial class DiscFieldView : Node3D
             sound.EnterField(); // 80077f18/80077f20 slots, 80085890 common field set
             Host = new XenoFieldHost(Field, world, State)
             {
-                Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
+                Sound = sound, Drawings = new FieldSpriteDrawings(archive, Vram, assets), Vram = Vram, SceneData = data, SceneTextures = textures, FieldFile = number => loop.Disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2), Overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile)),
                 Entrances = FieldSceneSource.Entrances(archive.Script), Directories = disc.Directories, Walkmesh = new FieldWalkmesh(archive.Walkmesh), DialogueBlock = assets.FieldDialogue(disc, FieldId, archive.Dialogue), TriggerBlock = archive.Triggers, ArchiveField = FieldId, KernelNames = XenoNames.Load(disc), Arctangent = Xeno.Battling.BattlingArctangent.FromExecutable(disc.Executable()),
             };
+            Host.PreparePartySpriteBanks();
             State.RandomEncounters = FieldEncounters.ForSection(archive.Encounters);
             ScreenPicture = XenoScreenPicture.ForDisc(Field, Host, Vram); LoadTimings.Lap("host");
             // 80074108 draws the field compass every frame unless 800b21d1 hides it (fe 52 / fe 51, the control hold): the one
@@ -83,7 +85,6 @@ public partial class DiscFieldView : Node3D
             // screen layer takes the same frame: 320 x 224 pixels shown 320:224 (the layer's 4:3 shape times 15/14).
             Field.DialoguePixelAspect = 320f / 224 / (4f / 3);
             Compass = FieldCompass.Install(Field, document, textures);
-            State.Control.Field = loop.FieldId;
             State.Menus.Resume = world.Resume; // the save record's resume words are the campaign's
             // After a full-screen movie the field's texture stream is read into VRAM again (80070488 / 80070508).
             Movies = new FieldMovieLoop(State.ScriptMovie, sound, new FieldMovieScreen(this, file => loop.FieldMovieSource(this, file), sound, Vram, ScreenPicture), State.Pictures, () => FieldVram.UploadStream(Vram.Words, archive.TextureStream));
@@ -191,7 +192,7 @@ public partial class DiscFieldView : Node3D
     /// 182 + 2n) and its texture stream after it (80070488: the next entry).</summary>
     public (int Archive, int Stream) DiscReadBytes()
     {
-        var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+        var disc = GetNode<TitleLoop>("/root/TitleLoop").Disc;
         int entry = disc.Directories[XenoDisc.FileTableDirectory] + FieldId * 2 + 182;
         return (Math.Max(0, disc.Entries[entry].Size), Math.Max(0, disc.Entries[entry + 1].Size));
     }
@@ -252,7 +253,7 @@ public partial class DiscFieldView : Node3D
         int field = destination.Field & 0x3fff;
         if (_archiveField != field)
         {
-            var disc = Discs(TitleLoop.DiscRoot).Disc(1);
+            var disc = GetNode<TitleLoop>("/root/TitleLoop").Disc;
             int entry = disc.Directories[XenoDisc.FileTableDirectory] + field * 2 + 182;
             _archiveField = field; _archiveBlanks = FieldChangeOverlay.DiscBlanks(Math.Max(0, disc.Entries[entry].Size));
             return true;   // the first check starts the read (8001b484 returns -1)
@@ -307,7 +308,7 @@ public partial class DiscFieldView : Node3D
         // The destination is known from the request on (12 / 98): its disc data is decoded on a worker meanwhile (FieldPreload),
         // while the field waits for its music and fader and then leaves.
         if (State.Transition.Phase != FieldTransitionPhase.Idle && State.Transition.Destination is { WorldMap: null } next && (next.Field & 0x3fff) != TitleLoop.WorldMapField)
-            FieldPreload.Begin(Discs(TitleLoop.DiscRoot).Disc(1), next.Field & 0x3fff);
+            FieldPreload.Begin(GetNode<TitleLoop>("/root/TitleLoop").Disc, next.Field & 0x3fff);
         if (State.Transition.Phase == FieldTransitionPhase.Ready && _sound.PendingMusic == 0 && (short)State.Screen.Effects[0].Ticks == 0 && !ArchiveReading(State.Transition.Destination))
         {
             var destination = State.Transition.Destination;
@@ -335,6 +336,12 @@ public partial class DiscFieldView : Node3D
     /// is out of the scene tree here (it re-enters after), so the title loop hands in its battle return mode.</summary>
     public void Restarted(BattleReturnMode returnMode)
     {
+        // 80077f80..80077fac: with 8004f30c set the restarted field keeps the slot drawings 8006fabc (only a fresh field
+        // init fills them with ff); 800780f4 8001b044 then reads those retained drawings back (8001b07c -> 8001b158(0):
+        // file 8006fabc[slot] + 5 for each slot not ff) and 800780fc 8001b3a8 decodes them into the slot buffers. Nothing
+        // on this path restages the slots from the party list (8001ad4c / 8001aeb8 read +1d34): the running sprite
+        // programs keep their cursors into the same drawings they started from.
+        Host.RestorePartySpriteBanks();
         Host.Control.Restart();
         SuspendParticles(FieldControl.MainLoopStartFrames(Host.ResultByte, (int)returnMode)); // 80078d64 .. 8007923c
         _leftMode = false;
