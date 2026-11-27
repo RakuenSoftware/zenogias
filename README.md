@@ -25,14 +25,17 @@ The route is being requalified on the original scripts (phase P7 of the runtime 
 
 ## Reading the reconstruction
 
-- [Playable campaign brief](restoration/PLAYABLE_CAMPAIGN_BRIEF.txt): the continuous fifteen-chapter route.
-- [Scenario](restoration/SCENARIO.txt): preserved events, proposed gameplay and revelation gates.
-- [Expansion drafts](restoration/EXPANSION_DRAFT_01.txt): numbered scene drafts continue through the other `EXPANSION_DRAFT_*.txt` files.
-- [Perfect Works audit](restoration/PERFECT_WORKS_BOTH_DISCS.txt): omissions, supplementary history and material already present in the game.
-- [Restoration register](restoration/RESTORATION_REGISTER.json) and [source catalogue](restoration/SOURCES.json): evidence and remaining verification.
-- [English revision records](restoration/script/ENGLISH_REVISIONS.json) and [editorial policy](restoration/script/EDITORIAL_POLICY.txt): targeted corrections, preservation locks, optional choices and holds.
-- [Chronology checks](restoration/CHRONOLOGY_PASS_03.txt) and [character knowledge](restoration/CHARACTER_KNOWLEDGE.txt): context that new scenes must respect.
-- [Emeralda's character arc](restoration/EMERALDA_SCENE_PASS.txt) and [antagonist scene plan](restoration/ANTAGONIST_SCENE_PLAN.txt): source-based integration and dialogue order for the latest pass.
+The Disc 2 reconstruction material lives outside this repository, in the sibling folder `../xeno-disc2`.
+
+- [Playable campaign brief](../xeno-disc2/PLAYABLE_CAMPAIGN_BRIEF.txt): the continuous fifteen-chapter route.
+- [Scenario](../xeno-disc2/SCENARIO.txt): preserved events, proposed gameplay and revelation gates.
+- [Expansion drafts](../xeno-disc2/EXPANSION_DRAFT_01.txt): numbered scene drafts continue through the other `EXPANSION_DRAFT_*.txt` files.
+- [Perfect Works audit](../xeno-disc2/PERFECT_WORKS_BOTH_DISCS.txt): omissions, supplementary history and material already present in the game.
+- [Restoration register](../xeno-disc2/RESTORATION_REGISTER.json) and [source catalogue](../xeno-disc2/SOURCES.json): evidence and remaining verification.
+- [English revision records](../xeno-disc2/script/ENGLISH_REVISIONS.json) and [editorial policy](../xeno-disc2/script/EDITORIAL_POLICY.txt): targeted corrections, preservation locks, optional choices and holds.
+- [Chronology checks](../xeno-disc2/CHRONOLOGY_PASS_03.txt) and [character knowledge](../xeno-disc2/CHARACTER_KNOWLEDGE.txt): context that new scenes must respect.
+- [Emeralda's character arc](../xeno-disc2/EMERALDA_SCENE_PASS.txt) and [antagonist scene plan](../xeno-disc2/ANTAGONIST_SCENE_PLAN.txt): source-based integration and dialogue order for the latest pass.
+- [New English script](../xeno-disc2/NEW_SCRIPT.txt): the Japanese-first retranslation of both discs, with its package and tools.
 
 New staging is identified separately from released dialogue, surviving unused material, official supplementary writing and explicit developer statements. The drafts are not presented as a recovered Takahashi screenplay. Playable Margie is the lowest priority; the current scenes use her established NPC role. Hammer's iconic `MAD SKILLZ` moment is preserved.
 
@@ -41,7 +44,7 @@ New staging is identified separately from released dialogue, surviving unused ma
 Build the combined manuscript from the authored scene drafts:
 
 ```sh
-python3 restoration/build_manuscript.py
+python3 ../xeno-disc2/build_manuscript.py
 ```
 
 The script extraction and comparison tools additionally require local source inputs described in their files. Disc images, the book scan, extracted retail scripts, third-party checkouts, downloaded transcripts and generated reports are kept out of Git. Their absence from a checkout does not mean that they were recovered cuts or that the translation is complete.
