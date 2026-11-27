@@ -7,9 +7,9 @@ public sealed partial class RouteBattlePlayer
 {
     private readonly int[] _comboRows=new int[7];
     private int _comboLength,_comboTries;
-    private bool TryCombo(BattleEncounter encounter,BattleParticipant actor)
+    private bool TryCombo(BattleEncounter encounter,BattleParticipant actor,int aim)
     {
-        if(actor.Mounted || (encounter.State.SelectedTarget is <3 or >10) || encounter.State.FormationCommitted || (actor.CommandTable&0x400)!=0)return false;
+        if(actor.Mounted || (aim is <3 or >10) || encounter.State.FormationCommitted || (actor.CommandTable&0x400)!=0)return false;
         var table=encounter.FootDeathblows;if(table.Length!=7)return false;
         Span<RouteFootComboPolicy.Choice> choices=stackalloc RouteFootComboPolicy.Choice[7];
         int count=Math.Min(7,table.Length);
@@ -17,7 +17,7 @@ public sealed partial class RouteBattlePlayer
         int stock=actor.Character.ApStock&255; // the native list opens on this displayed byte
         _comboLength=RouteFootComboPolicy.Plan(choices[..count],actor.Character.Abilities0,stock,_comboRows);
         if(_comboLength<2)return false;
-        _intent=Intent.Combo;_wantTarget=encounter.State.SelectedTarget;_comboTries=0;Deathblows+=_comboLength;
+        _intent=Intent.Combo;_wantTarget=aim;_comboTries=0;Deathblows+=_comboLength;
         _log($"turn slot={actor.Slot}: combo earned AP={stock} rows={string.Join(" ",_comboRows.AsSpan(0,_comboLength).ToArray())} target={_wantTarget}");return true;
     }
     private string ComboInput(BattleEncounter encounter)

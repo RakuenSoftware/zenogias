@@ -21,6 +21,8 @@ public sealed partial class RouteBattlePlayer
                     "up" => "ui_up", "right" => "ui_right", "down" => "ui_down", "left" => "ui_left",
                     "accept" => "ui_accept", "cancel" => "ui_cancel", "jump" => "field_jump", "menu" => "battle_medium",
                     "camera_left" => "field_camera_left", "camera_right" => "field_camera_right",
+                    // L2 / R2 (the Gear dismount pair on a Gear field), Start and Select, as project.godot names them.
+                    "l2" => "field_l2", "r2" => "field_r2", "start" => "field_start", "select" => "field_select",
                     _ => throw new InvalidDataException("Unsupported journal pad action: " + button),
                 };
                 if (buttons.Contains(mapped)) throw new InvalidDataException("Repeated journal button: " + button);

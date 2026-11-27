@@ -40,8 +40,9 @@ public sealed partial class RouteBattlePlayer
                 }
                 if (item is < 1 or > 47 || item >= catalog.Items.Length) throw new ArgumentOutOfRangeException(nameof(plans), "Choose an original battle consumable, item 1..47.");
                 var definition = catalog.Items[item];
-                if ((definition.Availability & 0x40) == 0 || (definition.Flags & Restorative) == 0 || definition.Factor <= 0 || definition.Debug)
-                    throw new ArgumentException("The chosen medicine must be usable in battle and restore HP or EP, or revive.", nameof(plans));
+                // Any battle consumable: restoratives, and the status items a boss plan carries (Speed Star and the like).
+                if ((definition.Availability & 0x40) == 0 || definition.Debug)
+                    throw new ArgumentException("The chosen item must be a battle consumable.", nameof(plans));
                 if (targetStock is < 1 or > 99) throw new ArgumentOutOfRangeException(nameof(plans));
                 for (int other = 0; other < index; other++)
                     if (_plans[other].Item == item) throw new ArgumentException("Each medicine may be planned once.", nameof(plans));

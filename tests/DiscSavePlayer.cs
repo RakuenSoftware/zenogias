@@ -3,14 +3,14 @@ using System.Buffers.Binary;
 
 namespace Xeno.Tests;
 
-/// <summary>A test player for the native save and installed-disc prompts. Returns only normal pad actions;
+/// <summary>A test player for the native save prompt at a disc boundary. Returns only normal pad actions;
 /// the caller owns input events, frames and captures. Slots are zero-based; null deliberately chooses the first free
 /// slot, while an explicit slot permits its reuse. No save, cursor, campaign or interpreter state is written here.</summary>
 public sealed class DiscSavePlayer
 {
     private readonly int? _saveSlot;
     private readonly int _untilDiscChange;
-    private int _frames, _chosen = -1, _submitted = -1;
+    private int _frames, _chosen = -1, _submitted = -1, _switchesAtSave = -1;
     public string Description { get; private set; } = "";
     public string Decision { get; private set; } = "";
     public int SavedSlot { get; private set; } = -1;
@@ -24,11 +24,11 @@ public sealed class DiscSavePlayer
         _saveSlot = saveSlot; _untilDiscChange = untilDiscChange;
     }
 
-    public static bool OwnsInput(TitleLoop loop) => loop.SavePromptOpen || loop.SaveSlotsWriting || loop.DiscChangeOpen;
+    public static bool OwnsInput(TitleLoop loop) => loop.SavePromptOpen || loop.SaveSlotsWriting;
 
     /// <summary>Call once per input frame, including the frame after the slots close. A terminal prompt is examined
-    /// before any confirm pulse; subsequent calls remain neutral. Continue/New Game disc prompts otherwise confirm
-    /// the installed copy normally. Loading-slot selection belongs to the caller.</summary>
+    /// before any confirm pulse; subsequent calls remain neutral. The installed discs switch without a prompt, so the
+    /// boundary is the switch that follows this player's own completed save. Loading-slot selection belongs to the caller.</summary>
     public string? Step(TitleLoop loop)
     {
         if (Decision != "" || StopAtBoundary) return null;
@@ -44,21 +44,16 @@ public sealed class DiscSavePlayer
             Description = $"saved slot={SavedSlot + 1} disc={SavedDiscNumber} checksum=valid";
             _submitted = -1; _chosen = -1;
         }
-        if (loop.DiscChangeOpen && loop.RequiredDisc == _untilDiscChange)
+        if (_untilDiscChange > 0 && SavedSlot >= 0 && _submitted < 0 && loop.DiscSwitches > _switchesAtSave)
         {
-            if (!loop.DiscMenuOpen || SavedSlot < 0 || SavedDiscNumber != _untilDiscChange || loop.DiscNumber == _untilDiscChange)
-                return Refuse("The requested terminal prompt lacks this player's matching completed save.");
+            if (SavedDiscNumber != _untilDiscChange || loop.DiscNumber != _untilDiscChange)
+                return Refuse($"The disc switched to {loop.DiscNumber}, not to this player's saved disc {SavedDiscNumber}.");
             StopAtBoundary = true;
-            Description += $" boundary current={loop.DiscNumber} required={loop.RequiredDisc} insertion=unconfirmed";
+            Description += $" boundary disc={loop.DiscNumber} seamless=1";
             return null;
         }
         if (!OwnsInput(loop)) return null;
         if (_frames++ % 4 != 0) return null;
-        if (loop.DiscChangeOpen)
-        {
-            Description = $"insert installed disc={loop.RequiredDisc}";
-            return "ui_accept";
-        }
         if (loop.SavePromptOpen)
         {
             Description = "save question: Yes";
@@ -76,7 +71,7 @@ public sealed class DiscSavePlayer
             int selected = loop.SelectedSaveSlot;
             if (selected < 0) return Refuse("The save dialog has no selected slot.");
             if (selected != _chosen) return selected < _chosen ? "ui_down" : "ui_up";
-            _submitted = selected;
+            _submitted = selected; _switchesAtSave = loop.DiscSwitches; // the switch follows the slots closing
             return "ui_accept";
         }
         return null;

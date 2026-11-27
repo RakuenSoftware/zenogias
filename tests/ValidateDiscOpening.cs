@@ -33,8 +33,8 @@ public partial class ValidateDiscOpening : Node
             // way each direction button walks (12 ticks each), then holds the button (or pair) whose walk points most toward
             // the next point of that field; ":t" taps circle on arrival (talk / examine). A field change moves on to the next
             // point named for the new field.
-            var route = new List<(int Field, int X, int Z, bool Talk)>(); var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); int padPoint = -1, padLeft = 0; int routeIndexStart = 0; var resumeOnly = new HashSet<int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
-            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int stuck = 0, bestPath = int.MaxValue; bool autoEquipped = false, merchantsDumped = false, progressScanned = false; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
+            var route = new List<(int Field, int X, int Z, bool Talk)>(); var worldPaths = new Dictionary<int, (int Field, int Entry, int X, int Z)>(); var worldLandings = new HashSet<int>(); var worldObjects = new HashSet<int>(); int landPresses = 0; List<(int X, int Z)>? pathPoints = null; int pathStep = -1, pathAt = 0; var routePads = new Dictionary<int, (string? Action, int Ticks, int? Heading)>(); var routeKeys = new Dictionary<int, List<string>>(); var keysPressed = new HashSet<int>(); var padUntil = new Dictionary<int, (int Actor, char Axis, bool Less, int Value)>(); var padNear = new Dictionary<int, (int Actor, int X, int Z, int Tolerance)>(); var padOn = new Dictionary<int, (int Actor, int X, int Z)>(); int padPoint = -1, padLeft = 0; var grinds = new Dictionary<int, (int Level, int Wins, int Heading, int Swing, int MaxTicks, (int X, int Z)? Point)>(); int grindPoint = -1, grindStart = 0, grindVictoriesAt = 0, victories = 0, grindHeading = 0, grindLeft = 0, grindPhase = 0; Fixed3 grindHome = default, grindFrom = default; (bool Foot, bool Gear) grindEscape = default; int routeIndexStart = 0, grindMinMedicine = 0; var resumeOnly = new HashSet<int>(); var againAnchors = new HashSet<int>(); var againCounts = new Dictionary<int, int>(); int dumpField = -1, traceFrom = -1, traceActor = 10, traceEvery = 30, traceField = -1, actorsEvery = 600; int routeIndex = 0, learnField = -1, learnTick = 0, arrivedTicks = 0, facing = 0; var contacts = new HashSet<int>(); var walkAwayTalks = new HashSet<int>(); var jumps = new HashSet<int>(); var hops = new Dictionary<int, int>(); var pointTolerances = new Dictionary<int, int>(); var hopHolds = new Dictionary<int, int>(); var hopPressFrames = new Dictionary<int, int>(); bool jumpHeld = false, jumpWant = false;
+            var learned = new Dictionary<string, (double X, double Z)>(); Fixed3 learnFrom = default; double bestDistance = double.MaxValue; int nearPoint = -1; int stuck = 0, bestPath = int.MaxValue; int etherRetry = 0, etherTries = 0; bool autoEquipped = false, merchantsDumped = false, progressScanned = false; var yielder = new RouteFieldYield(); var unstick = new RouteFieldUnstick(); Fixed3 stillAt = default; int stillTicks = 0, unstickPoint = -1, unstickTries = 0; double yieldUnstickBest = double.MaxValue;
             string[] buttons = ["ui_up", "ui_right", "ui_down", "ui_left"];
             int ticks = 1800; var walk = new List<(string? Action, int Ticks)>(); string[] skips = []; bool battles = false, inBattle = false, cautiousBattles = false; int battleStart = 0;
             // Campaign saves the run earns (--save-dir=DIR, never the player's user://saves): a route step FIELD:save writes the
@@ -56,11 +56,21 @@ public partial class ValidateDiscOpening : Node
             // Optional zero-based answers, in the order dialogue choices appear. The driver reads the cursor and presses
             // down to the requested row; it never writes the window's answer or any campaign state.
             var answers = new Queue<int>();
+            // --party=SPEC[,SPEC...]: one plan per party-organisation screen (fe 56 / fe cf), in order. SPEC is "keep" (leave
+            // with the shown party, the default once the list is used up) or the wanted members' character ids joined by '+'
+            // (0 Fei, 1 Elly, 2 Citan, 3 Bart, 4 Billy, 5 Rico, ...); the screen only exchanges a shown member with one of the
+            // first six reserve rows, so a plan names as many members as the screen shows.
+            var partyPlans = new Queue<int[]?>();
+            var analysisMenus = new Queue<(int Request, int Parameter)>(); int analysisMenuTick = 0;
+            var analysisRecruits = new List<int>(); int[]? analysisParty = null; bool analysisMounted = false, analysisNoEncounters = false;
+            var analysisGearAccessories = new List<(int Pilot, int Slot, int Item)>(); var analysisGearBank = new List<(int Item, int Count)>(); var analysisGearParts = new List<(int Pilot, char Kind, int Item)>(); string? analysisWorldOut = null; uint? analysisSeed = null; var analysisItems = new List<(int Item, int Count)>(); var analysisEquip = new List<(int Character, int Row, int Item)>();
+            var analysisSets = new List<(int Variable, int Value)>(); var analysisLevels = new Dictionary<int, int>(); (int Field, int Formation)? analysisLevelBattle = null; (int Field, int Entry)? analysisField = null; (int X, int Z, int Y)? analysisYggdrasil = null;
             var answerReadPause = new RouteDialogueReadPause();
-            bool run = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
+            bool run = false, dash = false; // Default normal Cross preference; FIELD:run / FIELD:walk override it from that route point.
+            var gearAccessoryPurchases = new List<(int Item, int Target)>(); var gearEquipPlan = new List<(int Pilot, int Slot, int Item)>();
             var medicine = new List<(int Item, int Target)>(); int enginePilot = -1, engineTarget = 0, armorPilot = -1, armorTarget = 0, framePilot = -1, frameTarget = 0, sellItem = 0, sellKeep = 0;
             var equipmentPlan = new List<(int Character, int Row, int Item)>();
-            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
+            bool heals = true, navigate = false; string materialDump = ""; var dumpedFields = new HashSet<int>(); bool modelSurfaces = false; int modelSurfacesEvery = 0; var surfacedFields = new HashSet<int>(); int healRetry = 0, saveTries = 0, confirmTicks = 4, navTick = 0; (double X, double Z)? navAim = null; (int, int) navGoal = (0, 0); RouteFieldTrigger.Goal? navQuadGoal = null; int navQuadStep = -1, navTalkStep = -1;
             foreach (string arg in OS.GetCmdlineUserArgs())
             {
                 if (arg.StartsWith("--ticks=", StringComparison.Ordinal)) ticks = int.Parse(arg[8..]);
@@ -77,6 +87,111 @@ public partial class ValidateDiscOpening : Node
                         if (!int.TryParse(answer, out int row) || row < 0) throw new ArgumentException("Bad --choices answer: " + answer);
                         answers.Enqueue(row);
                     }
+                // Analysis only (never a route result): --analysis-set=VAR:VALUE[,...] (VAR a hex byte offset, VALUE decimal)
+                // writes campaign variables once after the start, and --analysis-field=FIELD:ENTRY then enters that field, to
+                // exercise a later route leg's driver steps from an earlier save.
+                else if (arg.StartsWith("--analysis-set=", StringComparison.Ordinal))
+                    foreach (string pair in arg[15..].Split(',', StringSplitOptions.RemoveEmptyEntries)) { var kv = pair.Split(':'); analysisSets.Add((Convert.ToInt32(kv[0], 16), int.Parse(kv[1]))); }
+                // --analysis-menu=REQUEST:PARAMETER[,...] raises those field menu requests (1 = party organisation) one after
+                // another once the field has control, as ValidateDiscTitle --menus does, so their route menu players run.
+                else if (arg.StartsWith("--analysis-menu=", StringComparison.Ordinal))
+                    foreach (string pair in arg[16..].Split(',', StringSplitOptions.RemoveEmptyEntries)) { var kv = pair.Split(':'); analysisMenus.Enqueue((int.Parse(kv[0]), kv.Length > 1 ? int.Parse(kv[1]) : 0)); }
+                // --analysis-recruit=ID[,...]: marks roster characters recruited (Available) so a raised party screen lists them.
+                // --analysis-party=ID[+ID..]: before the field change every active member leaves and these join in order (as
+                // fe 19 / fe 18 do), so the started field seats the story's party (a locked leader the party screen keeps).
+                // --analysis-mounted: before the field change the active members sit in their Gears (the rider state a Gear field's
+                // SEAT-IN-GEAR leaves for the fields after it), for starts inside a Gear dungeon.
+                else if (arg == "--analysis-mounted") analysisMounted = true;
+                // --analysis-no-encounters: the field's encounter weights read zero every tick (FieldEncounters.Weights, as a
+                // field whose encounter section has none), so a due timer chooses no formation; scripted battles still start.
+                // Rehearsal only.
+                else if (arg == "--analysis-no-encounters") analysisNoEncounters = true;
+                // --analysis-level=ID:LEVEL[,...] with --analysis-level-battle=FIELD.FORMATION (analysis only): before the field
+                // change each listed character is raised to LEVEL through the original Result stages (AnalysisLevels.Train:
+                // threshold experience, ApplyLevels' retail rolls, level-gated unlocks) on one encounter of that formation, then rested (HP/EP full).
+                else if (arg.StartsWith("--analysis-level=", StringComparison.Ordinal))
+                    foreach (string pair in arg[17..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = pair.Split(':');
+                        if (kv.Length != 2 || !int.TryParse(kv[0], out int who) || !int.TryParse(kv[1], out int toLevel) || who is < 0 or > 10 || toLevel is < 2 or > 99)
+                            throw new ArgumentException("--analysis-level=ID:LEVEL[,...] requires character0..10 and level2..99.");
+                        analysisLevels[who] = toLevel;
+                    }
+                else if (arg.StartsWith("--analysis-level-battle=", StringComparison.Ordinal)) { var fb = arg[24..].Split('.'); analysisLevelBattle = (int.Parse(fb[0]), int.Parse(fb[1])); }
+                else if (arg.StartsWith("--analysis-party=", StringComparison.Ordinal)) analysisParty = Array.ConvertAll(arg[17..].Split('+'), int.Parse);
+                else if (arg.StartsWith("--analysis-recruit=", StringComparison.Ordinal)) foreach (string id in arg[19..].Split(',', StringSplitOptions.RemoveEmptyEntries)) analysisRecruits.Add(int.Parse(id));
+                // --analysis-gear-accessory=PILOT:SLOT:ITEM[,...]: puts Gear accessory ITEM in the pilot's Gear accessory slot 0..2
+                // and recalculates the Gear as the Gear Equip screen's confirm does (801e3ecc: its accessory routine also adds the
+                // Ether amplifier byte, 801e44d8, which the shop's recalculation never adds), e.g. a Frame HP part for Fix Frame HP.
+                else if (arg.StartsWith("--analysis-gear-accessory=", StringComparison.Ordinal))
+                    foreach (string entry in arg[26..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 3 || !int.TryParse(kv[0], out int pilot) || !int.TryParse(kv[1], out int accessorySlot) || !int.TryParse(kv[2], out int accessory) || pilot is < 0 or > 10 || accessorySlot is < 0 or > 2 || accessory is < 0 or > 149)
+                            throw new ArgumentException("--analysis-gear-accessory=PILOT:SLOT:ITEM requires pilot0..10, slot0..2 and accessory0..149.");
+                        analysisGearAccessories.Add((pilot, accessorySlot, accessory));
+                    }
+                // --analysis-gear-part=PILOT:KIND:ITEM[,...] (analysis only): fits Gear part ITEM of KIND e (engine), a (armour) or f
+                // (frame) to the pilot's Gear and recalculates it (as a merchant's Tune-up does), to rehearse a fight with parts a
+                // player could have bought by then; the route itself buys them (--gear-engine / --gear-armor / --gear-frame).
+                else if (arg.StartsWith("--analysis-gear-part=", StringComparison.Ordinal))
+                    foreach (string entry in arg[21..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 3 || !int.TryParse(kv[0], out int pilot) || kv[1] is not ("e" or "a" or "f") || !int.TryParse(kv[2], out int part) || pilot is < 0 or > 10 || part is < 1 or > 179 || kv[1] != "f" && part > 149)
+                            throw new ArgumentException("--analysis-gear-part=PILOT:KIND:ITEM requires pilot0..10, kind e/a/f and a part 1..149 (frame 1..179).");
+                        analysisGearParts.Add((pilot, kv[1][0], part));
+                    }
+                // --analysis-world-out=PATH (analysis only): once the analysis state is applied, the campaign is written as a
+                // world save (XenoWorld.WriteSave), the --world=PATH input of validate_disc_battle, so a rehearsal party can fight
+                // one formation standalone.
+                else if (arg.StartsWith("--analysis-world-out=", StringComparison.Ordinal)) analysisWorldOut = arg[21..];
+                // --analysis-item=ITEM:COUNT[,...] (analysis only): consumables (item bag, category 0) added as a planned purchase would.
+                else if (arg.StartsWith("--analysis-item=", StringComparison.Ordinal))
+                    foreach (string entry in arg[16..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 2 || !int.TryParse(kv[0], out int bagItem) || !int.TryParse(kv[1], out int bagCount) || bagItem is < 1 or > 47 || bagCount is < 1 or > 99)
+                            throw new ArgumentException("--analysis-item=ITEM:COUNT requires item1..47 and count1..99.");
+                        analysisItems.Add((bagItem, bagCount));
+                    }
+                // --analysis-seed=HEX (analysis only): the campaign's one random generator (XenoWorld.RandomSeed, 8003fa38) is set
+                // to HEX with the other analysis state, so one rehearsal can be repeated over several seeds.
+                else if (arg.StartsWith("--analysis-seed=", StringComparison.Ordinal)) analysisSeed = Convert.ToUInt32(arg[16..], 16);
+                // --analysis-gear-bank=ITEM:COUNT[,...]: puts Gear accessories in the Gear parts bank (bank 4), as a purchase would.
+                else if (arg.StartsWith("--analysis-gear-bank=", StringComparison.Ordinal))
+                    foreach (string entry in arg[21..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 2 || !int.TryParse(kv[0], out int bankItem) || !int.TryParse(kv[1], out int bankCount) || bankItem is < 1 or > 149 || bankCount is < 1 or > 99)
+                            throw new ArgumentException("--analysis-gear-bank=ITEM:COUNT requires accessory1..149 and count1..99.");
+                        analysisGearBank.Add((bankItem, bankCount));
+                    }
+                // --analysis-equip=CHARACTER:ROW:ITEM[,...] (analysis only): the character wears ITEM in Equip row ROW (0 weapon
+                // 1..99, 1..3 accessory 1..199) and its record is recalculated (801e36d4, as the Equip screen's confirm does),
+                // for rehearsing a battle with the gear a route would buy earlier.
+                else if (arg.StartsWith("--analysis-equip=", StringComparison.Ordinal))
+                    foreach (string entry in arg[17..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 3 || !int.TryParse(kv[0], out int wearer) || !int.TryParse(kv[1], out int equipRow) || !int.TryParse(kv[2], out int equipItem) ||
+                            wearer is < 0 or > 10 || equipRow is < 0 or > 3 || equipItem is < 1 or > 199 || equipRow == 0 && equipItem >= 100)
+                            throw new ArgumentException("--analysis-equip=CHARACTER:ROW:ITEM requires character0..10, row0..3, and weapon1..99 or accessory1..199.");
+                        analysisEquip.Add((wearer, equipRow, equipItem));
+                    }
+                // --analysis-yggdrasil=X:Z[:Y] (analysis only): the campaign's saved Yggdrasil place (+0x182c..+0x1830, map units), where
+                // the next "launch" arrival (op 56 position 0x0fff) starts the vessel, as a rehearsal of a leg whose start an
+                // earlier leg leaves.
+                else if (arg.StartsWith("--analysis-yggdrasil=", StringComparison.Ordinal)) { var p = arg[21..].Split(':'); analysisYggdrasil = (int.Parse(p[0]), int.Parse(p[1]), p.Length > 2 ? int.Parse(p[2]) : 0); }
+                else if (arg.StartsWith("--analysis-field=", StringComparison.Ordinal)) { var fe = arg[17..].Split(':'); analysisField = (int.Parse(fe[0]), fe.Length > 1 ? int.Parse(fe[1]) : 0); }
+                else if (arg.StartsWith("--party=", StringComparison.Ordinal))
+                    foreach (string plan in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        if (plan == "keep") { partyPlans.Enqueue(null); continue; }
+                        var members = Array.ConvertAll(plan.Split('+'), id => int.TryParse(id, out int member) && member is >= 0 and < PartyOrganizationState.Characters ? member : throw new ArgumentException("Bad --party member: " + plan));
+                        if (members.Length is < 1 or > PartyOrganizationState.PartySlots || members.Distinct().Count() != members.Length) throw new ArgumentException("A --party plan names 1..3 distinct members: " + plan);
+                        partyPlans.Enqueue(members);
+                    }
                 else if (arg.StartsWith("--frames=", StringComparison.Ordinal)) frameEvery = int.Parse(arg[9..]);
                 else if (arg.StartsWith("--frames-from=", StringComparison.Ordinal)) framesFrom = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--frames-to=", StringComparison.Ordinal)) framesTo = int.Parse(arg[12..]);
@@ -85,6 +200,7 @@ public partial class ValidateDiscOpening : Node
                 // routes written for straight walking (fields 1..21) keep it off.
                 else if (arg == "--navigate") navigate = true;
                 else if (arg == "--model-surfaces") modelSurfaces = true;
+                else if (arg.StartsWith("--model-surfaces-every=", StringComparison.Ordinal)) { modelSurfaces = true; modelSurfacesEvery = int.Parse(arg["--model-surfaces-every=".Length..]); }   // the model-surface dump again every N ticks (32-unit cells)
                 // --dump-materials=DIR: the live walkmesh material words of each field once the player first has control
                 // there (DIR/fFIELD-materials.txt), for the route planning tools (scripts rewrite them with 80).
                 else if (arg.StartsWith("--dump-materials=", StringComparison.Ordinal)) materialDump = arg[17..];
@@ -122,6 +238,26 @@ public partial class ValidateDiscOpening : Node
                     if(plan.Length!=2 || !int.TryParse(plan[0],out enginePilot) || !int.TryParse(plan[1],out engineTarget) || enginePilot is <0 or >10 || engineTarget is <1 or >149)
                         throw new ArgumentException("--gear-engine=PILOT:ENGINE requires pilot0..10 and engine1..149.");
                 }
+                // --buy-gear-accessory=ITEM:TARGET_STOCK[,...]: Gear accessories (bank 4, e.g. Frame HP10..90 = 90..94) a player buys
+                // on a Gear merchant's Buy / Parts list up to a stock target, at the merchant that lists them.
+                else if (arg.StartsWith("--buy-gear-accessory=", StringComparison.Ordinal))
+                    foreach (string entry in arg[21..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var plan = entry.Split(':');
+                        if (plan.Length != 2 || !int.TryParse(plan[0], out int partItem) || !int.TryParse(plan[1], out int partTarget) || partItem is < 1 or > 149 || partTarget is < 1 or > 99 || gearAccessoryPurchases.Exists(p => p.Item == partItem))
+                            throw new ArgumentException("--buy-gear-accessory=ITEM:TARGET_STOCK[,...] requires distinct accessories 1..149 and stock 1..99.");
+                        gearAccessoryPurchases.Add((partItem, partTarget));
+                    }
+                // --gear-equip=PILOT:SLOT:ITEM[,...]: once the bank holds ITEM, the main menu's Gear / Equip fits it to the pilot's Gear
+                // accessory row SLOT (0..2), pad-driven at the next field control.
+                else if (arg.StartsWith("--gear-equip=", StringComparison.Ordinal))
+                    foreach (string entry in arg[13..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var plan = entry.Split(':');
+                        if (plan.Length != 3 || !int.TryParse(plan[0], out int equipPilot) || !int.TryParse(plan[1], out int equipSlot) || !int.TryParse(plan[2], out int equipItem) || equipPilot is < 0 or > 10 || equipSlot is < 0 or > 2 || equipItem is < 1 or > 149)
+                            throw new ArgumentException("--gear-equip=PILOT:SLOT:ITEM[,...] requires pilot0..10, accessory slot0..2 and accessory1..149.");
+                        gearEquipPlan.Add((equipPilot, equipSlot, equipItem));
+                    }
                 else if (arg.StartsWith("--buy-medicine=", StringComparison.Ordinal))
                 {
                     // --buy-medicine=ITEM:TARGET_STOCK[,ITEM:TARGET_STOCK...]: one basket, one confirmed purchase.
@@ -152,13 +288,55 @@ public partial class ValidateDiscOpening : Node
                 // --confirm-ticks=N: how many 60 Hz ticks each confirm tap is held (4 by default, as a player's press).
                 else if (arg.StartsWith("--confirm-ticks=", StringComparison.Ordinal)) confirmTicks = int.Parse(arg[16..]);
                 else if (arg == "--escape-all") RouteBattlePlayer.EscapeAll = true;
+                // --grind-escape=F,...: during a grind step, escape battles of these formation indexes (retail Escape still applies).
+                // --grind-min-medicine=N: a grind step also ends (moving on to the route's next step, e.g. its save) once the bag holds
+                // fewer than N field-usable HP items (item record +0xa bit 0x8000, the same test the menu heal uses), so a player
+                // stops grinding before fighting with nothing left to cure with.
+                else if (arg.StartsWith("--grind-min-medicine=", StringComparison.Ordinal)) grindMinMedicine = int.Parse(arg[21..]);
+                else if (arg.StartsWith("--grind-escape=", StringComparison.Ordinal)) { foreach (string f in arg[15..].Split(',', StringSplitOptions.RemoveEmptyEntries)) RouteBattlePlayer.GrindEscape.Add(int.Parse(f)); }
+                // --escape-all-gear: --escape-all also runs from Gear battles whose ring leaves Escape enabled (page 17h).
+                else if (arg == "--escape-all-gear") RouteBattlePlayer.EscapeAllGear = true;
+                else if (arg == "--gear-basic-only") GearPlayer.BasicOnly = true;
+                // --gear-tactics / --gear-bank / --gear-booster-reserve=S / --gear-repair-danger=F: the long-fight Gear policy (GearPlayer.Tactics,
+                // RouteBattlePlayer.GearRepairDanger); the same switches as validate_disc_battle --route-player.
+                else if (arg == "--gear-tactics" || arg == "--gear-bank" || arg.StartsWith("--gear-booster-reserve=", StringComparison.Ordinal) || arg.StartsWith("--gear-repair-danger=", StringComparison.Ordinal)) RouteBattlePlayer.Option(arg);
+                // --gear-upgrades=KIND:PILOT:ITEM[,...]: more Tune-up purchases (e engine, a armor, f frame) at the next Gear merchant.
+                else if (arg.StartsWith("--gear-upgrades=", StringComparison.Ordinal))
+                    foreach (string entry in arg[16..].Split(',', StringSplitOptions.RemoveEmptyEntries))
+                    {
+                        var kv = entry.Split(':');
+                        if (kv.Length != 3 || kv[0] is not ("e" or "a" or "f")) throw new ArgumentException("--gear-upgrades=KIND:PILOT:ITEM with KIND e, a or f: " + entry);
+                        RouteBattlePlayer.GearShopPlayer.ExtraUpgrades.Add((kv[0] == "e" ? GearPartKind.Engine : kv[0] == "a" ? GearPartKind.Armour : GearPartKind.Frame, int.Parse(kv[1]), int.Parse(kv[2])));
+                    }
                 else if (arg == "--auto-equip") AutoEquip = true;
+                // --boss-policy: on-foot focus fire, Deathblow/Combo AP plan, heal under the biggest hit seen, revive when the
+                // member can outlast a group hit (RouteBattlePlayer.Boss.cs).
+                else if (arg == "--boss-policy") RouteBattlePlayer.BossPolicy = true;
+                // --boss-support[=N]: the boss policy's support items (RouteBattlePlayer.BossSupport).
+                else if (arg.StartsWith("--boss-", StringComparison.Ordinal) && RouteBattlePlayer.Option(arg)) { }
                 else if (arg.StartsWith("--heal-share=", StringComparison.Ordinal)) RouteBattlePlayer.HealShare = double.Parse(arg[13..], System.Globalization.CultureInfo.InvariantCulture);
                 else if (arg.StartsWith("--heal-below=", StringComparison.Ordinal)) RouteBattlePlayer.HealBelow = int.Parse(arg[13..]);
+                // --gear-heal-share=S / --gear-heal-below=HP: a mounted member's Gear is repaired on a Gear turn under S of its
+                // frame HP or under HP (Gear repair Ether, else Fix Frame HP); --gear-heal-share=0 turns it off.
+                else if (arg.StartsWith("--gear-heal-share=", StringComparison.Ordinal)) RouteBattlePlayer.GearHealShare = double.Parse(arg[18..], System.Globalization.CultureInfo.InvariantCulture);
+                else if (arg.StartsWith("--gear-heal-below=", StringComparison.Ordinal)) RouteBattlePlayer.GearHealBelow = int.Parse(arg[18..]);
+                // --gear-repair-fuel-reserve=N: fuel a Gear keeps after paying for Fix Frame HP.
+                else if (arg.StartsWith("--gear-repair-fuel-reserve=", StringComparison.Ordinal)) RouteBattlePlayer.GearRepairFuelReserve = int.Parse(arg[27..]);
+                // --gear-repair-attacks=N: Fix Frame HP keeps at least N strongest basic attacks' fuel (default 2; 0 drops it).
+                else if (arg.StartsWith("--gear-repair-attacks=", StringComparison.Ordinal)) RouteBattlePlayer.GearRepairAttacks = int.Parse(arg[22..]);
                 else if (arg == "--no-offensive-ether") RouteBattlePlayer.NoOffensiveEther = true;
                 else if (arg == "--dump-battle") DumpBattle = true;
+                // --battle-trace (diagnostic): BattleTrace's per-frame log of turns, actions, HP/EP/status words and readiness,
+                // the same log the Godot-free simulator prints with --battle-trace, so the two can be diffed.
+                else if (arg == "--battle-trace") TraceBattles = true;
+                else if (arg == "--battle-trace-steps") TraceBattles = BattleTrace.Steps = true;
+                // --battle-world-out=DIR (diagnostic): the campaign as each battle is requested, before the battle loads, written
+                // as DIR/battle-N.json (the simulator's --battle-world), so a route battle can be replayed without Godot.
+                else if (arg.StartsWith("--battle-world-out=", StringComparison.Ordinal)) BattleWorldOut = arg[19..];
                 else if (arg == "--dump-merchants") DumpMerchants = true;
                 else if (arg.StartsWith("--scan-var=")) foreach (var v in arg["--scan-var=".Length..].Split(',')) ScanVariables.Add(Convert.ToInt32(v, 16));
+                else if (arg.StartsWith("--scan-bytes=")) foreach (var pattern in arg["--scan-bytes=".Length..].Split(',')) ScanBytes.Add(Convert.FromHexString(pattern));
+                else if (arg.StartsWith("--dump-script=")) { var spec = arg["--dump-script=".Length..].Split(':'); foreach (var actorText in spec[1].Split(',')) DumpScripts.Add((int.Parse(spec[0]), int.Parse(actorText))); }
                 else if (arg.StartsWith("--scan-progress=")) { var range = arg["--scan-progress=".Length..].Split(':'); ScanProgress = (int.Parse(range[0]), int.Parse(range[1])); }
                 // --ether-reserve-heals=N: EP kept for N cheapest HP cures before any damaging or accuracy-down Ether (default 1).
                 else if (arg.StartsWith("--ether-reserve-heals=", StringComparison.Ordinal)) RouteBattlePlayer.EtherReserveHeals = int.Parse(arg[22..]);
@@ -173,6 +351,7 @@ public partial class ValidateDiscOpening : Node
                 else if (arg.StartsWith("--trace-field=", StringComparison.Ordinal)) traceField = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-actor=", StringComparison.Ordinal)) traceActor = int.Parse(arg[14..]);
                 else if (arg.StartsWith("--trace-every=", StringComparison.Ordinal)) traceEvery = int.Parse(arg[14..]);
+                else if (arg.StartsWith("--actors-every=", StringComparison.Ordinal)) actorsEvery = int.Parse(arg[15..]);   // the actors line: every actor's (x,y,z), rotation and +4 flags
                 else if (arg.StartsWith("--route=", StringComparison.Ordinal))
                     foreach (string step in arg[8..].Split(',', StringSplitOptions.RemoveEmptyEntries))
                     {
@@ -186,31 +365,122 @@ public partial class ValidateDiscOpening : Node
                             if (parts.Length > 2 && parts[2].StartsWith('a')) route.Add((int.Parse(parts[0]), int.MinValue + int.Parse(parts[2][1..]), 0, true));
                             route.Add((int.Parse(parts[0]), SaveStep, 0, false)); continue;
                         }
-                        // FIELD:heading:AAA:TICKS[:run][:jump] uses world heading AAA (hex), mapped through the live camera.
+                        // FIELD:heading:AAA:TICKS[:run][:jump][:accept] uses world heading AAA (hex), mapped through the live camera; :accept
+                            // FIELD:pad:ACTION:TICKS:aN:on:X:Z ends it at the first tick model-surface actor N (+4 0x80, a turning floor)
+                            // covers (X, Z) (80083288 on its current matrix): a player waiting at the edge for the platform to come by.
+                            if (parts.Length == 8)
+                            {
+                                if (parts[4].Length < 2 || parts[4][0] != 'a' || !int.TryParse(parts[4][1..], out int onActor) || parts[5] != "on" ||
+                                    !int.TryParse(parts[6], out int onX) || !int.TryParse(parts[7], out int onZ) || !int.TryParse(parts[3], out int onTicks) || onTicks is < 1 or > 36000)
+                                    throw new ArgumentException("FIELD:pad:ACTION:TICKS:aN:on:X:Z needs a model-surface actor and a point: " + step);
+                                route.Add((int.Parse(parts[0]), PadStep, 0, false));
+                                routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(parts[2]), onTicks, null);
+                                padOn[route.Count - 1] = (onActor, onX, onZ);
+                                continue;
+                            }
+                        // holds circle with it (a touch box whose script tests a held circle as the body walks in).
                         if (parts[1] == "heading")
                         {
                             if (parts.Length < 4 || !int.TryParse(parts[2], System.Globalization.NumberStyles.HexNumber, null, out int heading) || heading is < 0 or > 0xfff ||
                                 !int.TryParse(parts[3], out int duration) || duration is < 1 or > 36000)
                                 throw new ArgumentException("FIELD:heading:AAA:TICKS requires heading000..fff and 1..36000 ticks.");
                             var modifiers = new List<string>();
-                            foreach (string modifier in parts[4..]) modifiers.Add(modifier switch { "run" => "cancel", "jump" => "jump", _ => throw new ArgumentException("Heading step supports only :run and :jump.") });
+                            foreach (string modifier in parts[4..]) modifiers.Add(modifier switch { "run" => "cancel", "jump" => "jump", "accept" => "accept", _ => throw new ArgumentException("Heading step supports only :run, :jump and :accept.") });
                             route.Add((int.Parse(parts[0]), PadStep, 0, false));
                             routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(modifiers.Count == 0 ? "none" : string.Join('+', modifiers)), duration, heading); continue;
                         }
+                        // FIELD:grind:LEVEL[:X:Z][:hAAA][:sTICKS][:mMINUTES] / FIELD:grind:wWINS[...]: levelling as a player does it.
+                        // With X:Z the player walks to that point and back to where the step began, over and over (choose two
+                        // points joined by open floor, away from doors and scene triggers). Without it, from where
+                        // the step begins the player walks out along heading AAA (hex, default 000) for TICKS controlled ticks (default
+                        // 40), back to the start, then out the opposite way, and so on (a swing that does not move turns the next one by
+                        // 200h), so the field's own random encounters (f7 / 80079288) start battles, which are fought, not escaped
+                        // (--escape-all and --escape-all-gear are suspended for the step). It ends when every active member's level is
+                        // at least LEVEL, or after WINS victories; past MINUTES (default 120) of game ticks it stops the route. Nothing
+                        // is injected: experience comes only from the battles won. Place it where the floor is free around the start.
+                        // FIELD:ep restores every active member's EP from the bag through the main menu's Items, as a player does
+                        // before a hard fight: an item the field menu can use with the EP flag (0x4000, Rosesol and the like) on each
+                        // member short of max EP until full or none is left (MenuHeal), then HP the same way for anyone under 90%.
+                        if (parts[1] == "ep") { route.Add((int.Parse(parts[0]), EtherStep, 0, false)); continue; }
+                        if (parts[1] == "grind")
+                        {
+                            if (parts.Length < 3) throw new ArgumentException("FIELD:grind:LEVEL or FIELD:grind:wWINS requires a target: " + step);
+                            int level = 0, wins = 0, heading = 0, swing = 40, minutes = 120; (int X, int Z)? point = null;
+                            if (parts[2].StartsWith('w') ? !int.TryParse(parts[2][1..], out wins) || wins is < 1 or > 999 : !int.TryParse(parts[2], out level) || level is < 2 or > 99)
+                                throw new ArgumentException("FIELD:grind needs a level 2..99 or wWINS 1..999: " + step);
+                            int first = 3;
+                            if (parts.Length >= 5 && int.TryParse(parts[3], out int pointX) && int.TryParse(parts[4], out int pointZ)) { point = (pointX, pointZ); first = 5; }
+                            foreach (string modifier in parts[first..])
+                            {
+                                bool ok = modifier.Length > 1 && modifier[0] switch
+                                {
+                                    'h' => int.TryParse(modifier[1..], System.Globalization.NumberStyles.HexNumber, null, out heading) && heading is >= 0 and <= 0xfff,
+                                    's' => int.TryParse(modifier[1..], out swing) && swing is >= 4 and <= 600,
+                                    'm' => int.TryParse(modifier[1..], out minutes) && minutes is >= 1 and <= 1440,
+                                    _ => false,
+                                };
+                                if (!ok) throw new ArgumentException("FIELD:grind modifiers are hAAA (heading), sTICKS (4..600) and mMINUTES (1..1440): " + step);
+                            }
+                            route.Add((int.Parse(parts[0]), GrindStep, 0, false));
+                            grinds[route.Count - 1] = (level, wins, heading, swing, minutes * 3600, point); continue;
+                        }
                         // FIELD:pad:ACTION:TICKS applies ordinary input for that many controlled 60 Hz ticks.
+                        // FIELD:pad:ACTION:TICKS:aN:AXIS<V (or AXIS>V; AXIS x, y or z) ends the step early, at the first tick the
+                        // player sees actor N's x or z past V (a moving object to time a press against, as a player watches it).
+                        // FIELD:pad:ACTION:TICKS:aN:near:X:Z:TOL ends it at the first tick actor N stands within TOL of (X, Z): a
+                        // carrier (a turning floor, a lift) or a moving actor reaching the place a following jump is timed for;
+                        // the controlled actor's own number watches where its carrier takes it.
                         if (parts[1] == "pad")
                         {
-                            if (parts.Length != 4 || !int.TryParse(parts[3], out int duration) || duration is < 1 or > 36000)
-                                throw new ArgumentException("FIELD:pad:ACTION:TICKS requires 1..36000 ticks.");
+                            if (parts.Length is not (4 or 6 or 7 or 9) || !int.TryParse(parts[3], out int duration) || duration is < 1 or > 36000)
+                                throw new ArgumentException("FIELD:pad:ACTION:TICKS[:aN:AXIS<V | :aN:near:X:Z:TOL | :aN:pc:HHHH] requires 1..36000 ticks.");
                             route.Add((int.Parse(parts[0]), PadStep, 0, false));
-                            routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(parts[2]), duration, null); continue;
+                            routePads[route.Count - 1] = (RouteBattlePlayer.PadAction(parts[2]), duration, null);
+                            if (parts.Length == 7 && parts[5] == "pc")
+                            {
+                                // FIELD:pad:ACTION:TICKS:aN:pc:HHHH ends the step the first tick actor N's running script arrives at
+                                // HHHH (hex) after the step saw it elsewhere: the start of another actor's state a player times
+                                // against (a hazard's wait, a lift's stop).
+                                if (parts[4].Length < 2 || parts[4][0] != 'a' || !int.TryParse(parts[4][1..], out int pcActor) ||
+                                    !int.TryParse(parts[6], System.Globalization.NumberStyles.HexNumber, null, out int pcWatch))
+                                    throw new ArgumentException("FIELD:pad:ACTION:TICKS:aN:pc:HHHH needs an actor and a hex script address: " + step);
+                                padPc[route.Count - 1] = (pcActor, pcWatch);
+                            }
+                            if (parts.Length == 9)
+                            {
+                                if (parts[4].Length < 2 || parts[4][0] != 'a' || !int.TryParse(parts[4][1..], out int nearActor) || parts[5] != "near" ||
+                                    !int.TryParse(parts[6], out int nearX) || !int.TryParse(parts[7], out int nearZ) || !int.TryParse(parts[8], out int nearTolerance) || nearTolerance < 1)
+                                    throw new ArgumentException("FIELD:pad:ACTION:TICKS:aN:near:X:Z:TOL needs an actor, a point and a positive tolerance: " + step);
+                                padNear[route.Count - 1] = (nearActor, nearX, nearZ, nearTolerance);
+                            }
+                            if (parts.Length == 6)
+                            {
+                                var watch = System.Text.RegularExpressions.Regex.Match(parts[4] + ":" + parts[5], @"^a(\d+):([xyz])([<>])(-?\d+)$");
+                                if (!watch.Success) throw new ArgumentException("FIELD:pad:ACTION:TICKS:aN:AXIS<V needs an actor, x, y or z, < or > and a value: " + step);
+                                padUntil[route.Count - 1] = (int.Parse(watch.Groups[1].Value), watch.Groups[2].Value[0], watch.Groups[3].Value == "<", int.Parse(watch.Groups[4].Value));
+                            }
+                            continue;
                         }
                         // FIELD:run / FIELD:walk change only the normal Cross preference from this point.
                         // Explicit heading :run modifiers and precision/hop policies retain their own input ownership.
-                        if (parts[1] is "run" or "walk")
+                        // FIELD:dash holds Cross on every walking leg, also close to a waypoint (a player fleeing a chaser who is
+                        // as fast as the run, as at a robot chase, never lets go of the run button).
+                        if (parts[1] is "run" or "walk" or "dash")
                         {
-                            if (parts.Length != 2) throw new ArgumentException("Speed intent supports only FIELD:run or FIELD:walk.");
-                            route.Add((int.Parse(parts[0]), SpeedStep, parts[1] == "run" ? 1 : 0, false)); continue;
+                            if (parts.Length != 2) throw new ArgumentException("Speed intent supports only FIELD:run, FIELD:walk or FIELD:dash.");
+                            route.Add((int.Parse(parts[0]), SpeedStep, parts[1] switch { "run" => 1, "dash" => 2, _ => 0 }, false)); continue;
+                        }
+                        // FIELD:keys:K1.K2...: a talk step right before it (FIELD:aN:t) holds the player in a script that reads the pad
+                        // itself (a code console: 31 / 32 test held buttons). Once that talk runs with no dialogue window open and no
+                        // queued choice showing, the keys (pad tokens: up, down, left, right, accept, cancel, ...) are pressed in order,
+                        // each held 6 ticks and released 44, and the driver's own confirm presses are withheld meanwhile.
+                        if (parts[1] == "keys")
+                        {
+                            if (parts.Length != 3) throw new ArgumentException("FIELD:keys:K1.K2... names its keys with dots: " + step);
+                            var keyList = new List<string>();
+                            foreach (string key in parts[2].Split('.', StringSplitOptions.RemoveEmptyEntries)) keyList.Add(RouteBattlePlayer.PadAction(key) ?? throw new ArgumentException("A keys step presses buttons, not none: " + step));
+                            if (route.Count == 0 || route[^1].Field != int.Parse(parts[0]) || !route[^1].Talk || route[^1].X >= 0) throw new ArgumentException("FIELD:keys must follow a FIELD:aN:t talk step of the same field: " + step);
+                            route.Add((int.Parse(parts[0]), KeysStep, 0, false)); routeKeys[route.Count - 1] = keyList; continue;
                         }
                         if (parts[1] == "pass") { route.Add((int.Parse(parts[0]), PassStep, 0, false)); continue; }
                         // FIELD:nav turns the walkmesh navigation on from this step (the forest and later fields' routes are
@@ -225,6 +495,35 @@ public partial class ValidateDiscOpening : Node
                         // even if the gatekeeper keeps Talk2 alive while waiting for the player to pass. :c awaits native contact.
                         // FIELD:qN[:t] steers to the middle of the field's trigger quad N (archive section 8: an exit or a
                         // scene's floor area), as a player walks into a doorway.
+                        // 1024:to:FIELD[:eENTRY][:t] / 1024:path:X:Z[:t]: on the world map, plan a path from wherever the party,
+                        // Gear or ship stands when the step begins (RouteWorldMapPath, the live mover's own terrain test) to the
+                        // exit of the active group that leads to FIELD (inside its rectangle) or to X:Z, then steer it waypoint
+                        // by waypoint; :t confirms there (an exit is entered with circle).
+                        // 1024:land:FIELD[:eENTRY]: aboard the Yggdrasil, steer to the nearest place where the party can leave it
+                        // (RouteWorldMapPath.PlanLanding: the disembark search finds a heading and the Gear walks from there to the
+                        // foot/Gear exit leading to FIELD), stop, and press cross until the party stands in its Gears.
+                        // 1024:object:FIELD[:t]: steer to the moving object (the Thames, the drift) whose exit leads to FIELD, up to
+                        // its cylinder's rim where the vessel's test shows that exit (8008e078); :t confirms it.
+                        if (parts[1] is "to" or "path" or "land" or "object")
+                        {
+                            int goalField = -1, goalEntry = -1, goalX = 0, goalZ = 0; int rest;
+                            if (parts[1] == "land") worldLandings.Add(route.Count);
+                            if (parts[1] == "object") worldObjects.Add(route.Count);
+                            if (parts[1] is "to" or "land" or "object")
+                            {
+                                if (parts.Length < 3 || !int.TryParse(parts[2], out goalField)) throw new ArgumentException("World route step needs 1024:to:FIELD[:eENTRY][:t]: " + step);
+                                rest = 3;
+                                if (parts.Length > 3 && parts[3].Length > 1 && parts[3][0] == 'e') { goalEntry = int.Parse(parts[3][1..]); rest = 4; }
+                            }
+                            else
+                            {
+                                if (parts.Length < 4 || !int.TryParse(parts[2], out goalX) || !int.TryParse(parts[3], out goalZ)) throw new ArgumentException("World route step needs 1024:path:X:Z[:t]: " + step);
+                                rest = 4;
+                            }
+                            if (int.Parse(parts[0]) != TitleLoop.WorldMapField || parts.Length > rest + 1 || parts.Length == rest + 1 && parts[rest] != "t") throw new ArgumentException("Bad world route step: " + step);
+                            route.Add((TitleLoop.WorldMapField, goalX, goalZ, parts.Length == rest + 1));
+                            worldPaths[route.Count - 1] = (goalField, goalEntry, goalX, goalZ); continue;
+                        }
                         if (parts[1].StartsWith('q')) { route.Add((int.Parse(parts[0]), QuadTarget + int.Parse(parts[1][1..]), 0, parts.Length > 2 && parts[2] == "t")); continue; }
                         if (parts[1].StartsWith('a'))
                         {
@@ -255,6 +554,10 @@ public partial class ValidateDiscOpening : Node
                         // FIELD:X:Z:r is walked only by a run continued from the save before it (a load resumes at the save
                         // record's entry, not where the run that saved stood).
                         if (parts.Length > 3 && Array.IndexOf(parts, "r", 3) >= 0) resumeOnly.Add(route.Count - 1);
+                        // FIELD:X:Z:again marks where a player starts a climb over again: when a later coordinate point of the same
+                        // field (no other field between) cannot be reached, the route returns to this point (at most 8 times), as a
+                        // player whose Gear slid back down a slope walks back to the bottom step and tries the jumps once more.
+                        if (parts.Length > 3 && Array.IndexOf(parts, "again", 3) >= 0) againAnchors.Add(route.Count - 1);
                     }
                 else if (arg.StartsWith("--walk=", StringComparison.Ordinal))
                     foreach (string step in arg[7..].Split(',', StringSplitOptions.RemoveEmptyEntries))
@@ -311,24 +614,17 @@ public partial class ValidateDiscOpening : Node
                 // Continue/New Game may request a different installed disc before the title can finish
                 // selection. This startup UI owner is separate from the later terminal save player, whose
                 // stop-at-boundary contract requires its own newly completed matching save receipt.
-                if (loop.DiscChangeOpen)
+                // Continue/New Game switch to the card's installed disc without a prompt. A reload-only run that
+                // asked for the disc boundary ends on that switch; it has no newly written save, so the campaign
+                // endpoint below still requires that separate receipt.
+                if (continueSlot > 0 && untilDiscChange > 0 && loop.DiscSwitches > 0 && loop.DiscNumber == untilDiscChange)
                 {
-                    Press("ui_accept", false);
-                    await Step(loop, 4);
-                    GD.Print($"DISC_OPENING startup_disc_prompt current={loop.DiscNumber} required={loop.RequiredDisc}");
-                    await Capture("startup-disc-prompt");
-                    if (continueSlot > 0 && untilDiscChange > 0 && loop.RequiredDisc == untilDiscChange)
-                    {
-                        // A reload checks the saved disc word before the restored field can run. It has no
-                        // newly written save; the campaign endpoint below still requires that separate receipt.
-                        if (!loop.DiscLoadScreenOpen || !loop.DiscMenuOpen || loop.DiscNumber == untilDiscChange || loop.Failure != "" || skips.Length > 0 || routeIndexStart != route.Count)
-                            throw new InvalidOperationException("The startup disc boundary needs a completed reload-only route and an unconfirmed native Continue prompt.");
-                        GD.Print($"DISC_OPENING startup_disc_boundary continued_slot={continueSlot} current={loop.DiscNumber} required={loop.RequiredDisc} insertion=unconfirmed route_step={routeIndexStart} reload_only=1");
-                        GetTree().Quit(0);
-                        return;
-                    }
-                    await Tap(loop, "ui_accept");
-                    continue;
+                    if (loop.Failure != "" || skips.Length > 0 || routeIndexStart != route.Count)
+                        throw new InvalidOperationException("The startup disc boundary needs a completed reload-only route.");
+                    GD.Print($"DISC_OPENING startup_disc_boundary continued_slot={continueSlot} disc={loop.DiscNumber} seamless=1 route_step={routeIndexStart} reload_only=1");
+                    await Capture("startup-disc-boundary");
+                    GetTree().Quit(0);
+                    return;
                 }
                 if (loop.DiscLoadScreenOpen)
                 {
@@ -368,13 +664,19 @@ public partial class ValidateDiscOpening : Node
             Input.ActionRelease("ui_accept");
             GD.Print(continueSlot > 0 ? $"DISC_OPENING continued slot={continueSlot} field={loop.FieldId} field_word={loop.FieldWord:x4} entry={loop.FieldEntry} route_step={routeIndexStart}" : "DISC_OPENING new_game selected");
             routeIndex = routeIndexStart;
+            if (analysisLevels.Count > 0 && analysisLevelBattle == null) throw new ArgumentException("--analysis-level needs --analysis-level-battle=FIELD.FORMATION.");
+            bool analysisPending = analysisLevels.Count > 0 || analysisSets.Count > 0 || analysisField != null || analysisParty != null || analysisMounted || analysisYggdrasil != null || analysisRecruits.Count > 0 || analysisGearAccessories.Count > 0 || analysisGearBank.Count > 0 || analysisEquip.Count > 0 || analysisGearParts.Count > 0 || analysisWorldOut != null || analysisSeed != null || analysisItems.Count > 0;
+            // --scan-var: every script store into a scanned variable, with the storing actor and pc.
+            if (ScanVariables.Count > 0)
+                Xeno.Field.FieldInterpreter.StoreWatch = (actor, pc, variable, value) =>
+                { if (ScanVariables.Contains(variable)) GD.Print($"DISC_OPENING store var {variable:x3}={value} (0x{value & 0xffff:x4}) field={loop.FieldId} a{actor}@{pc:x4}"); };
             DiscFieldView? lastView = null; string shown = "", pending = ""; int settled = 0; int confirmAge = 0, walkStep = 0, walkLeft = walk.Count > 0 ? walk[0].Ticks : 0, quiet = 0;
-            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; UnreachableFootPlayer? unreachablePlayer = null; long lastProgress = -1; Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
-            var passedViews = new HashSet<ulong>();
+            string? held = null; long lastSignature = 0; RouteBattlePlayer? battlePlayer = null; UnreachableFootPlayer? unreachablePlayer = null; long lastProgress = -1; var watchedValues = new Dictionary<int, long>(); Xeno.Combat.BattleEncounter? battleOf = null; int routeField = -1;
+            var passedViews = new HashSet<ulong>(); int choicePoint = -1;
             var interaction = new RouteFieldInteraction();
             BattlingMode? battlingMode = null; RouteBattlePlayer.BattlingPlayer? battlingPlayer = null;
             Xeno.Battling.BattlingMatch? battlingMatch = null; int battlingWait = 0;
-            int inputTick = 0, inputWaitPoint = -1; bool inputOwned = false;
+            int inputTick = 0, inputWaitPoint = -1, navWaitNoted = -1; bool inputOwned = false;
             ulong navigationView = 0; bool manualUiOwned = false;
             var journal = inputFile == "" ? null : new RouteBattlePlayer.InputJournal(inputFile,
                 message => GD.Print($"DISC_OPENING input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
@@ -382,14 +684,120 @@ public partial class ValidateDiscOpening : Node
                 message => GD.Print($"DISC_OPENING manual_ui_input tick={inputTick} field={loop.FieldId} point={routeIndex} {message}"));
             var discSavePlayer = untilDiscChange > 0 ? new DiscSavePlayer(saveSlot > 0 ? saveSlot - 1 : (int?)null, untilDiscChange) : null;
             string discSaveDescription = "";
+            // --battle-world-out: the campaign as each battle is entered, before its entry's own state (the standard entry's
+            // pieces and their rand()), which the simulator's --battle-world replays with --battle-entry.
+            if (BattleWorldOut != null)
+                loop.DiscBattleEntering = (requested, request) =>
+                {
+                    System.IO.Directory.CreateDirectory(BattleWorldOut);
+                    string path = System.IO.Path.Combine(BattleWorldOut, $"battle-{++_battleWorlds}.json");
+                    using (var stream = System.IO.File.Create(path)) using (var writer = new System.Text.Json.Utf8JsonWriter(stream)) requested.WriteSave(writer);
+                    GD.Print($"DISC_OPENING battle_world {path} battle={request.Field}.{request.Formation} seed={requested.RandomSeed:x8} entry={(int)request.Entry}");
+                };
             for (int tick = 0; tick < ticks; tick++)
             {
                 inputTick = tick;
+                // Analysis only: once the started field has stood under the player's control for a while (its music and
+                // scripts settled), write the variables and change field.
+                if (analysisNoEncounters && IsInstanceValid(loop.DiscField)) Array.Clear(loop.DiscField!.Host.Encounters.Weights);
+                if (analysisPending && tick >= 240 && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 && loop.DiscField.Host.PlayerControlTicked && !loop.Paused)
+                {
+                    analysisPending = false;
+                    if (loop.Campaign is not { } analysed) throw new InvalidOperationException("Analysis state needs a campaign.");
+                    foreach (int id in analysisRecruits) { analysed.Roster.Get(id).Available = true; GD.Print($"DISC_OPENING analysis_only recruit {id} tick={tick}"); }
+                    foreach (var (variable, value) in analysisSets) { analysed.Variables.Write(variable, value); GD.Print($"DISC_OPENING analysis_only set var {variable:x3}={value} tick={tick}"); }
+                    foreach (var (bankItem, bankCount) in analysisGearBank)
+                    {
+                        var bank = analysed.Inventory.Categories[4]; int free = -1, stocked = -1;
+                        for (int stack = 0; stack < bank.Length; stack++) { if (bank[stack].Item == bankItem) stocked = stack; else if (bank[stack].Item == 0 && free < 0) free = stack; }
+                        if (stocked >= 0) bank[stocked].Quantity = Math.Min(99, bank[stocked].Quantity + bankCount); else if (free >= 0) bank[free] = new() { Item = bankItem, Quantity = bankCount };
+                        GD.Print($"DISC_OPENING analysis_only gear bank item={bankItem} count={analysed.Inventory.Quantity(4 << 8 | bankItem)} tick={tick}");
+                    }
+                    // Parts first (a merchant's Tune-up recalculates without the Ether amplifier byte), then the accessories (the
+                    // main menu's Gear Equip), as a player buys and then fits them.
+                    foreach (var (pilot, kind, part) in analysisGearParts)
+                    {
+                        var member = analysed.Roster.Get(pilot); var catalog = DiscMenuCatalogs.For(loop.Disc).GearEquipment; var gear = member.Gear;
+                        catalog.InitializeEquipment(gear);
+                        if (kind == 'e') gear.EngineId = part; else if (kind == 'a') gear.ArmourId = part; else gear.FrameId = part;
+                        catalog.Recalculate(member); if (kind == 'e') gear.Fuel = gear.MaxFuel; if (kind == 'f') gear.Hp = gear.MaxHp;
+                        GD.Print($"DISC_OPENING analysis_only gear part pilot={pilot} kind={kind} item={part} ({(kind == 'e' ? catalog.Engines[part].Name : kind == 'a' ? catalog.Armour[part].Name : catalog.Frames[part].Name)}) output={gear.EngineOutput} armour={gear.Armour} hp={gear.Hp}/{gear.MaxHp} fuel={gear.Fuel}/{gear.MaxFuel} accessories={string.Join('/', gear.Accessories)} gold={analysed.Gold} tick={tick}");
+                    }
+                    foreach (var (pilot, accessorySlot, accessory) in analysisGearAccessories)
+                    {
+                        var member = analysed.Roster.Get(pilot); var catalog = DiscMenuCatalogs.For(loop.Disc).GearEquipment;
+                        catalog.InitializeEquipment(member.Gear); member.Gear.Accessories[accessorySlot] = accessory; catalog.Recalculate(member); catalog.RecalculateMenu(analysed, member.Gear, false);
+                        GD.Print($"DISC_OPENING analysis_only gear accessory pilot={pilot} slot={accessorySlot} item={accessory} ({catalog.Accessories[accessory].Name}) special_options={member.Gear.SpecialOptions} command_flags=0x{member.GearCommandFlags:x4} hp={member.Gear.Hp}/{member.Gear.MaxHp} ether_amp={member.Gear.FrameAttribute9e + member.Gear.Attribute54} tick={tick}");
+                    }
+                    foreach (var (wearer, equipRow, equipItem) in analysisEquip)
+                    {
+                        var member = analysed.Roster.Get(wearer); var equipment = DiscMenuCatalogs.For(loop.Disc).MainMenu.Equipment;
+                        // The Equip menu's own candidate rules (CharacterEquipRules.Candidates, 801de970 / 801dea48): the wearer bit,
+                        // a weapon class below 5 and no ammunition in row 0, and an accessory's exclusive group either clear, shared
+                        // with the row's current item, or worn in no row. A rehearsal never wears what the menu cannot fit.
+                        if (equipRow == 0)
+                        {
+                            var weapon = equipment.Weapons[equipItem];
+                            if ((weapon.Mask & 1 << wearer) == 0 || weapon.Class >= 5 || equipItem >= XenoWorld.FirstAmmunition)
+                                throw new ArgumentException($"--analysis-equip: the Equip menu does not list weapon {equipItem} ({weapon.Name}) for character {wearer} (801de970).");
+                        }
+                        else
+                        {
+                            var accessory = equipment.Accessories[equipItem]; int own = equipment.Accessories[member.Accessories[equipRow - 1]].Group, worn = 0;
+                            foreach (int wornItem in member.Accessories) worn |= equipment.Accessories[wornItem].Group;
+                            if ((accessory.Mask & 1 << wearer) == 0 || accessory.Group != 0 && (own & accessory.Group) == 0 && (worn & accessory.Group) != 0)
+                                throw new ArgumentException($"--analysis-equip: the Equip menu does not list accessory {equipItem} ({accessory.Name}) for character {wearer} row {equipRow} (801dea48: group 0x{accessory.Group:x}, row holds {member.Accessories[equipRow - 1]}, worn groups 0x{worn:x}).");
+                        }
+                        if (equipRow == 0) member.WeaponId = equipItem; else member.Accessories[equipRow - 1] = equipItem;
+                        equipment.Recalculate(member);
+                        GD.Print($"DISC_OPENING analysis_only equip character={wearer} row={equipRow} item={equipItem} ({(equipRow == 0 ? equipment.Weapons[equipItem].Name : equipment.Accessories[equipItem].Name)}) shown={CharacterEquipmentCatalog.Display(member)} tick={tick}");
+                    }
+                    if (analysisYggdrasil is { } ygg)
+                    {
+                        var travel = analysed.WorldMap; travel.YggdrasilX = (ushort)ygg.X; travel.YggdrasilZ = (ushort)ygg.Z; travel.YggdrasilY = unchecked((ushort)ygg.Y);
+                        GD.Print($"DISC_OPENING analysis_only yggdrasil place=({ygg.X},{ygg.Y},{ygg.Z}) tick={tick}");
+                    }
+                    if (analysisParty != null)
+                    {
+                        foreach (int id in analysed.Roster.Active.Select(member => member.Id).ToArray()) analysed.LeaveParty(id);
+                        foreach (int id in analysisParty) { analysed.Roster.Get(id).Available = true; analysed.JoinParty(id); }
+                        // As after the party organization (8007a338 clears 8004f31c, 8001b044 restages): the next field init
+                        // decodes the slots from the new party list instead of drawing the new members from the old buffers.
+                        loop.FieldPartySpriteBanks.InvalidateMode();
+                        GD.Print($"DISC_OPENING analysis_only party {string.Join('+', analysed.Roster.Active.Select(member => member.Id))} tick={tick}");
+                    }
+                    if (analysisLevels.Count > 0 && analysisLevelBattle is { } levelBattle)
+                    {
+                        AnalysisLevels.Train(analysed, loop.Disc, analysisLevels, levelBattle.Field, levelBattle.Formation);
+                        foreach (var (who, _) in analysisLevels) { var m = analysed.Roster.Get(who); m.Hp = m.MaxHp; m.Ep = m.MaxEp; GD.Print($"DISC_OPENING analysis_only level character={who} level={m.Level} exp={m.PhysicalExp} hp={m.Hp}/{m.MaxHp} ep={m.Ep}/{m.MaxEp} atk={m.Attack} def={m.Defence} eth={m.Ether} abilities={m.Abilities0:x4}/{m.Abilities1:x4} tick={tick}"); }
+                    }
+                    foreach (var (bagItem, bagCount) in analysisItems)
+                    {
+                        if (!analysed.Inventory.Add(0, bagItem, bagCount)) throw new InvalidOperationException($"--analysis-item: the item bag has no room for item {bagItem}.");
+                        GD.Print($"DISC_OPENING analysis_only item {bagItem} count={analysed.Inventory.Quantity(bagItem)} tick={tick}");
+                    }
+                    if (analysisSeed is { } seed) { analysed.RandomSeed = seed; GD.Print($"DISC_OPENING analysis_only seed={seed:x8} tick={tick}"); }
+                    if (analysisMounted)
+                        foreach (var member in analysed.Roster.Active) { member.Mounted = true; GD.Print($"DISC_OPENING analysis_only mounted {member.Id} gear={member.Gear.Id} tick={tick}"); }
+                    if (analysisWorldOut != null)
+                    {
+                        using (var stream = System.IO.File.Create(analysisWorldOut)) using (var writer = new System.Text.Json.Utf8JsonWriter(stream)) analysed.WriteSave(writer);
+                        GD.Print($"DISC_OPENING analysis_only world written {analysisWorldOut} tick={tick}");
+                    }
+                    if (analysisField is { } jump) { loop.ChangeField(jump.Field, jump.Entry); GD.Print($"DISC_OPENING analysis_only field={jump.Field} entry={jump.Entry} tick={tick}"); }
+                }
+                if (!analysisPending && analysisMenus.Count > 0 && tick >= analysisMenuTick && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 &&
+                    loop.DiscField.Host.PlayerControlTicked && !loop.Paused && !loop.DiscMenuOpen && !loop.MainMenu.IsOpen && !loop.DiscField.Host.WindowsOpen)
+                {
+                    var (request, parameter) = analysisMenus.Dequeue(); analysisMenuTick = tick + 180;
+                    loop.DiscField.State.Menus.Parameter = parameter; loop.DiscField.State.Menus.Raise(request);
+                    GD.Print($"DISC_OPENING analysis_only menu request={request} parameter={parameter} tick={tick}");
+                }
                 // Explicit ordinary pad takeover. A drained queue holds neutral through its native menu/battle,
                 // so automatic cancel/save cannot steal inventory/shop control between appended commands.
                 bool manualUiBattle = loop.DiscBattle != null || loop.DiscBattleFormation >= 0 && !IsInstanceValid(loop.DiscField);
                 bool manualUiEligible = !loop.Paused && !GetTree().Paused && loop.ActiveBattling == null &&
-                    !loop.SavePromptOpen && !loop.SaveSlotsWriting && !loop.DiscChangeOpen &&
+                    !loop.SavePromptOpen && !loop.SaveSlotsWriting &&
                     (manualUiBattle || IsInstanceValid(loop.DiscField) || IsInstanceValid(loop.WorldMapView));
                 string? manualUiAction = null;
                 bool manualUiQueued = manualUiEligible && manualUiJournal != null && manualUiJournal.Step(out manualUiAction);
@@ -412,7 +820,7 @@ public partial class ValidateDiscOpening : Node
                         {
                             battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}"))
                             { Turns = previous.Turns, Attacks = previous.Attacks, Deathblows = previous.Deathblows,
-                              Items = previous.Items, Ethers = previous.Ethers, Escapes = previous.Escapes, Ends = previous.Ends };
+                              Items = previous.Items, Ethers = previous.Ethers, Escapes = previous.Escapes, Ends = previous.Ends, GearRepairs = previous.GearRepairs };
                             unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}"));
                         }
                     }
@@ -491,6 +899,15 @@ public partial class ValidateDiscOpening : Node
                 // temporary battle suspension has enteredView=0 and keeps its cache until that same view resumes.
                 if (enteredView != 0 && enteredView != navigationView)
                 {
+                    // A talk whose scene reloads its own field (the same field id, a new scene instance) has been answered:
+                    // the step is done once the reload owns input, as when it leaves for another field.
+                    // A walk-in door (no window) counts once this step's approach came within 160 units of the actor.
+                    if (navigationView != 0 && entered >= 0 && entered == routeField && routeIndex < route.Count && route[routeIndex].Field == entered &&
+                        route[routeIndex].Talk && route[routeIndex].X < int.MinValue + 256 && (interaction.Started || choicePoint == routeIndex || nearPoint == routeIndex))
+                    {
+                        GD.Print($"DISC_OPENING route talk answered across reload field={entered} point={routeIndex} tick={tick}");
+                        interaction.Reset(); routeIndex++; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0;
+                    }
                     navigationView = enteredView;
                     navAim = null; NavJump = NavWait = false; NavNote = ""; navQuadGoal = null; navQuadStep = navTalkStep = -1;
                     navTick = 0; navGoal = default; learnField = -1; learnTick = 0;
@@ -508,7 +925,7 @@ public partial class ValidateDiscOpening : Node
                     if (next > routeIndex && next < route.Count && route[next].Field == entered)
                     {
                         for (int point = routeIndex; point < next; point++)
-                            if (route[point].X == SaveStep || route[point].X == PassStep || route[point].X == CameraStep || hops.ContainsKey(point))
+                            if (route[point].X == SaveStep || route[point].X == PassStep || route[point].X == CameraStep || route[point].X == GrindStep || hops.ContainsKey(point))
                                 throw new InvalidOperationException($"Left field {departed} before required route point {point}.");
                         GD.Print($"DISC_OPENING route departed field={departed} entered={entered} navigation_points={next - routeIndex} tick={tick}");
                         routeIndex = next; learnField = -1; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0;
@@ -536,7 +953,7 @@ public partial class ValidateDiscOpening : Node
                             view.Host.TryActorPosition(traced, out var tp);
                             string spritePrimary = view.Host.SpriteTask(traced)?.Primary is { } bank ? Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(bank.Data)).ToLowerInvariant() : "none";
                             string mountedSlots = string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, 3), slot => loop.Campaign?.PartyRecord(slot)?.Mounted == true ? 1 : 0));
-                            GD.Print($"DISC_OPENING trace tick={tick} field_word={view.State.Control.Field:x4} hold={view.State.Control.PlayerHold} control_ticked={view.Host.PlayerControlTicked} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing_metadata={w.Drawing.BankMember:x}/{w.DrawnAsMember} sprite_primary={spritePrimary} mounted_slots=[{mountedSlots}] party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}");
+                            GD.Print($"DISC_OPENING trace tick={tick} field_word={view.State.Control.Field:x4} hold={view.State.Control.PlayerHold} control_ticked={view.Host.PlayerControlTicked} frame_vblanks={view.FrameVblanks} view_heading={view.Host.Camera.ViewHeading:x} actor={traced} at=({tp.X >> 16},{tp.Y >> 16},{tp.Z >> 16}) f0={e.Flags0:x8} f4={e.Flags4:x8} obj={e.ObjectFlags:x4} dir={w.Direction:x4} d106={w.Direction106:x4} vel=({w.Velocity.X:x},{w.Velocity.Z:x}) motion40=({w.Motion40.X:x},{w.Motion40.Z:x}) speed18={w.ModelSpeed:x} anim={w.Animation} walkanim={w.WalkAnimation} idle={w.IdleAnimation} spd76={w.AnimationSpeed:x} mat={w.Material:x} drawing_metadata={w.Drawing.BankMember:x}/{w.DrawnAsMember} sprite_primary={spritePrimary} mounted_slots=[{mountedSlots}] party_drawings=[{string.Join(",", view.State.PartyDrawings)}] player_still={view.Interpreter.StillFrames} fall={w.Fall:x} r={w.Radius} h={w.Height} wd={w.Width}x{w.Depth} fwd=({w.ForwardX},{w.ForwardZ}) pc={e.Pc:x4} pad={view.State.Input.Buttons:x} layer={view.Host.ActorLayer(traced)} tri=[{string.Join(",", w.Triangles)}] ground={w.Ground} mask={view.State.Input.MoveMask:x} carrier={w.Carrier:x}{(view.Host.SpriteTask(traced) is { } jt && (e.Flags0 & 0x1800) != 0 ? $" task={Convert.ToHexString(jt.Record)} travel={(jt.Travel is { } tr ? Convert.ToHexString(tr) : "none")} header={jt.Header:x} cursor={jt.Cursor:x}" : "")}");
                         }
                 }
                 if (IsInstanceValid(loop.WorldMapView) && loop.WorldMapView!.State?.WorldMap is { } observedMap &&
@@ -545,7 +962,7 @@ public partial class ValidateDiscOpening : Node
                     var ship = observedMap.Ship;
                     int name = ship?.ShownName ?? -1;
                     string label = (uint)name < (uint)observedMap.Package.Names.Length ? observedMap.Package.Names[name]?.Replace("\n", " ") ?? "" : "";
-                    GD.Print($"DISC_OPENING map tick={tick} field=1024 configuration={observedMap.Package.Configuration} party=({observedMap.X >> 12},{observedMap.Z >> 12}) camera={observedMap.Camera?.Yaw} exit_group={observedMap.ExitGroup} ship=({ship?.X >> 12},{ship?.Y >> 12},{ship?.Z >> 12}) state={ship?.State} shown_name={name} label=\"{label}\" record={ship?.Record} object_name={ship?.ObjectExit?.Name} dock_field={ship?.DockExit?.Field} dock_entry={ship?.DockExit?.Entry} docked={ship?.Docked} input=0x{loop.WorldMapView.State.Input.Buttons:x}");
+                    GD.Print($"DISC_OPENING map tick={tick} field=1024 configuration={observedMap.Package.Configuration} party=({observedMap.X >> 12},{observedMap.Z >> 12}) camera={observedMap.Camera?.Yaw} exit_group={observedMap.ExitGroup} ship=({ship?.X >> 12},{ship?.Y >> 12},{ship?.Z >> 12}) state={ship?.State} shown_name={name} label=\"{label}\" record={ship?.Record} object_name={ship?.ObjectExit?.Name} dock_field={ship?.DockExit?.Field} dock_entry={ship?.DockExit?.Entry} docked={ship?.Docked} saved_yggdrasil=({loop.Campaign?.WorldMap.YggdrasilX},{(short?)loop.Campaign?.WorldMap.YggdrasilY},{loop.Campaign?.WorldMap.YggdrasilZ}) travel=0x{loop.Campaign?.WorldMap.Flags:x4} input=0x{loop.WorldMapView.State.Input.Buttons:x}");
                 }
                 if (queued)
                 {
@@ -564,6 +981,7 @@ public partial class ValidateDiscOpening : Node
                     if (!inBattle)
                     {
                         inBattle = true; battleStart = tick; GD.Print($"DISC_OPENING battle field={loop.FieldId} formation={loop.DiscBattleFormation} tick={tick}");
+                        RouteBattlePlayer.CurrentFormation = loop.DiscBattleFormation;
                         // The party the battle starts from: each member's HP and, mounted, its Gear's HP and fuel.
                         if (loop.Campaign != null)
                             for (int k = 0; k < loop.Campaign.PartyCount; k++)
@@ -577,6 +995,7 @@ public partial class ValidateDiscOpening : Node
                     if (IsInstanceValid(loop.DiscBattle) && loop.DiscBattle!.Encounter is { } encounter)
                     {
                         if (DumpBattle && battleOf != encounter) DumpBattleSource(loop, encounter);
+                        if (TraceBattles) { if (_battleTrace == null) { var trace = _battleTrace = new BattleTrace(line => GD.Print("DISC_OPENING " + line)); loop.Campaign!.RandomDrawn = _ => trace.Drawn(); } _battleTrace.Observe(encounter, loop.Campaign!.RandomSeed); }
                         if (battlePlayer == null || battleOf != encounter) { battlePlayer = new RouteBattlePlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); battleOf = encounter; unreachablePlayer = new UnreachableFootPlayer(line => GD.Print($"DISC_OPENING battle_player tick={tick} {line}")); }
                         tap = manualUiPadOwner ? manualUiAction : cautiousBattles ? unreachablePlayer!.Override(encounter,battlePlayer,()=>battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction))
                             : battlePlayer.Step(encounter,loop.DiscBattle.PresentedAction);
@@ -598,12 +1017,13 @@ public partial class ValidateDiscOpening : Node
                     inBattle = false;
                     if (loop.Campaign != null) GD.Print($"DISC_OPENING battle_result field={loop.FieldId} progress={loop.Campaign.Variables.Read(0, false)} " + string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Id}:{c.Hp}/{c.MaxHp} abilities={c.Abilities0:x4}/{c.Abilities1:x4}/{c.Abilities2:x4}/{c.Abilities3:x4}{(c.Mounted ? $" gear {c.Gear.Hp}/{c.Gear.MaxHp}" : "")}" : "-")));
                     string party = loop.Campaign == null ? "" : string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, loop.Campaign.PartyCount), k => loop.Campaign.PartyRecord(k) is { } c ? $"{c.Hp}/{c.MaxHp}" : "-"));
-                    GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} planned_deathblows={battlePlayer.Deathblows} native_deathblows_current_turn={battleOf?.State.DeathblowsTriggered ?? 0} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends}"));
+                    GD.Print($"DISC_OPENING battle end tick={tick} field={loop.FieldId} party={party}" + (battlePlayer == null ? "" : $" turns={battlePlayer.Turns} inputs={battlePlayer.Attacks} planned_deathblows={battlePlayer.Deathblows} native_deathblows_current_turn={battleOf?.State.DeathblowsTriggered ?? 0} items={battlePlayer.Items} ethers={battlePlayer.Ethers} escapes={battlePlayer.Escapes} combo_ends={battlePlayer.Ends} gear_repairs={battlePlayer.GearRepairs}"));
                     if (loop.Campaign is { } grown)
                     {
                         var bagShown = System.Linq.Enumerable.Select(grown.Inventory.Categories, (bank, k) => $"c{k}:" + string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Where(bank, s => s.Item > 0 && s.Quantity > 0), s => $"{s.Item}x{s.Quantity}")));
                         GD.Print($"DISC_OPENING growth levels={string.Join(" ", System.Linq.Enumerable.Select(System.Linq.Enumerable.Range(0, grown.PartyCount), k => grown.PartyRecord(k) is { } c ? $"{c.Level}:{c.PhysicalExp}:ep{c.Ep}/{c.MaxEp}:atk{c.Attack}+{c.AttackBonus}:def{c.Defence}+{c.DefenceBonus}:arm{c.Armour}:wpn{c.WeaponId}:acc{string.Join('/', c.Accessories)}" : "-"))} bag=[{string.Join(" ", bagShown)}]");
                     }
+                    if (battleOf?.State.Phase == Xeno.Combat.BattlePhase.Victory) victories++;
                     battlePlayer = null; battleOf = null;
                     if (loop.FieldId < 0 || loop.FieldId == TitleLoop.TitleField) { GD.Print($"DISC_OPENING game_over tick={tick}"); await Capture("game-over"); throw new InvalidOperationException("The route ended in game over."); }
                 }
@@ -662,6 +1082,11 @@ public partial class ValidateDiscOpening : Node
                 // Story progress (campaign variable 0, the word every field's scripts test): each change, as the story moves.
                 if (loop.Campaign != null && loop.Campaign.Variables.Read(0, false) is var progress && progress != lastProgress)
                 { GD.Print($"DISC_OPENING progress {lastProgress}->{progress} field={loop.FieldId} tick={tick}"); lastProgress = progress; }
+                // --scan-var: each scanned variable's value, at the start and on every change.
+                if (loop.Campaign != null)
+                    foreach (int watched in ScanVariables)
+                        if (watched < 0x400 && loop.Campaign.Variables.Read(watched, false) is var watchedValue && watchedValue != watchedValues.GetValueOrDefault(watched, long.MinValue))
+                        { GD.Print($"DISC_OPENING var {watched:x3} {watchedValues.GetValueOrDefault(watched, long.MinValue)}->{watchedValue} (0x{watchedValue & 0xffff:x4}) field={loop.FieldId} tick={tick}"); watchedValues[watched] = watchedValue; }
                 if (IsInstanceValid(loop.DiscField))
                 {
                     var view = loop.DiscField!;
@@ -675,10 +1100,10 @@ public partial class ValidateDiscOpening : Node
                         { var c = RouteFieldTrigger.Center(view.Host.TriggerBlock, q); quads.Add($"q{q}:({c.X},{c.Z})"); }
                         GD.Print($"DISC_OPENING quads field={view.FieldId} " + string.Join(" ", quads));
                     }
-                    if (tick % 600 == 0)
+                    if (tick % actorsEvery == 0)
                     {
                         var at = new List<string>();
-                        for (int actor = 0; actor < view.Interpreter.Entities.Length; actor++) if (view.Host.TryActorPosition(actor, out var q)) at.Add($"{actor}:({q.X >> 16},{q.Z >> 16})@{view.Interpreter.Entities[actor].Pc:x4}");
+                        for (int actor = 0; actor < view.Interpreter.Entities.Length; actor++) if (view.Host.TryActorPosition(actor, out var q)) at.Add($"{actor}:({q.X >> 16},{q.Y >> 16},{q.Z >> 16})r={view.Host.Actor(actor).RotationX:x}/{view.Host.Actor(actor).RotationY:x}/{view.Host.Actor(actor).RotationZ:x}f4={view.Interpreter.Entities[actor].Flags4:x}@{view.Interpreter.Entities[actor].Pc:x4}");
                         GD.Print($"DISC_OPENING actors tick={tick} field={view.FieldId} " + string.Join(" ", at));
                     }
                     if (tick % 60 == 0) GD.Print($"DISC_OPENING tick={tick} field={view.FieldId} executed={view.Interpreter.Executed} player={view.Host.ControlledActor}:{(view.Host.TryActorPosition(view.Host.ControlledActor, out var me0) ? $"({me0.X >> 16},{me0.Y >> 16},{me0.Z >> 16})" : "-")} paused={loop.Paused}/{GetTree().Paused} menu={loop.DiscMenuOpen} hold={view.State.Control.PlayerHold} held=0x{view.State.Input.Buttons:x} camera mode={view.State.Camera.Mode} actor={view.State.Camera.Actor} eye={view.State.Camera.EyeDrawn.Integer} target={view.State.Camera.TargetDrawn.Integer} goal={view.State.Camera.TargetGoal.Integer} pitch={view.State.Camera.Pitch} distance={view.State.Camera.Distance} heading={view.State.Camera.Heading} area=({view.State.Camera.AreaX},{view.State.Camera.AreaZ},{view.State.Camera.AreaWidth},{view.State.Camera.AreaDepth})");
@@ -725,7 +1150,7 @@ public partial class ValidateDiscOpening : Node
                         if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                         discBoundaryReached = true; routeDoneTick = tick;
                         GD.Print($"DISC_OPENING route done tick={tick} field={loop.FieldId} progress={loop.Campaign?.Variables.Read(0, false)} disc_boundary={untilDiscChange} slot={discSavePlayer.SavedSlot + 1}");
-                        await Capture("disc-change"); break; // Keep INSERT DISC visible; never confirm insertion here.
+                        await Capture("disc-change"); break; // The run ends on the seamless switch to the next disc.
                     }
                     if (ownsSaveInput)
                     {
@@ -749,11 +1174,12 @@ public partial class ValidateDiscOpening : Node
                     if (held != null) { Press(held, false); held = null; }
                     if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                     jumpWant = false;
-                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicine.ToArray(), enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget, framePilot, frameTarget);
+                    var menuPlayer = new RouteBattlePlayer.DiscMenuPlayer(medicine.ToArray(), enginePilot, engineTarget, sellItem, sellKeep, armorPilot, armorTarget, framePilot, frameTarget, partyPlans, gearAccessoryPurchases.ToArray());
                     for (int frame = 0; loop.DiscMenuOpen; frame++)
                     {
                         if (frame >= 2400) throw new InvalidOperationException("The field menu did not finish within 2400 frames.");
                         string? action = menuPlayer.Step(loop);
+                        if (action != null && loop.GearShop.IsOpen && frame < 2400) { var gs = loop.GearShop.State!; GD.Print($"DISC_OPENING gear_action frame={frame} action={action} pilot={gs.Pilot?.Id} options={gs.Options} selection={gs.Selection} option={gs.Option} list={(gs.List != null)} question={gs.Question?.Answer}"); }
                         if (frame == 0) { GD.Print($"DISC_OPENING menu start field={loop.FieldId} {menuPlayer.Description}"); await Capture("disc-menu"); }
                         if (menuPlayer.Decision != "") throw new InvalidOperationException(menuPlayer.Decision);
                         if (action != null) Press(action, true);
@@ -830,6 +1256,7 @@ public partial class ValidateDiscOpening : Node
                     for (int attempts = 0; choiceWindow.ChoiceCursor != answer && attempts < choiceWindow.ChoiceCount; attempts++) await Tap(loop, "ui_down");
                     if (choiceWindow.ChoiceCursor != answer) throw new InvalidOperationException($"Dialogue cursor did not reach row {answer} in field {loop.FieldId}.");
                     GD.Print($"DISC_OPENING choice field={loop.FieldId} row={answer} tick={tick}");
+                    choicePoint = routeIndex;
                     await Tap(loop, "ui_accept");
                     answers.Dequeue();
                     continue;
@@ -849,6 +1276,29 @@ public partial class ValidateDiscOpening : Node
                         continue;
                     }
                 }
+                // FIELD:keys after a held talk: the script reads the pad itself, so the keys go in while no window is open.
+                if (IsInstanceValid(loop.DiscField) && routeIndex + 1 < route.Count && route[routeIndex + 1].X == KeysStep && !keysPressed.Contains(routeIndex + 1) &&
+                    route[routeIndex].Field == loop.FieldId && route[routeIndex + 1].Field == loop.FieldId && loop.DiscField!.State.Control.PlayerHold != 0 &&
+                    !loop.Paused && !loop.DiscMenuOpen && (choiceWindow == null || answers.Count == 0))
+                {
+                    bool open = false;
+                    foreach (var candidate in loop.DiscField.Host.DialogueWindows.Windows) if (candidate.Closing == 0 && candidate.Age == 0) open = true;
+                    if (!open && interaction.Started)
+                    {
+                        if (held != null) { Press(held, false); held = null; }
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        jumpWant = false; confirmAge = 0;
+                        await Step(loop, 20);
+                        foreach (string key in routeKeys[routeIndex + 1])
+                        {
+                            Press(key, true); await Step(loop, 6); Press(key, false); await Step(loop, 44);
+                            GD.Print($"DISC_OPENING route key field={loop.FieldId} point={routeIndex + 1} key={key} tick={tick}");
+                        }
+                        keysPressed.Add(routeIndex + 1);
+                        continue;
+                    }
+                    if (!open) { confirmAge = 0; await Step(loop); continue; }
+                }
                 // The player: tap confirm while a window is up (two frames down, then up), else follow the walk schedule.
                 string? want = null; bool plannedPad = false;
                 // A player taps confirm through windows and scenes that wait for a button; with control and a walk
@@ -857,7 +1307,13 @@ public partial class ValidateDiscOpening : Node
                 bool control = (!window || movementOwnsInput) && !loop.Paused && !GetTree().Paused && !loop.DiscMenuOpen &&
                     (IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold == 0 || onMap);
                 // A scene took control away: the camera may have turned, so the player learns the buttons again.
-                if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0) learnField = -1;
+                if (!control && IsInstanceValid(loop.DiscField) && loop.DiscField!.State.Control.PlayerHold != 0)
+                {
+                    learnField = -1;
+                    // A navigation wait raised in the frames before a scene took control is not the player's last word:
+                    // once the scene ends the step is planned again (otherwise the scene's dialogue is never confirmed).
+                    inputWaitPoint = -1;
+                }
                 bool walking = control && walk.Count > 0 && inputWaitPoint != routeIndex;
                 // Between battles a player eats from the bag what the main menu's Items can use on the field (Hob-Jerky and
                 // the like: availability 0x80, HP flag 0x8000) once the leader is under three quarters of its HP: the menu button, Items, the
@@ -934,6 +1390,46 @@ public partial class ValidateDiscOpening : Node
                         if (scanFound.Count > 0) GD.Print($"DISC_OPENING progress_refs field={scanField} {string.Join(" ", scanFound)}");
                     }
                     GD.Print($"DISC_OPENING progress_scan fields={scannedFields} tests=" + string.Join(" ", seen.Select(kv => $"{kv.Key}x{kv.Value}")));
+                    // --scan-bytes=HEX[,HEX]: every field script offset holding those bytes, with the owning actor and slot.
+                    foreach (var pattern in ScanBytes)
+                        for (int bytesField = 0; bytesField < 800; bytesField++)
+                        {
+                            Xeno.Field.FieldScript bytesScript;
+                            try { bytesScript = new Xeno.Field.FieldScript(Xeno.Disc.FieldArchive.Load(loop.Disc, bytesField).Script); } catch { continue; }
+                            var bytesCode = bytesScript.Code.Span; var bytesFound = new List<string>();
+                            for (int at = bytesCode.IndexOf(pattern); at >= 0; at = bytesCode[(at + 1)..].IndexOf(pattern) is var more && more >= 0 ? at + 1 + more : -1)
+                            {
+                                int owner = -1, ownerSlot = -1, ownerEntry = -1;
+                                for (int actor = 0; actor < bytesScript.ActorCount; actor++) for (int slot = 0; slot < Xeno.Field.FieldScript.SlotsPerActor; slot++) { int entry = bytesScript.Entry(actor, slot); if (entry <= at && entry > ownerEntry) { ownerEntry = entry; owner = actor; ownerSlot = slot; } }
+                                bytesFound.Add($"a{owner}s{ownerSlot}@{at:x4}");
+                            }
+                            if (bytesFound.Count > 0) GD.Print($"DISC_OPENING bytes {Convert.ToHexString(pattern)} field={bytesField} {string.Join(" ", bytesFound)}");
+                        }
+                    // --dump-script=FIELD:ACTOR[,ACTOR]: those actors' slots as decoded instructions (pc, opcode, operand bytes,
+                    // the opcode's note), each slot up to the next slot's entry or 1500 instructions.
+                    foreach (var (dumpScriptField, dumpScriptActor) in DumpScripts)
+                    {
+                        Xeno.Field.FieldScript dumpScript;
+                        try { dumpScript = new Xeno.Field.FieldScript(Xeno.Disc.FieldArchive.Load(loop.Disc, dumpScriptField).Script); } catch (Exception failure) { GD.Print($"DISC_OPENING script field={dumpScriptField} unreadable: {failure.Message}"); continue; }
+                        var dumpCode = dumpScript.Code.Span; var entries = new SortedSet<int>();
+                        for (int actor = 0; actor < dumpScript.ActorCount; actor++) for (int slot = 0; slot < Xeno.Field.FieldScript.SlotsPerActor; slot++) entries.Add(dumpScript.Entry(actor, slot));
+                        for (int slot = 0; slot < Xeno.Field.FieldScript.SlotsPerActor; slot++)
+                        {
+                            int pc = dumpScript.Entry(dumpScriptActor, slot);
+                            if (slot > 0 && pc == dumpScript.Entry(dumpScriptActor, 0)) continue;
+                            int end = entries.GetViewBetween(pc + 1, int.MaxValue).Min is var next && next > pc ? next : dumpCode.Length;
+                            GD.Print($"DISC_OPENING script field={dumpScriptField} a{dumpScriptActor}s{slot} @{pc:x4}..{end:x4}");
+                            for (int count = 0; count < 1500 && pc < end && pc < dumpCode.Length; count++)
+                            {
+                                Xeno.Field.FieldInstruction instruction;
+                                try { instruction = Xeno.Field.FieldOpcodes.Decode(dumpCode, pc); } catch (Exception failure) { GD.Print($"DISC_OPENING script   {pc:x4} ?? {failure.Message.Split('\n')[0]}"); break; }
+                                string bytes = Convert.ToHexString(dumpCode.Slice(pc, Math.Min(instruction.Length, dumpCode.Length - pc)));
+                                string note = instruction.Opcode.Note.Length > 60 ? instruction.Opcode.Note[..60] : instruction.Opcode.Note;
+                                GD.Print($"DISC_OPENING script   {pc:x4} {instruction.Opcode.Name} {bytes} {instruction.Opcode.Flow} {note}");
+                                pc = instruction.Next;
+                            }
+                        }
+                    }
                     // --scan-var=0xNNN[,...]: every test (02), store/arithmetic (35..3f) and packed bit set/clear (fe 0a / fe 0b) of
                     // those variables in every field, with the owning actor and slot.
                     foreach (int variable in ScanVariables)
@@ -957,6 +1453,18 @@ public partial class ValidateDiscOpening : Node
                             if (varFound.Count > 0) GD.Print($"DISC_OPENING var_refs var={variable:x3} field={scanField} {string.Join(" ", varFound)}");
                         }
                 }
+                // --gear-equip: a planned Gear accessory the bank now holds is fitted through the main menu's Gear / Equip.
+                if (control && !window && !onMap && gearEquipPlan.Count > 0 && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && loop.Campaign is { } equipCampaign &&
+                    gearEquipPlan.FindIndex(plan => equipCampaign.Inventory.Quantity(4 << 8 | plan.Item) > 0 && equipCampaign.Roster.Active.Any(member => member.Id == plan.Pilot && member.Gear.Id >= 0)) is int equipIndex and >= 0)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    var plan = gearEquipPlan[equipIndex]; gearEquipPlan.RemoveAt(equipIndex);
+                    string fitted = await MenuGearEquip(loop, plan.Pilot, plan.Slot, plan.Item);
+                    var pilotGear = equipCampaign.Roster.Get(plan.Pilot).Gear;
+                    GD.Print($"DISC_OPENING gear_equip pilot={plan.Pilot} slot={plan.Slot} item={plan.Item} result={fitted} accessories={string.Join(',', pilotGear.Accessories)} special_options={pilotGear.SpecialOptions} command_flags=0x{equipCampaign.Roster.Get(plan.Pilot).GearCommandFlags:x4} tick={tick}");
+                    if (pilotGear.Accessories[plan.Slot] != plan.Item) throw new InvalidOperationException($"The Gear Equip screen did not fit accessory {plan.Item} to pilot {plan.Pilot} slot {plan.Slot}: {fitted}");
+                    continue;
+                }
                 // --auto-equip: once, at the first field control, the party wears the best gear it carries.
                 if (control && !window && !onMap && AutoEquip && !autoEquipped && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled)
                 {
@@ -964,7 +1472,46 @@ public partial class ValidateDiscOpening : Node
                     autoEquipped = true; await MenuEquipBest(loop);
                     continue;
                 }
-                if (control && !window && !onMap && heals && !plannedSave && learnField == loop.FieldId && !loop.DiscField!.State.MenuDisabled && LowestMember(loop, out int healSlot) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
+                if (control && !window && !onMap && routeIndex < route.Count && route[routeIndex].X == EtherStep && route[routeIndex].Field == loop.FieldId)
+                {
+                    if (held != null) { Press(held, false); held = null; }
+                    if (tick < etherRetry) { await Step(loop); continue; }
+                    bool opened = !loop.DiscField!.State.MenuDisabled;
+                    for (int slot = 0; slot < 3 && opened; slot++)
+                        if (loop.Campaign?.PartyRecord(slot) is { MaxHp: > 0 } member && member.Ep < member.MaxEp)
+                        {
+                            long before = member.Ep; string used = await MenuHeal(loop, member, slot, ether: true);
+                            GD.Print($"DISC_OPENING menu_ep tick={tick} field={loop.FieldId} slot={slot} character={member.Id} {used} ep={before}->{member.Ep}/{member.MaxEp}");
+                            if (used == "menu did not open") { opened = false; break; }
+                        }
+                    // ... and HP for anyone under 90% (MenuHeal's own stop), so the fight starts full.
+                    for (int slot = 0; slot < 3 && opened; slot++)
+                        if (loop.Campaign?.PartyRecord(slot) is { MaxHp: > 0, Hp: > 0 } member && member.Hp * 10 < member.MaxHp * 9)
+                        {
+                            long before = member.Hp; string used = await MenuHeal(loop, member, slot);
+                            GD.Print($"DISC_OPENING menu_heal tick={tick} field={loop.FieldId} slot={slot} {used} hp={before}->{member.Hp}/{member.MaxHp}");
+                            if (used == "menu did not open") { opened = false; break; }
+                        }
+                    // The menu button is refused while the field's script holds it (a scene): the player tries again a moment later.
+                    if (!opened && ++etherTries < 30) { etherRetry = tick + 120; continue; }
+                    etherTries = 0; etherRetry = 0; routeIndex++;
+                    continue;
+                }
+                // While a grind step runs (it leaves the buttons unlearned after each battle) the player still cures between fights,
+                // HP as above and, when a member is under a quarter of its EP, EP from the bag (the grind's Ethers are its
+                // answer to foes that shrug off blows).
+                if (control && !window && !onMap && heals && !plannedSave && grindPoint == routeIndex && !loop.DiscField!.State.MenuDisabled && tick >= etherRetry)
+                {
+                    for (int slot = 0; slot < 3; slot++)
+                        if (loop.Campaign?.PartyRecord(slot) is { MaxHp: > 0, Hp: > 0 } member && member.Ep * 4 < member.MaxEp)
+                        {
+                            if (held != null) { Press(held, false); held = null; }
+                            long before = member.Ep; string used = await MenuHeal(loop, member, slot, ether: true);
+                            GD.Print($"DISC_OPENING menu_ep tick={tick} field={loop.FieldId} slot={slot} character={member.Id} {used} ep={before}->{member.Ep}/{member.MaxEp}");
+                            if (member.Ep * 4 < member.MaxEp) { etherRetry = tick + 3600; break; }
+                        }
+                }
+                if (control && !window && !onMap && heals && !plannedSave && (learnField == loop.FieldId || grindPoint == routeIndex) && !loop.DiscField!.State.MenuDisabled && LowestMember(loop, out int healSlot) is { } leader && leader.Hp * 4 < leader.MaxHp * 3 && tick >= healRetry)
                 {
                     if (held != null) { Press(held, false); held = null; }
                     long before = leader.Hp; string used = await MenuHeal(loop, leader, healSlot);
@@ -974,7 +1521,7 @@ public partial class ValidateDiscOpening : Node
                 }
                 // --model-surfaces: once per field, every actor that is a model surface (+4 0x80, 80083288) with the area its
                 // polygons cover (a 16-unit grid around it) and its top's range, for the route planning tools.
-                if (control && modelSurfaces && IsInstanceValid(loop.DiscField) && surfacedFields.Add(loop.DiscField!.FieldId))
+                if (control && modelSurfaces && IsInstanceValid(loop.DiscField) && (surfacedFields.Add(loop.DiscField!.FieldId) || (modelSurfacesEvery > 0 && tick % modelSurfacesEvery == 0)))
                 {
                     var mv = loop.DiscField!;
                     for (int a = 0; a < mv.Interpreter.Entities.Length; a++)
@@ -990,9 +1537,9 @@ public partial class ValidateDiscOpening : Node
                                 try { on = mv.Interpreter.ModelSurface(a, gx, gz, out t, out _, recordScratch: false); } catch { on = false; t = 0; }
                                 if (!on) continue;
                                 hits++; minX = Math.Min(minX, gx); maxX = Math.Max(maxX, gx); minZ = Math.Min(minZ, gz); maxZ = Math.Max(maxZ, gz); lo = Math.Min(lo, t); hi = Math.Max(hi, t);
-                                if (gx % 64 == 0 && gz % 64 == 0) cells.Add($"{gx},{gz},{t}");
+                                if (gx % (modelSurfacesEvery > 0 ? 32 : 64) == 0 && gz % (modelSurfacesEvery > 0 ? 32 : 64) == 0) cells.Add($"{gx},{gz},{t}");
                             }
-                        GD.Print($"DISC_OPENING model_surface field={mv.FieldId} actor={a} at=({cx},{ap.Y >> 16},{cz}) f0={e.Flags0:x} f4={e.Flags4:x} hits={hits} x={minX}..{maxX} z={minZ}..{maxZ} top={lo}..{hi} cells={string.Join(";", cells)}");
+                        GD.Print($"DISC_OPENING model_surface tick={tick} field={mv.FieldId} actor={a} rot=({mv.Host.Actor(a).RotationX:x},{mv.Host.Actor(a).RotationY:x},{mv.Host.Actor(a).RotationZ:x}) at=({cx},{ap.Y >> 16},{cz}) f0={e.Flags0:x} f4={e.Flags4:x} hits={hits} x={minX}..{maxX} z={minZ}..{maxZ} top={lo}..{hi} cells={string.Join(";", cells)}");
                     }
                 }
                 if (control && materialDump != "" && IsInstanceValid(loop.DiscField) && loop.DiscField!.Host.Walkmesh is { } liveMesh && dumpedFields.Add(loop.DiscField.FieldId))
@@ -1009,6 +1556,58 @@ public partial class ValidateDiscOpening : Node
                     var view = IsInstanceValid(loop.DiscField) ? loop.DiscField : null; int field = view?.FieldId ?? TitleLoop.WorldMapField;
                     Fixed3 me = default; bool located = view != null ? view.Host.TryActorPosition(view.Host.ControlledActor, out me)
                         : loop.WorldMapView!.State?.WorldMap is { } map && (me = new Fixed3((int)(map.X * 16L), 0, (int)(map.Z * 16L))) == me;
+                    if (route[routeIndex].Field == field && route[routeIndex].X == GrindStep && view != null && located)
+                    {
+                        var grind = grinds[routeIndex]; var members = loop.Campaign!.Roster.Active.ToArray();
+                        int lowest = members.Length == 0 ? 0 : members.Min(member => member.Level);
+                        string levels = string.Join(" ", members.Select(member => $"{member.Id}:{member.Level}:{member.PhysicalExp}"));
+                        if (grindPoint != routeIndex)
+                        {
+                            grindPoint = routeIndex; grindStart = tick; grindVictoriesAt = victories; grindHeading = grind.Heading; grindLeft = grind.Swing; grindPhase = 0; grindHome = grindFrom = me;
+                            grindEscape = (RouteBattlePlayer.EscapeAll, RouteBattlePlayer.EscapeAllGear); RouteBattlePlayer.EscapeAll = RouteBattlePlayer.EscapeAllGear = false; RouteBattlePlayer.Grinding = true;
+                            GD.Print($"DISC_OPENING grind start field={field} point={routeIndex} target={(grind.Level > 0 ? $"level {grind.Level}" : $"{grind.Wins} wins")} levels={levels} gold={loop.Campaign.Gold} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                        }
+                        int medicineLeft = grindMinMedicine > 0 ? HpMedicine(loop) : int.MaxValue;
+                        if ((grind.Level > 0 ? lowest >= grind.Level : victories - grindVictoriesAt >= grind.Wins) || medicineLeft < grindMinMedicine)
+                        {
+                            (RouteBattlePlayer.EscapeAll, RouteBattlePlayer.EscapeAllGear) = grindEscape; RouteBattlePlayer.Grinding = false;
+                            GD.Print($"DISC_OPENING grind done field={field} point={routeIndex} victories={victories - grindVictoriesAt} levels={levels} gold={loop.Campaign.Gold} ticks={tick - grindStart} tick={tick}" + (medicineLeft < grindMinMedicine ? $" medicine={medicineLeft}<{grindMinMedicine}" : ""));
+                            routeIndex++; grindPoint = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue; plannedPad = true; walking = false;
+                            goto RouteInputChosen;
+                        }
+                        if (tick - grindStart > grind.MaxTicks)
+                            throw new InvalidOperationException($"Grind at field {field} point {routeIndex} passed its {grind.MaxTicks}-tick limit: levels {levels}, {victories - grindVictoriesAt} victories.");
+                        static double Apart(Fixed3 a, Fixed3 b) => Math.Sqrt(Math.Pow((a.X >> 16) - (b.X >> 16), 2) + Math.Pow((a.Z >> 16) - (b.Z >> 16), 2));
+                        static int HeadingTo(Fixed3 from, int x, int z) => (int)Math.Round(Math.Atan2(-(z - (from.Z >> 16)), x - (from.X >> 16)) * 2048 / Math.PI) & 0xfff;
+                        if (grind.Point is { } far)
+                        {
+                            // Between the start and the point: phase 0 walks to the point, phase 1 back to the start. A leg that
+                            // does not arrive within six swings turns back, so a blocked line cannot hold the route forever.
+                            var goal = grindPhase == 0 ? new Fixed3(far.X << 16, 0, far.Z << 16) : grindHome;
+                            if (Apart(me, goal) < 24 || --grindLeft <= -5 * grind.Swing)
+                            {
+                                if (grindLeft <= -5 * grind.Swing) GD.Print($"DISC_OPENING grind leg did not arrive field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({goal.X >> 16},{goal.Z >> 16}) tick={tick}");
+                                grindPhase ^= 1; grindLeft = grind.Swing; goal = grindPhase == 0 ? new Fixed3(far.X << 16, 0, far.Z << 16) : grindHome;
+                            }
+                            if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                            int aim = HeadingTo(me, goal.X >> 16, goal.Z >> 16);
+                            want = HeadingButton(view, aim); jumpWant = false; plannedPad = true; walking = false;
+                            if (tick % 600 == 0) GD.Print($"DISC_OPENING grind field={field} point={routeIndex} victories={victories - grindVictoriesAt} levels={levels} heading={aim:x} at=({me.X >> 16},{me.Z >> 16}) encounters={view.Host.Encounters.Period}/{view.Host.Encounters.Count} tick={tick}");
+                            goto RouteInputChosen;
+                        }
+                        // Out along the heading for the swing, then back to the start; a swing that did not move turns the next.
+                        if (--grindLeft <= 0 || grindPhase == 1 && Apart(me, grindHome) < 24)
+                        {
+                            if (grindPhase == 0) { grindHeading = (grindHeading + (Apart(me, grindFrom) >= 16 ? 0x800 : 0x200)) & 0xfff; grindPhase = 1; grindLeft = grind.Swing * 2; }
+                            else { grindPhase = 0; grindLeft = grind.Swing; grindFrom = me; }
+                        }
+                        int toward = grindPhase == 0 ? grindHeading
+                            : (int)Math.Round(Math.Atan2(-((grindHome.Z >> 16) - (me.Z >> 16)), (grindHome.X >> 16) - (me.X >> 16)) * 2048 / Math.PI) & 0xfff;
+                        if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
+                        want = HeadingButton(view, toward); jumpWant = false; plannedPad = true; walking = false;
+                        if (tick % 600 == 0) GD.Print($"DISC_OPENING grind field={field} point={routeIndex} victories={victories - grindVictoriesAt} levels={levels} heading={toward:x} at=({me.X >> 16},{me.Z >> 16}) encounters={view.Host.Encounters.Period}/{view.Host.Encounters.Count} tick={tick}");
+                        goto RouteInputChosen;
+                    }
                     if (route[routeIndex].Field == field && route[routeIndex].X == PadStep)
                     {
                         var command = routePads[routeIndex];
@@ -1032,7 +1631,38 @@ public partial class ValidateDiscOpening : Node
                         }
                         if (jumpHeld) { Press("field_jump", false); jumpHeld = false; }
                         jumpWant = false; want = action; plannedPad = true; walking = false;
-                        if (--padLeft == 0)
+                        bool watched = false;
+                        if (padUntil.TryGetValue(routeIndex, out var until) && view != null && view.Host.TryActorPosition(until.Actor, out var watchedAt))
+                        {
+                            int coordinate = (until.Axis == 'x' ? watchedAt.X : until.Axis == 'y' ? watchedAt.Y : watchedAt.Z) >> 16;   // y: the feet (up is negative)
+                            if (until.Less ? coordinate < until.Value : coordinate > until.Value)
+                            {
+                                watched = true;
+                                GD.Print($"DISC_OPENING route pad watched field={field} point={routeIndex} actor={until.Actor} {until.Axis}={coordinate} tick={tick}");
+                            }
+                        }
+                        if (padNear.TryGetValue(routeIndex, out var near) && view != null && view.Host.TryActorPosition(near.Actor, out var nearAt))
+                        {
+                            long ndx = (nearAt.X >> 16) - near.X, ndz = (nearAt.Z >> 16) - near.Z;
+                            if (ndx * ndx + ndz * ndz <= (long)near.Tolerance * near.Tolerance)
+                            {
+                                watched = true;
+                                GD.Print($"DISC_OPENING route pad watched field={field} point={routeIndex} actor={near.Actor} at=({nearAt.X >> 16},{nearAt.Y >> 16},{nearAt.Z >> 16}) near=({near.X},{near.Z}) tick={tick}");
+                            }
+                        }
+                        if (padOn.TryGetValue(routeIndex, out var on) && view != null && (uint)on.Actor < (uint)view.Interpreter.Entities.Length &&
+                            (view.Interpreter.Entities[on.Actor].Flags4 & 0x80) != 0 && view.Interpreter.ModelSurface(on.Actor, on.X, on.Z, out int onTop, out _, recordScratch: false))
+                        {
+                            watched = true;
+                            GD.Print($"DISC_OPENING route pad watched field={field} point={routeIndex} actor={on.Actor} on=({on.X},{on.Z}) top={onTop} tick={tick}");
+                        }
+                        if (padPc.TryGetValue(routeIndex, out var pcWait) && view != null && (uint)pcWait.Actor < (uint)view.Interpreter.Entities.Length
+                            && PcArrived(view.Interpreter.Entities[pcWait.Actor].Current.Pc == pcWait.Pc, routeIndex))
+                        {
+                            watched = true;
+                            GD.Print($"DISC_OPENING route pad watched field={field} point={routeIndex} actor={pcWait.Actor} pc={pcWait.Pc:x4} tick={tick}");
+                        }
+                        if (watched || --padLeft == 0)
                         {
                             GD.Print($"DISC_OPENING route pad applied field={field} point={routeIndex} ticks={command.Ticks} tick={tick}");
                             routeIndex++; padPoint = -1; navTick = 0; arrivedTicks = facing = stuck = 0; bestDistance = double.MaxValue;
@@ -1047,11 +1677,16 @@ public partial class ValidateDiscOpening : Node
                         GD.Print($"DISC_OPENING route camera field={field} turns={turns} tick={tick} heading={view?.State.Camera.Heading}");
                         routeIndex++; learnField = -1; continue;
                     }
+                    if (route[routeIndex].Field == field && route[routeIndex].X == KeysStep)
+                    {
+                        if (!keysPressed.Contains(routeIndex)) throw new InvalidOperationException($"Route keys step {routeIndex} in field {field} was reached without its talk holding the player.");
+                        routeIndex++; continue;
+                    }
                     if (route[routeIndex].Field == field && route[routeIndex].X == SpeedStep)
                     {
                         if (held != null) { Press(held, false); held = null; }
-                        run = route[routeIndex].Z != 0;
-                        routeIndex++; GD.Print($"DISC_OPENING route speed {(run ? "run" : "walk")} field={field} tick={tick}"); continue;
+                        run = route[routeIndex].Z != 0; dash = route[routeIndex].Z == 2;
+                        routeIndex++; GD.Print($"DISC_OPENING route speed {(dash ? "dash" : run ? "run" : "walk")} field={field} tick={tick}"); continue;
                     }
                     if (route[routeIndex].Field == field && route[routeIndex].X is NavStep or DirectStep)
                     {
@@ -1092,7 +1727,14 @@ public partial class ValidateDiscOpening : Node
                         // the world map's buttons are learned by walking.
                         if (view != null && learnField != field) { learnField = field; learnTick = 0; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING route field={field} buttons from the camera tick={tick}"); }
                         if (view != null) CameraWays(view, learned);
-                        if (learnField != field)
+                        // The flying Yggdrasil turns and speeds up on its own buttons (RouteWorldMapFlight): no walk to learn.
+                        var flyingShip = view == null ? RouteWorldMapFlight.Flying(loop.WorldMapView?.State?.WorldMap) : null;
+                        // A map whose pad moves nobody now (the hull rising, landing or sinking, a Gear walking out of or into it) is
+                        // not learned from: the buttons are learned again once the party (on foot, in its Gear or aboard) answers.
+                        bool mapBusy = view == null && flyingShip == null && loop.WorldMapView?.State?.WorldMap is { } busyMap &&
+                            !(busyMap.Gear is { State: 1 } || busyMap.Gear == null && busyMap.Ship is null or { State: 1 or 3 or 4 });
+                        if (mapBusy && !worldLandings.Contains(routeIndex)) { want = null; goto RouteInputChosen; }
+                        if (learnField != field && flyingShip == null && !mapBusy)
                         {
                             if (learnTick == 0) { learned.Clear(); GD.Print($"DISC_OPENING route learn field={field} tick={tick}"); }
                             int phase = learnTick / 6; want = buttons[phase];
@@ -1121,6 +1763,58 @@ public partial class ValidateDiscOpening : Node
                         else
                         {
                             var (_, gx0, gz0, talk) = route[routeIndex]; double actorArrival = 56; bool boxTalk = false, boxReached = false, roundTalk = false;
+                            if (view == null && worldPaths.TryGetValue(routeIndex, out var worldGoal) && loop.WorldMapView!.State?.WorldMap is { } pathMap)
+                            {
+                                (int X, int Z) here = (me.X >> 16, me.Z >> 16);
+                                if (pathStep != routeIndex || pathPoints == null)
+                                {
+                                    (int X, int Z, int W, int D)? rect = null; (int X, int Z) pathTarget = (worldGoal.X, worldGoal.Z);
+                                    if (worldObjects.Contains(routeIndex))
+                                    {
+                                        var body = RouteWorldMapPath.ObjectCylinder(pathMap, worldGoal.Field)
+                                            ?? throw new InvalidOperationException($"World map configuration {pathMap.Package.Configuration} has no moving object leading to field {worldGoal.Field}.");
+                                        // At its centre: the vessel's own test stops it at the rim (8008c040 hit 2) and shows the exit in the
+                                        // 0x10-unit band outside (hit 1, 8008e078).
+                                        pathTarget = (body.X, body.Z);
+                                    }
+                                    else if (worldGoal.Field >= 0)
+                                    {
+                                        // A landing's exit is one the party walks into: the Gear group (1), else the foot group (0).
+                                        bool landing = worldLandings.Contains(routeIndex);
+                                        var exit = (landing ? RouteWorldMapPath.Exit(pathMap, worldGoal.Field, worldGoal.Entry, 1) ?? RouteWorldMapPath.Exit(pathMap, worldGoal.Field, worldGoal.Entry, 0)
+                                                : RouteWorldMapPath.Exit(pathMap, worldGoal.Field, worldGoal.Entry))
+                                            ?? throw new InvalidOperationException($"World map configuration {pathMap.Package.Configuration} group {(landing ? "1/0" : pathMap.ExitGroup.ToString())} has no exit to field {worldGoal.Field}{(worldGoal.Entry >= 0 ? $" entry {worldGoal.Entry}" : "")}.");
+                                        rect = (exit.X, exit.Z, exit.Width, exit.Depth); pathTarget = (exit.X + exit.Width / 2, exit.Z + exit.Depth / 2);
+                                    }
+                                    // The moving objects' cylinders stop the vessel as terrain does (the ship and the Gears test them, 8008c040).
+                                    // The flying hull turns wide: its cylinders are passed a hull's width further off.
+                                    int ownRadius = pathMap.Ship is { State: 2 } ? 0x80 : pathMap.Ship is { State: not 1 } ? 0x40 : pathMap.Package.Controls?.GearRadius ?? 0x40;
+                                    string pathNote;
+                                    if (worldLandings.Contains(routeIndex))
+                                    {
+                                        if (pathMap.Ship is not { State: 2 or 3 or 4 } vessel) throw new InvalidOperationException($"Route point {routeIndex} lands from the Yggdrasil, but the party is not aboard (ship state {pathMap.Ship?.State}).");
+                                        pathPoints = RouteWorldMapPath.PlanLanding(pathMap.Package, RouteWorldMapPath.Mover(pathMap), vessel.State == 2, here, rect!.Value, out pathNote, RouteWorldMapPath.Obstacles(pathMap, ownRadius));
+                                    }
+                                    else
+                                    {
+                                        var avoid = RouteWorldMapPath.Obstacles(pathMap, ownRadius);
+                                        // The object approached is not avoided: its rim is the goal.
+                                        if (worldObjects.Contains(routeIndex) && RouteWorldMapPath.ObjectCylinder(pathMap, worldGoal.Field) is { } approached) avoid.RemoveAll(o => o.X == approached.X && o.Z == approached.Z);
+                                        pathPoints = RouteWorldMapPath.Plan(pathMap.Package, RouteWorldMapPath.Mover(pathMap), here, pathTarget, rect, out pathNote, avoid);
+                                    }
+                                    GD.Print($"DISC_OPENING world_path point={routeIndex} configuration={pathMap.Package.Configuration} group={pathMap.ExitGroup} from=({here.X},{here.Z}) target=({pathTarget.X},{pathTarget.Z}){(rect is { } goalRect ? $" rect=({goalRect.X},{goalRect.Z},{goalRect.W}x{goalRect.D})" : "")} {pathNote} tick={tick}");
+                                    if (pathPoints == null) throw new InvalidOperationException($"No world-map path for route point {routeIndex}: {pathNote}");
+                                    pathStep = routeIndex; pathAt = 0; bestDistance = double.MaxValue; stuck = 0;
+                                }
+                                while (pathAt < pathPoints.Count - 1 && Math.Abs(pathPoints[pathAt].X - here.X) + Math.Abs(pathPoints[pathAt].Z - here.Z) < (flyingShip != null ? RouteWorldMapFlight.PassReach : 32))
+                                { pathAt++; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING world_path waypoint point={routeIndex} next={pathAt}/{pathPoints.Count} at=({here.X},{here.Z}) tick={tick}"); }
+                                if (flyingShip != null)
+                                {
+                                    int farthest = RouteWorldMapFlight.FarthestClear(pathPoints, pathAt, (here.X, here.Z), RouteWorldMapPath.Obstacles(pathMap, 0x80));
+                                    if (farthest != pathAt) { pathAt = farthest; bestDistance = double.MaxValue; stuck = 0; GD.Print($"DISC_OPENING world_path flight aims at point={routeIndex} next={pathAt}/{pathPoints.Count} at=({here.X},{here.Z}) tick={tick}"); }
+                                }
+                                (gx0, gz0) = pathPoints[pathAt];
+                            }
                             if (gx0 < int.MinValue + 256 && view != null && view.Host.TryActorPosition(gx0 - int.MinValue, out var target))
                             {
                                 // The actor's talk point (its position plus its forward words +0x60 / +0x64, 8008399c): where a
@@ -1152,6 +1846,14 @@ public partial class ValidateDiscOpening : Node
                                     }
                                     navTick = tick + 6; navGoal = (gx0, gz0);
                                 }
+                                if (NavWait && journal == null)
+                                {
+                                    // Without an input journal nobody answers a WAIT: the player holds still and the next graph
+                                    // query (six ticks on) looks again, as while a script carries the body (a lift ride).
+                                    want = null; jumpWant = false; walking = false;
+                                    if (navWaitNoted != routeIndex) { navWaitNoted = routeIndex; GD.Print($"DISC_OPENING route holding field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick} nav {NavNote}"); }
+                                    goto RouteInputChosen;
+                                }
                                 if (NavWait)
                                 {
                                     inputWaitPoint = routeIndex; want = null; jumpWant = false; walking = false;
@@ -1174,7 +1876,7 @@ public partial class ValidateDiscOpening : Node
                             if (bestDistance == double.MaxValue) bestPath = int.MaxValue;
                             bool pathProgress = navigate && NavPathTriangles >= 0 && NavPathTriangles < bestPath;
                             if (pathProgress) bestPath = NavPathTriangles;
-                            if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (pathProgress) stuck = 0; else if (++stuck == 240) { GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
+                            if (distance <= 160) nearPoint = routeIndex; if (distance < bestDistance - 1) { bestDistance = distance; stuck = 0; } else if (pathProgress) stuck = 0; else if (++stuck == 240) { if (view == null && pathStep == routeIndex) { pathStep = -1; GD.Print($"DISC_OPENING world_path replan point={routeIndex} tick={tick}"); }  GD.Print($"DISC_OPENING route stuck field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) distance={distance:0} tick={tick} nav {NavNote}"); if (materialDump != "" && view?.Host.Walkmesh is { } stuckMesh) System.IO.File.WriteAllText(System.IO.Path.Combine(materialDump, $"f{field}-materials-stuck{tick}.txt"), string.Join(" ", System.Linq.Enumerable.Select(stuckMesh.Materials, m => m.ToString()))); await Capture("stuck"); }
                             // An actor to talk to: within reach, the player still walks at it for a few frames so the character
                             // turns to face it (the talk check looks in front of the character), as a player does.
                             bool actorTarget = route[routeIndex].X < int.MinValue + 256;
@@ -1183,6 +1885,25 @@ public partial class ValidateDiscOpening : Node
                             bool actorReached = boxTalk ? boxReached : roundFallback
                                 ? RouteFieldTalk.RoundReached(view!.Host, route[routeIndex].X - int.MinValue, me, 1) : distance < actorArrival;
                             bool facingActor = actorTarget && actorReached && facing < 8;
+                            string? flightWant = null;
+                            // At the object's rim its exit shows (8008e078): the step is there, whatever the planned point.
+                            bool objectShown = view == null && worldObjects.Contains(routeIndex) && loop.WorldMapView!.State?.WorldMap?.Ship is { ObjectExit: { } shownObject } && shownObject.Field == worldPaths[routeIndex].Field;
+                            if (objectShown) { distance = 0; stuck = 0; }
+                            if (view == null && worldLandings.Contains(routeIndex) && landPresses > 0) { distance = 0; stuck = 0; }   // the landing goes on away from its point
+                            if (flyingShip != null)
+                            {
+                                bool lastPoint = !worldPaths.ContainsKey(routeIndex) || pathPoints == null || pathAt >= pathPoints.Count - 1;
+                                var flightMap = loop.WorldMapView!.State!.WorldMap!;
+                                // An object's cylinder reaches up only so far (8008c040 tests the heights): the hull comes down to it.
+                                int? flightLift = worldObjects.Contains(routeIndex) && RouteWorldMapPath.ObjectCylinder(flightMap, worldPaths[routeIndex].Field) != null
+                                    ? RouteWorldMapFlight.ObjectLift : null;
+                                flightWant = RouteWorldMapFlight.Steer(flyingShip, gx, gz, lastPoint, RouteWorldMapPath.Obstacles(flightMap, 0x40), out bool flown, out string flightNote, flightLift, flightMap.Package);
+                                // The goal is reached only at rest; on the way the wide turns are progress, not a stall.
+                                distance = flown || objectShown ? 0 : Math.Max(distance, 13); if (flyingShip.Speed != 0) stuck = 0;
+                                if (worldLandings.Contains(routeIndex) && landPresses > 0) distance = 0;
+                                if (RouteWorldMapFlight.Replan) { RouteWorldMapFlight.Replan = false; pathStep = -1; GD.Print($"DISC_OPENING world_path replan point={routeIndex} after a turn away from a cylinder tick={tick}"); }
+                                if (tick % 60 == 0) GD.Print($"DISC_OPENING route flight point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) goal=({gx0},{gz0}) {flightNote} want={flightWant ?? "none"} tick={tick}");
+                            }
                             if (facingActor)
                             {
                                 facing++; distance = actorArrival;
@@ -1201,12 +1922,36 @@ public partial class ValidateDiscOpening : Node
                                 }
                                 else if (talk && interaction.Started) want = null; // windows/choices keep their existing input owner
                                 else if (contacts.Contains(routeIndex)) want = null;
+                                // A landing: at rest on the landing place, cross (8008eec4 at sea, 80091364 in flight) until the hull
+                                // goes down; the step ends when the party stands in its Gears beside the parked hull.
+                                else if (worldLandings.Contains(routeIndex) && view == null && stuck <= 1200 && loop.WorldMapView!.State?.WorldMap is { } landMap)
+                                {
+                                    var hull = landMap.Ship;
+                                    if (hull is { State: 2 or 3 or 4 })
+                                    {
+                                        if (++landPresses > 900) throw new InvalidOperationException($"Route point {routeIndex}: cross at the landing place ({me.X >> 16},{me.Z >> 16}) did not land the Yggdrasil (state {hull.State}).");
+                                        want = landPresses % 12 < 4 ? "ui_cancel" : null;
+                                    }
+                                    else if (hull is { State: 1 } && landMap.Gear is { State: 1 })   // the walk-out done: the Gear drives (exit group 1)
+                                    {
+                                        GD.Print($"DISC_OPENING route landed field={field} point={routeIndex} hull=({hull.X >> 12},{hull.Z >> 12}) party=({landMap.X >> 12},{landMap.Z >> 12}) heading={hull.DisembarkHeading:x} tick={tick}");
+                                        routeIndex++; landPresses = 0; learnField = -1; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; want = null;
+                                    }
+                                    else want = null;
+                                }
                                 // Explicit actor goals finish only through their observed interaction (or native scene/menu handoff).
                                 // Position plus repeated Circle is not evidence that an inactive target accepted Talk.
                                 else if (talk && RouteFieldInteraction.AwaitUnobservedTalk(actorTarget, ref arrivedTicks)) want = arrivedTicks % 12 < confirmTicks ? "ui_accept" : null;
                                 else
                                 {
                                     GD.Print($"DISC_OPENING route {(stuck > 1200 ? "gave up" : "reached")} field={field} point={routeIndex} at=({me.X >> 16},{me.Z >> 16}) tick={tick}");
+                                    if (stuck > 1200 && AgainAnchor(route, againAnchors, routeIndex, field) is int again && againCounts.GetValueOrDefault(again) < 8)
+                                    {
+                                        againCounts[again] = againCounts.GetValueOrDefault(again) + 1;
+                                        GD.Print($"DISC_OPENING route again field={field} point={routeIndex} from={again} try={againCounts[again]} tick={tick}");
+                                        routeIndex = again; arrivedTicks = 0; facing = 0; bestDistance = double.MaxValue; stuck = 0; want = null; jumpWant = false;
+                                        goto RouteInputChosen;
+                                    }
                                     if (stuck > 1200) throw new InvalidOperationException($"Route point {routeIndex} in field {field} could not be reached.");
                                     if (view != null && hops.TryGetValue(routeIndex, out int hopHeading))
                                     {
@@ -1222,7 +1967,7 @@ public partial class ValidateDiscOpening : Node
                             else if ((quad >= 0 || boxTalk && navigate) && navQuadGoal == null) { want = null; }
                             else
                             {
-                                want = AimButton(learned, aimDx, aimDz) ?? want;
+                                want = flyingShip != null ? flightWant : AimButton(learned, aimDx, aimDz) ?? want;
                                 if (navigate && view != null && !facingActor &&
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) && !NavJump)
                                 {
@@ -1311,7 +2056,7 @@ public partial class ValidateDiscOpening : Node
                                     !hops.ContainsKey(routeIndex) && !jumps.Contains(routeIndex) &&
                                     (!navigate || !NavJump) &&
                                     ((view.Host.Actor(view.Host.ControlledActor).Material & 0xc000) != 0 ||
-                                        distance > 128 && aimDx * aimDx + aimDz * aimDz > 128 * 128) &&
+                                        dash || distance > 128 && aimDx * aimDx + aimDz * aimDz > 128 * 128) &&
                                     (view.Interpreter.Entities[view.Host.ControlledActor].ObjectFlags & 0xf80) == 0x200)
                                     want += "+ui_cancel";
                                 // A :j point jumps within 130 units, or from as far as 260 once the walk stops closing in (a ledge lip or wall
@@ -1329,7 +2074,15 @@ public partial class ValidateDiscOpening : Node
                 }
                 // A field frame lasts 2 + d6-mode vblanks and reads the pad once (800c2694): a confirm held 4 ticks spans a read
                 // at d6 mode 1 (3 vblanks), where a 2-tick tap in a 12-tick cycle can fall between reads every time.
-                else if (!plannedPad && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                // A held-input step (FIELD:pad / FIELD:heading) the field's own script interrupts by taking control for a
+                // moment (15 .. 14, e.g. a door shaking when the party runs into it) is not a scene to tap through: with no
+                // window up, no blind circle tap is made (a stray circle there starts the touched actor's talk script 2)
+                else if (!plannedPad && want == null && inputWaitPoint != routeIndex && !(endAfterRoute && route.Count > 0 && routeIndex >= route.Count && control) && !(control && routeIndex < route.Count && route[routeIndex].Field == (IsInstanceValid(loop.DiscField) ? loop.DiscField!.FieldId : TitleLoop.WorldMapField))
+                    && !(!window && routeIndex < route.Count && route[routeIndex].X == PadStep && IsInstanceValid(loop.DiscField) && route[routeIndex].Field == loop.DiscField!.FieldId)) { confirmAge++; if (confirmAge % 12 < confirmTicks && (readTicks == 0 || !window || settled >= readTicks)) want = "ui_accept"; }
+                // ... and the step's buttons stay as they were held (not released and pressed again): the step's remaining
+                // ticks resume once control returns, and a release there would give the script's actor a second press edge
+                // (a switch pressed once with pad:accept:4 would start its talk script twice).
+                else if (!plannedPad && want == null && !window && padPoint == routeIndex && routeIndex < route.Count && route[routeIndex].X == PadStep && IsInstanceValid(loop.DiscField) && route[routeIndex].Field == loop.DiscField!.FieldId) want = held;
                 if (want != held) { if (held != null) Press(held, false); if (want != null) Press(want, true); held = want; }
                 if (untilDiscChange == 0 && endAfterRoute && route.Count > 0 && routeIndex >= route.Count)
                 {
@@ -1354,7 +2107,7 @@ public partial class ValidateDiscOpening : Node
         GetTree().Quit(code);
     }
 
-    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, PadStep = int.MaxValue - 5, SpeedStep = int.MaxValue - 6, QuadTarget = int.MinValue + 512;
+    private const int SaveStep = int.MaxValue, PassStep = int.MaxValue - 1, NavStep = int.MaxValue - 2, CameraStep = int.MaxValue - 3, DirectStep = int.MaxValue - 4, PadStep = int.MaxValue - 5, SpeedStep = int.MaxValue - 6, KeysStep = int.MaxValue - 7, GrindStep = int.MaxValue - 8, EtherStep = int.MaxValue - 9, QuadTarget = int.MinValue + 512;
 
     /// <summary>One frame of the run while a macro presses buttons (the title loop at 60 Hz, as the main loop drives it).</summary>
     private async System.Threading.Tasks.Task Step(TitleLoop loop, int frames = 1)
@@ -1382,7 +2135,10 @@ public partial class ValidateDiscOpening : Node
     /// <summary>--auto-equip: at the first field control and at every save, each member wears the best gear the bags hold.</summary>
     private static bool AutoEquip, DumpMerchants;
     private static (int Lo, int Hi)? ScanProgress;
-    private static bool DumpBattle;
+    private static bool DumpBattle, TraceBattles;
+    private static string? BattleWorldOut;
+    private static int _battleWorlds;
+    private BattleTrace? _battleTrace;
 
     /// <summary>--dump-battle: at each battle's start, its formation row, battle event program and every enemy type's AI
     /// programs (turn, 1, reaction, end of turn) as four-byte instructions up to the first end byte (fd / ff).</summary>
@@ -1409,6 +2165,8 @@ public partial class ValidateDiscOpening : Node
             }
     }
     private static readonly List<int> ScanVariables = new();
+    private static readonly List<(int Field, int Actor)> DumpScripts = new();
+    private static readonly List<byte[]> ScanBytes = new();
 
     /// <summary>How a player weighs the Equip screen's shown values when comparing candidates.</summary>
     private static int EquipScore(CharacterDisplayStats shown) =>
@@ -1473,12 +2231,73 @@ public partial class ValidateDiscOpening : Node
     }
 
     /// <summary>
+    /// The main menu's Gear / Equip as a player fits a Gear accessory: the menu button, the cursor up to Gear, confirm (the
+    /// Gear entry starts on the first member with a Gear, on Equip), Page Down to the pilot, confirm on Equip, down to the
+    /// accessory row (rows 1..3 below the weapon), confirm to open the candidates (a blank row first), down to the part,
+    /// confirm; then cancel out to the field.
+    /// </summary>
+    private async System.Threading.Tasks.Task<string> MenuGearEquip(TitleLoop loop, int pilot, int slot, int item)
+    {
+        var menu = loop.MainMenu; bool alreadyOpen = menu.IsOpen; string result = "fitted";
+        if (!alreadyOpen) await Tap(loop, "battle_medium");
+        for (int frame = 0; frame < 120 && !menu.IsOpen; frame++) await Step(loop);
+        if (!menu.IsOpen) return "the menu did not open";
+        for (int frame = 0; frame < 900 && menu.Opening; frame++) await Step(loop);
+        for (int tap = 0; tap < 10 && menu.State.Cursor != (int)MainMenuEntry.Gear; tap++) await Tap(loop, "ui_up");
+        await Tap(loop, "ui_accept");
+        for (int frame = 0; frame < 120 && menu.GearScreen == null; frame++) await Step(loop);
+        if (menu.GearScreen is not { } gear) result = "the Gear entry did not open";
+        else
+        {
+            for (int tap = 0; tap < MainMenuState.PartySlots && gear.Character.Id != pilot; tap++) await Tap(loop, "ui_page_down");
+            for (int tap = 0; tap < GearMenuCatalog.Options && gear.Option != GearOption.Equip; tap++) await Tap(loop, "ui_down");
+            if (gear.Character.Id != pilot) result = $"pilot {pilot} is not listed by the Gear entry";
+            else
+            {
+                await Tap(loop, "ui_accept");
+                for (int frame = 0; frame < 120 && menu.GearEquip == null; frame++) await Step(loop);
+                if (menu.GearEquip is not { } screen) result = "Gear Equip did not open";
+                else
+                {
+                    if (screen.Page != 0) await Tap(loop, "ui_left");
+                    for (int tap = 0; tap < GearEquipRules.Rows && screen.Row != slot + 1; tap++) await Tap(loop, "ui_down");
+                    if (screen.Page != 0 || screen.Row != slot + 1) result = "the accessory row could not be selected";
+                    else if (screen.Equipped(slot + 1) != item)
+                    {
+                        await Tap(loop, "ui_accept");
+                        int index = -1;
+                        if (screen.ListOpen) for (int candidate = 0; candidate < screen.Count; candidate++) if (screen.Candidate(candidate) == item) { index = candidate; break; }
+                        if (index < 0) { result = $"accessory {item} is not a listed candidate"; if (screen.ListOpen) await Tap(loop, "ui_cancel"); }
+                        else
+                        {
+                            for (int tap = 0; tap < 200 && screen.Top + screen.Cursor != index; tap++) await Tap(loop, screen.Top + screen.Cursor < index ? "ui_down" : "ui_up");
+                            await Tap(loop, "ui_accept");
+                        }
+                    }
+                }
+            }
+        }
+        for (int tap = 0; tap < 10 && menu.IsOpen && !alreadyOpen; tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
+        for (int frame = 0; frame < 120 && menu.IsOpen && !alreadyOpen; frame++) await Step(loop);
+        return result;
+    }
+
+    /// <summary>
     /// The main menu's Items as a player uses it on the field: the menu button (pad 0x10), the cursor up to Items, confirm;
     /// on the bag (two cells a row: right +1, down +2) the first stack the screen can use that restores HP, confirm to mark
     /// it and again to use it, confirm on the member (the leader, where targeting starts) until the leader is over 90% or
     /// the stack is gone; then cancel out. Returns what was used.
     /// </summary>
-    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader, int slot = 0)
+    /// <summary>The bag's field-usable HP items (record +6 bit 0x80, +0xa bit 0x8000: what <see cref="MenuHeal"/> picks from).</summary>
+    private static int HpMedicine(TitleLoop loop)
+    {
+        var items = DiscMenuCatalogs.For(loop.Disc).MainMenu.Items; int count = 0;
+        foreach (var stack in loop.Campaign!.Inventory.Categories[ItemsScreenState.Bank])
+            if (stack.Item > 0 && stack.Item < items.Length && stack.Quantity > 0 && (items[stack.Item].Availability & 0x80) != 0 && (items[stack.Item].Flags & 0x8000) != 0) count += stack.Quantity;
+        return count;
+    }
+
+    private async System.Threading.Tasks.Task<string> MenuHeal(TitleLoop loop, CharacterState leader, int slot = 0, bool ether = false)
     {
         var menu = loop.MainMenu; string used = "nothing"; bool alreadyOpen = menu.IsOpen;
         if (!alreadyOpen) await Tap(loop, "battle_medium");
@@ -1492,7 +2311,7 @@ public partial class ValidateDiscOpening : Node
         {
             int target = -1;
             for (int index = 0; index < loop.Campaign!.Inventory.Categories[ItemsScreenState.Bank].Length && target < 0; index++)
-                if (items.Stack(index).Quantity > 0 && items.Usable(index) && (items.Item(index).Flags & 0x8000) != 0) target = index;
+                if (items.Stack(index).Quantity > 0 && items.Usable(index) && (items.Item(index).Flags & (ether ? 0x4000 : 0x8000)) != 0) target = index;
             if (target >= 0)
             {
                 used = items.Item(target).Name;
@@ -1501,7 +2320,7 @@ public partial class ValidateDiscOpening : Node
                 await Tap(loop, "ui_accept"); await Tap(loop, "ui_accept");
                 // Targeting starts on the leader; the pad steps through the party to the member being healed.
                 for (int tap = 0; tap < 6 && items.Targeting && items.Member != slot; tap++) await Tap(loop, tap < 3 ? "ui_down" : "ui_up");
-                for (int tap = 0; tap < 12 && items.Targeting && items.Member == slot && leader.Hp * 10 < leader.MaxHp * 9 && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
+                for (int tap = 0; tap < 12 && items.Targeting && items.Member == slot && (ether ? leader.Ep < leader.MaxEp : leader.Hp * 10 < leader.MaxHp * 9) && items.Stack(target).Quantity > 0; tap++) { await Tap(loop, "ui_accept"); await Step(loop, 20); }
             }
         }
         for (int tap = 0; tap < 10 && menu.IsOpen && (!alreadyOpen || menu.Items != null); tap++) { await Tap(loop, "ui_cancel"); await Step(loop, 10); }
@@ -1732,6 +2551,121 @@ public partial class ValidateDiscOpening : Node
             { NavNote += $" align=({c.X:0},{c.Z:0})"; return (c.X, c.Z); }
             return Wait("no admitted walking segment");
         }
+        // The live walk itself where the one-chord admission refuses: the native ground step (8007bac0 with its probes and
+        // 8007b6c4's wall slide) frame by frame at a walking stride, on the body's layer, its triangle followed by the move's
+        // surface walk (8007d3d4) and refused where the move refuses (80084eb0: the classes or 0x800000). Stairs, ramps and
+        // bends the live walk climbs along their walls are admitted; a slip or steep surface (0x420000, 80082620 pushes the
+        // body back) is not, nor a walk that stops gaining on the point.
+        bool Walked(int from, double fx, double fz, (double X, double Z) to, int? feet = null, int goal = -1)
+        {
+            const int Stride = 4;
+            int l = from >> 16; var t = (short)(from & 0xffff);
+            var walker = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags & ~0x4000000u, Flags4 = body.Flags4, Layer = l };
+            walker.Triangles[l] = t;
+            int px = (int)(fx * 65536), pz = (int)(fz * 65536), py = feet ?? mesh.Layers[l].Height(t, px >> 16, pz >> 16);
+            walker.Position = new(px, py << 16, pz); walker.WalkHeight = (short)py; walker.Material = (int)surface.MaterialOf(l, t);
+            double Left() { double dx = to.X - walker.Position.X / 65536.0, dz = to.Z - walker.Position.Z / 65536.0; return Math.Sqrt(dx * dx + dz * dz); }
+            bool diag = System.Environment.GetEnvironmentVariable("XENO_NAVDIAG") == "1";
+            bool No(string why) { if (diag) GD.Print($"NAVDIAG walked {from >> 16}:{from & 0xffff} -> ({to.X:0},{to.Z:0}) goal={goal & 0xffff} fail {why} at=({walker.Position.X >> 16},{walker.Position.Y >> 16},{walker.Position.Z >> 16}) tri={walker.Triangles[l]}"); return false; }
+            double best = Left(); int limit = (int)(best / Stride * 3) + 16, idle = 0;
+            for (int frame = 0; frame < limit; frame++)
+            {
+                double left = Left();
+                if (goal >= 0 ? (l << 16 | (ushort)walker.Triangles[l]) == goal && left <= 2 * Stride || left < 1 : left <= Stride) return true;
+                int aim = -(short)host.Ratan2((int)((to.Z * 65536 - walker.Position.Z) / 16), (int)((to.X * 65536 - walker.Position.X) / 16)) & 0xfff;
+                double stride = Math.Min(Stride, left);
+                // As a player steers along a wall: the heading at the point, else the nearest of up to 45 degrees either side
+                // whose native step goes on (the walk refuses a step whose probes and slide all meet the wall).
+                Fixed3 step = default; int heading = aim; bool stepped = false;
+                foreach (int turn in new[] { 0, -0x100, 0x100, -0x200, 0x200 })
+                {
+                    heading = (aim + turn) & 0xfff;
+                    step = new Fixed3((int)(Xeno.Battling.BattlingMath.Cos(heading) * stride * 16) & ~0xfff, 0, (int)(-Xeno.Battling.BattlingMath.Sin(heading) * stride * 16) & ~0xfff);
+                    var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+                    walker.Flags0 = walkFlags & ~0x4000000u;
+                    if (surface.Step(walker, ref step, heading, true, host.PartyActorsSuspended, ref edge) == 0 && (step.X != 0 || step.Z != 0)) { stepped = true; break; }
+                }
+                if (!stepped) return No($"step h={aim:x}");
+                walker.Velocity = step;
+                if (surface.LayerSurface(walker, l, host.PartyActorsSuspended, out _, out _, out short next, out _) != 0) return No("surface");
+                uint m = surface.MaterialOf(l, next);
+                if (!Free(l) && ((classes & (m >> 5)) != 0 || (m & 0x800000) != 0)) return No($"material {next}:{m:x}");
+                if ((m & 0x420000) != 0 && !Free(l)) return No($"slope {next}:{m:x}");
+                walker.Position = new(unchecked(walker.Position.X + step.X), walker.WalkHeight << 16, unchecked(walker.Position.Z + step.Z));
+                walker.Triangles[l] = next; walker.Material = (int)m;
+                double now = Left();
+                if (now < best - 0.5) { best = now; idle = 0; } else if (++idle > 12) return No("stalled");
+            }
+            return No("limit");
+        }
+        // A change of layer by walking, as the move chooses it (80084a40..80084e44): the body steps on its own layer toward
+        // the other triangle (8007bac0); every body layer gives its surface under the step (8007d3d4; a layer +4 bits 0..2
+        // free has none, one the walk leaves keeps the layer); the heights sorted from the highest (two bubble passes over
+        // three); a body above its own surface takes the highest surface not above its feet, else keeps its layer; a
+        // step-on triangle (material 4) lifts it one surface; a refused material (classes, 0x800000) refuses the move.
+        // Surfaces of equal height never trade a standing body (feet on its own layer keep it).
+        bool LayerWalked(int from, int to)
+        {
+            const int Stride = 4;
+            int la = from >> 16, lb = to >> 16;
+            var a = Centroid(from); var b = Centroid(to);
+            var walker = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags & ~0x4000000u, Flags4 = body.Flags4, Layer = la };
+            for (int l = 0; l < bodies && l < 4; l++) walker.Triangles[l] = (short)Math.Max(0, mesh.Layers[l].Surface((int)a.X, (int)a.Z, out _));
+            walker.Triangles[la] = (short)(from & 0xffff);
+            int feet = (int)HeightAt(from, a.X, a.Z);
+            walker.Position = new((int)(a.X * 65536), feet << 16, (int)(a.Z * 65536)); walker.WalkHeight = (short)feet;
+            double length = Math.Sqrt((b.X - a.X) * (b.X - a.X) + (b.Z - a.Z) * (b.Z - a.Z));
+            int limit = (int)(length / Stride) + 8;
+            Span<int> top = stackalloc int[4], order = stackalloc int[4];
+            var found = new short[4];
+            for (int frame = 0; frame < limit; frame++)
+            {
+                double dx = b.X - walker.Position.X / 65536.0, dz = b.Z - walker.Position.Z / 65536.0, left = Math.Sqrt(dx * dx + dz * dz);
+                int aim = -(short)host.Ratan2((int)(dz * 4096), (int)(dx * 4096)) & 0xfff;
+                double stride = Math.Max(1, Math.Min(Stride, left));
+                Fixed3 step = default; bool stepped = false;
+                foreach (int turn in new[] { 0, -0x100, 0x100 })
+                {
+                    int heading = (aim + turn) & 0xfff;
+                    step = new Fixed3((int)(Xeno.Battling.BattlingMath.Cos(heading) * stride * 16) & ~0xfff, 0, (int)(-Xeno.Battling.BattlingMath.Sin(heading) * stride * 16) & ~0xfff);
+                    var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+                    walker.Layer = la; walker.Flags0 = walkFlags & ~0x4000000u;
+                    if (surface.Step(walker, ref step, heading, true, host.PartyActorsSuspended, ref edge) == 0 && (step.X != 0 || step.Z != 0)) { stepped = true; break; }
+                }
+                if (!stepped) return false;
+                walker.Velocity = step;
+                int scanned = 0;
+                for (int l = 0; l < 4; l++) { top[l] = 0x7fffffff; order[l] = l; }
+                for (; scanned < bodies && scanned < 4; scanned++)
+                {
+                    if (surface.LayerSurface(walker, scanned, host.PartyActorsSuspended, out int t, out _, out short tri, out _) != 0) break;
+                    top[scanned] = t; found[scanned] = tri;
+                }
+                for (int l = 0; l < 3; l++) if ((body.Flags4 & (1u << l)) != 0) top[l] = 0x7fffffff;
+                int layer = la;
+                if (scanned == bodies)
+                {
+                    int own = top[la];
+                    for (int pass = 0; pass < 2; pass++)
+                        for (int i = 0; i < 2; i++)
+                            if (top[i + 1] < top[i]) { (top[i], top[i + 1]) = (top[i + 1], top[i]); (order[i], order[i + 1]) = (order[i + 1], order[i]); }
+                    int s0 = 0;
+                    if (feet < own) { while (s0 < bodies && top[s0] < feet) s0++; if (s0 < bodies) layer = order[s0]; }
+                    else while (s0 < bodies && order[s0] != layer) s0++;
+                    for (int l = 0; l < bodies && l < 4; l++) walker.Triangles[l] = found[l];
+                    uint stand = surface.MaterialOf(layer, walker.Triangles[layer]);
+                    if (!Free(layer) && (stand & 4) != 0 && s0 != 0 && s0 <= bodies) { layer = order[s0 - 1]; stand = surface.MaterialOf(layer, walker.Triangles[layer]); }
+                    if (!Free(layer) && ((classes & (stand >> 5)) != 0 || (stand & 0x800000) != 0)) return false;
+                    for (int i = 0; i < 3; i++) if (order[i] == layer && top[i] != 0x7fffffff) feet = top[i];
+                }
+                walker.Position = new(unchecked(walker.Position.X + step.X), feet << 16, unchecked(walker.Position.Z + step.Z));
+                walker.WalkHeight = (short)feet;
+                if (layer == lb) return true;
+                la = layer; walker.Layer = la;
+            }
+            return false;
+        }
+        bool walkEdges = false;
         bool Blocked(int node)
         {
             // Native Commit masks movement-class layers even when their material checks are free.
@@ -1786,6 +2720,8 @@ public partial class ValidateDiscOpening : Node
                 int? feet = from == actorStart ? me.Y >> 16 : null;
                 var end = ((double)(int)b.X, (double)(int)b.Z);
                 if (Crossing(from, fx, fz, end, feet)) return 0;
+                // The last pass: the live walk (native step with its wall slide, frame by frame) carries the body across.
+                if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
                 // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
                 // reject their shared doorway: keep the turn only when both native-probed legs admit it.
                 if (!recoverPortals || !SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) return -1;
@@ -1799,7 +2735,9 @@ public partial class ValidateDiscOpening : Node
                 return 0;
             }
             double rise = Centroid(from).Y - Centroid(to).Y;
-            return rise <= 2 || (Word(from) & 4) != 0 ? 0 : -1;
+            if (rise > 2 && (Word(from) & 4) == 0) return -1;
+            // The move takes the other layer only by its own choice (80084a40): the walk must carry the body there.
+            return LayerWalked(from, to) ? 0 : -1;
         }
         IEnumerable<int> Next(int node)
         {
@@ -1809,7 +2747,7 @@ public partial class ValidateDiscOpening : Node
         }
         var cost = new Dictionary<int, double> { [start] = 0 }; var from = new Dictionary<int, int>(); var open = new PriorityQueue<int, double>();
         int reached = -1;
-        for (int pass = 0; pass < 2; pass++)
+        for (int pass = 0; pass < 3; pass++)
         {
             open.Enqueue(start, 0);
             while (open.TryDequeue(out int node, out _))
@@ -1837,13 +2775,12 @@ public partial class ValidateDiscOpening : Node
             if (reached >= 0 || quadGoals != null && RouteFieldTrigger.ReachableFallback(quadGoals, cost) >= 0) break;
             // Preserve a route already admitted by the direct graph. Shared portals repair a disconnected goal;
             // they must not replace a known route with a shorter boundary-sensitive turn.
-            if (pass == 0)
-            {
-                recoverPortals = true;
-                cost.Clear(); cost[start] = 0; from.Clear(); open.Clear();
-            }
+            if (pass == 0) recoverPortals = true;
+            // Then the live walk admits what the one-chord probes refuse (stairs, ramps, walls the walk slides along).
+            if (pass == 1) walkEdges = true;
+            if (pass < 2) { cost.Clear(); cost[start] = 0; from.Clear(); open.Clear(); portalEdges.Clear(); }
         }
-        NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
+        NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x}{(walkEdges ? " walk-pass" : "")} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
         if (quadGoals != null)
         {
             if (reached < 0)
@@ -1948,11 +2885,27 @@ public partial class ValidateDiscOpening : Node
             double ox = -dz / length * 12, oz = dx / length * 12;
             return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
         }
-        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
-        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        // At a point already (a stair or ramp's foot, where the one-chord probes admit nothing farther), the live walk
+        // reaches on toward a farther point along its walls.
+        (double X, double Z)? WalkedAhead(int chosen)
+        {
+            double cx = points[chosen].X - x, cz = points[chosen].Z - z;
+            if (cx * cx + cz * cz > 64) return null;
+            for (int k = points.Count - 1; k > chosen; k--)
+                if (Walked(actorStart, x, z, points[k], me.Y >> 16)) { _navPortal = null; NavNote += $" walked-ahead={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+            return null;
+        }
+        for (int k = points.Count - 1; k >= 0; k--) if (Clear(points[k])) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = points.Count - 1; k >= 0; k--) if (Line(x, z, points[k])) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
         if (Crossing(actorStart, x, z, (into.X, into.Z), me.Y >> 16))
         { NavNote += $" centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
+        // The live walk reaches a next point along its walls (a stair or ramp the probes refuse as one chord).
+        for (int k = points.Count - 1; k >= 0; k--)
+            if (Walked(actorStart, x, z, points[k], me.Y >> 16))
+            { NavNote += $" walked={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        if (path.Count > 1 && Walked(actorStart, x, z, (into.X, into.Z), me.Y >> 16, path[1]))
+        { NavNote += $" walked-centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
         return AlignOrWait();
     }
 
@@ -2097,6 +3050,17 @@ public partial class ValidateDiscOpening : Node
         return selected;
     }
 
+    /// <summary>FIELD:pad:...:aN:pc:HHHH watches, by route step (one run per process).</summary>
+    private static readonly Dictionary<int, (int Actor, int Pc)> padPc = new();
+    private static int _pcWatchStep = -1; private static bool _pcWatchAway;
+    /// <summary>The pc watch fires on arrival: true the first tick the address is reached after the step saw it elsewhere.</summary>
+    private static bool PcArrived(bool at, int step)
+    {
+        if (_pcWatchStep != step) { _pcWatchStep = step; _pcWatchAway = false; }
+        if (!at) { _pcWatchAway = true; return false; }
+        return _pcWatchAway;
+    }
+
     internal static string? AimButton(IReadOnlyDictionary<string, (double X, double Z)> ways, double aimX, double aimZ)
     {
         string? selected = null; double best = double.MinValue;
@@ -2216,6 +3180,14 @@ public partial class ValidateDiscOpening : Node
     }
     // END PURE UNREACHABLE FOOT POLICY
 
+    /// <summary>The latest FIELD:X:Z:again point at or before <paramref name="index"/> with only points of
+    /// <paramref name="field"/> from it to <paramref name="index"/>; null without one.</summary>
+    internal static int? AgainAnchor(List<(int Field, int X, int Z, bool Talk)> route, HashSet<int> anchors, int index, int field)
+    {
+        for (int i = index; i >= 0 && i < route.Count && route[i].Field == field; i--) if (anchors.Contains(i)) return i;
+        return null;
+    }
+
     // BEGIN PURE POINT TOLERANCE POLICY
     internal static int? ParsePointTolerance(string[] parts,bool coordinate)
     {
@@ -2264,7 +3236,7 @@ public partial class ValidateDiscOpening : Node
                 bool actorCanAttack=actor.Filled && actor.Hp>0 && (actor.Status7c&0xc002)==0;
                 bool ready=UnreachableFootPolicy.Ready(encounter.PlayerCanAct,actor.Mounted,state.Controls.Ready,
                     state.Selection.Stage==Xeno.Combat.BattleSelectionStage.Idle,state.FormationCommitted,actorCanAttack,visible) && UnreachableFootPolicy.RingPage(state.Controls.Menu);
-                bool retreat=ready && UnreachableFootPolicy.Outnumbered(visible,livingParty,(actor.CommandTable&0x80)==0);
+                bool retreat=ready && !RouteBattlePlayer.Grinding && UnreachableFootPolicy.Outnumbered(visible,livingParty,(actor.CommandTable&0x80)==0);
                 if(!retreat)
                 {
                     // Preserve normal healing/revival/Ether decisions. Replace only its exact impossible Approach input.

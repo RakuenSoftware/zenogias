@@ -15,8 +15,13 @@ public sealed partial class RouteBattlePlayer
         private int _frames;
         private readonly int _enginePilot,_targetEngine,_armorPilot,_targetArmor,_framePilot,_targetFrame;
         private bool _engineDone,_armorDone,_frameDone;
-        public GearShopPlayer(int pilotId=-1,int targetEngineId=0,int armorPilot=-1,int targetArmor=0,int framePilot=-1,int targetFrame=0)
+        private readonly (int Item,int Target)[] _accessories;
+        /// <param name="accessories">Gear accessories (bank 4, ids 1..149) a player buys on Buy / Parts up to a stock target, at
+        /// a merchant that lists them; a merchant without them is passed over.</param>
+        public GearShopPlayer(int pilotId=-1,int targetEngineId=0,int armorPilot=-1,int targetArmor=0,int framePilot=-1,int targetFrame=0,(int Item,int Target)[]? accessories=null)
         {
+            _accessories=accessories??[];
+            foreach(var (item,target) in _accessories)if(item is <1 or >=150 || target is <1 or >99)throw new ArgumentOutOfRangeException(nameof(accessories));
             if(pilotId < -1 || pilotId>=11 || pilotId>=0 && (targetEngineId<=0 || targetEngineId>=150))throw new ArgumentOutOfRangeException(nameof(targetEngineId));
             if(armorPilot < -1 || armorPilot>=11 || armorPilot>=0 && (targetArmor<=0 || targetArmor>=150))throw new ArgumentOutOfRangeException(nameof(targetArmor));
             if(framePilot < -1 || framePilot>=11 || framePilot>=0 && (targetFrame<=0 || targetFrame>=180))throw new ArgumentOutOfRangeException(nameof(targetFrame));
@@ -68,6 +73,59 @@ public sealed partial class RouteBattlePlayer
             return state.Option==(int)kind?"ui_accept":"ui_up";
         }
 
+        /// <summary>The next accessory this merchant lists that the bank holds fewer of than its target, or 0.</summary>
+        private int WantedAccessory(GearShopState state)
+        {
+            foreach(var (item,target) in _accessories)
+                if(state.Stored(GearPartKind.Accessory,item)<target && state.Merchant.Stock.ToArray().Any(e=>e.Kind==GearPartKind.Accessory && e.Item==item))return item;
+            return 0;
+        }
+
+        /// <summary>
+        /// Buy / Parts as a player buys a Gear accessory: Buy on the first screen (801cde2c), Parts (option 0), down the list to
+        /// the part, Right once per piece while the bank and the chosen pieces stay below the target and the row is bright
+        /// (801d4e44: the gold left covers its price), confirm, then Yes on "Total ... Is that okay?" (8fh). Null when nothing
+        /// is to be bought here (the service continues).
+        /// </summary>
+        private string? BuyAccessory(GearShopState state)
+        {
+            int item=WantedAccessory(state);
+            if(item==0)
+            {
+                // A finished purchase leaves Buy's options open: back to the first screen for the service.
+                if(_buying && state.List==null && state.Question==null){if(state.Options)return "ui_cancel";_buying=false;}
+                return null;
+            }
+            int target=Array.Find(_accessories,plan=>plan.Item==item).Target;
+            if(state.Question is { } question)
+            {
+                if(question.Answer!=GearShopAnswer.Purchase || !question.Cursor){Decision=$"Gear accessory purchase encountered an unexpected question {question.Answer}.";return null;}
+                return question.Yes?"ui_accept":"ui_left";
+            }
+            if(state.Sale!=null){Decision="Gear accessory purchase encountered a sale list.";return null;}
+            if(state.List is { } list)
+            {
+                if(list.Tune || list.Kind!=(int)GearPartKind.Accessory){Decision="Gear accessory purchase encountered another list.";return null;}
+                int row=Array.IndexOf(list.Items,item);if(row<0){Decision=$"Gear accessory {item} is absent from the displayed list.";return null;}
+                int index=list.Scroll+list.Cursor;
+                if(index!=row)return row>index?"ui_down":"ui_up";
+                if(list.Chosen[row]+state.Stored(GearPartKind.Accessory,item)<target)
+                {
+                    if(state.RowBright(row))return "ui_right";
+                    if(list.Cost==0){Decision=$"Gear accessory {item} ({state.Name(GearPartKind.Accessory,item)}) costs {state.Price(GearPartKind.Accessory,item)}, gold={state.Campaign!.Gold}: unaffordable.";return null;}
+                }
+                return "ui_accept";
+            }
+            _buying=true;
+            if(!state.Options)return state.Selection==2?"ui_accept":"ui_up";
+            if(state.Selection!=2)return "ui_cancel";
+            return state.Option==0?"ui_accept":"ui_up";
+        }
+        private bool _buying;
+        /// <summary>--gear-upgrades=KIND:PILOT:ITEM[,...] (KIND e engine, a armor, f frame).</summary>
+        public static readonly List<(GearPartKind Kind,int Pilot,int Item)> ExtraUpgrades=[];
+        private readonly HashSet<int> _extraDone=[];
+
         public string? Step(GearShopState state, bool opening)
         {
             if (!state.IsOpen || opening || Decision != "" || _frames++ % 4 != 0) return null;
@@ -87,6 +145,17 @@ public sealed partial class RouteBattlePlayer
                 if(state.Campaign!.Roster.TryGet(_framePilot,out var planned) && planned.Gear.FrameId==_targetFrame && state.Question==null)_frameDone=true;
                 else return Upgrade(state,GearPartKind.Frame,_framePilot,_targetFrame);
             }
+            // --gear-upgrades: further planned parts, in order, after the single engine / armor / frame plans.
+            for(int plan=0;plan<ExtraUpgrades.Count;plan++)
+            {
+                if(_extraDone.Contains(plan))continue;
+                var (kind,plannedPilot,item)=ExtraUpgrades[plan];
+                if(state.Campaign!.Roster.TryGet(plannedPilot,out var owner) && state.Question==null &&
+                   (kind==GearPartKind.Engine?owner.Gear.EngineId:kind==GearPartKind.Frame?owner.Gear.FrameId:owner.Gear.ArmourId)==item){_extraDone.Add(plan);continue;}
+                return Upgrade(state,kind,plannedPilot,item);
+            }
+            if(BuyAccessory(state) is { } bought)return bought;
+            if(Decision!="")return null;
             if (state.Question is { } question)
             {
                 switch (question.Answer)
