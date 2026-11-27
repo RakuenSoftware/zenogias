@@ -1,4 +1,4 @@
-# Disc 1 route: status and hand-off for disc 2
+# Project Zenogias: disc 1 route status and hand-off for disc 2
 
 The route driver (`tests/validate_disc_opening.tscn`, `tests/ValidateDiscOpening.cs` and the `tests/Route*.cs` players)
 has played disc 1 from New Game to the disc change (story progress 249, field 612) on the installed discs, using normal

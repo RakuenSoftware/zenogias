@@ -3,7 +3,7 @@
 #
 #   packaging/export_linux.sh [--validation] [--out DIR]
 #
-# Output (local, ignored by git): build/export/linux/ with Xeno.x86_64 (the official release template), Xeno.pck,
+# Output (local, ignored by git): build/export/linux/ with ProjectZenogias.x86_64 (the official release template), ProjectZenogias.pck,
 # data_Xeno_linuxbsd_x86_64/ (self-contained .NET, ReadyToRun) and BUILD_INFO.txt. --validation also builds
 # build/export/linux-validation/: the same files plus the test scenes, run by packaging/check_export_linux.sh.
 #
@@ -97,17 +97,17 @@ run_editor() {
 dotnet build "$PROJECT/Xeno.csproj" -nologo -v q 2>&1 | tail -3
 # Import first (a fresh checkout has no .godot/imported), then export. The editor exits non-zero on a failed export.
 run_editor --import 2>&1 | tee "$ROOT/build/export/import.log" | grep -E "ERROR|error" | head -20 || true
-run_editor --export-release "Linux" "$OUT/Xeno.x86_64" 2>&1 | tee "$ROOT/build/export/export.log" | tail -5
-[ -x "$OUT/Xeno.x86_64" ] && [ -f "$OUT/Xeno.pck" ] && [ -d "$OUT/data_Xeno_linuxbsd_x86_64" ] || fail "export incomplete; see $ROOT/build/export/export.log"
+run_editor --export-release "Linux" "$OUT/ProjectZenogias.x86_64" 2>&1 | tee "$ROOT/build/export/export.log" | tail -5
+[ -x "$OUT/ProjectZenogias.x86_64" ] && [ -f "$OUT/ProjectZenogias.pck" ] && [ -d "$OUT/data_Xeno_linuxbsd_x86_64" ] || fail "export incomplete; see $ROOT/build/export/export.log"
 if [ "$VALIDATION" = 1 ]; then
   # The validation build: the same executable, .NET data and native library (hard links), with the validation pack (the
-  # shipped resources plus tests/) as its Xeno.pck. A release template takes no scene argument and no --main-pack, so
+  # shipped resources plus tests/) as its ProjectZenogias.pck. A release template takes no scene argument and no --main-pack, so
   # override.cfg next to the executable makes the boot validator the main scene; it launches the game's main scene
   # itself (--launch-scene=res://scenes/startup.tscn).
   VOUT=$OUT-validation; rm -rf "$VOUT"; mkdir -p "$VOUT"
-  run_editor --export-pack "Linux validation" "$VOUT/Xeno.pck" 2>&1 | tee "$ROOT/build/export/export-validation.log" | tail -5
-  [ -f "$VOUT/Xeno.pck" ] || fail "validation pack export failed; see $ROOT/build/export/export-validation.log"
-  cp -al "$OUT/Xeno.x86_64" "$OUT/data_Xeno_linuxbsd_x86_64" "$VOUT/"
+  run_editor --export-pack "Linux validation" "$VOUT/ProjectZenogias.pck" 2>&1 | tee "$ROOT/build/export/export-validation.log" | tail -5
+  [ -f "$VOUT/ProjectZenogias.pck" ] || fail "validation pack export failed; see $ROOT/build/export/export-validation.log"
+  cp -al "$OUT/ProjectZenogias.x86_64" "$OUT/data_Xeno_linuxbsd_x86_64" "$VOUT/"
   for lib in "$OUT"/*.so; do [ -e "$lib" ] && cp -al "$lib" "$VOUT/"; done
   printf '[application]\nrun/main_scene="res://tests/validate_disc_title.tscn"\n' > "$VOUT/override.cfg"
 fi
