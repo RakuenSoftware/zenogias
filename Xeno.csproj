@@ -6,6 +6,9 @@
     <Nullable>enable</Nullable>
     <RootNamespace>Xeno</RootNamespace>
     <AssemblyName>Xeno</AssemblyName>
+    <!-- The engine is the vendored binary SDK from wol-engine-release (packaging/vendor_engine.py), never its source. -->
+    <WolEngineSdkRoot>$(MSBuildProjectDirectory)/addons/wol_engine/platforms/$(WolEngineTarget)</WolEngineSdkRoot>
+    <GodotApiConfiguration Condition="'$(Configuration)' == 'Release'">Release</GodotApiConfiguration>
   </PropertyGroup>
   <!-- The exported release (packaging/export_linux.sh): precompiled (ReadyToRun) so the launch does not wait on the JIT.
        XenoReadyToRun=false turns it off for comparison. -->
@@ -17,14 +20,9 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);build/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs;addons/wol_engine/core/**/*.cs" />
-    <!-- The engine's portable owners (installation contracts) are their own assembly, as in the engine's project. -->
-    <ProjectReference Include="addons/wol_engine/core/WolEngine.Core.csproj" />
-    <!-- The engine's vertex light contract, run in this project by tests/validate_vertex_light.tscn. -->
-    <Compile Include="addons/wol_engine/scripts/VertexLightContracts.cs" />
-    <Compile Include="addons/wol_engine/scripts/ScreenPolygonContracts.cs" />
-    <Compile Include="addons/wol_engine/scripts/OrderingTableContracts.cs" />
+    <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs" />
     <Using Include="System.Collections.Generic" />
   </ItemGroup>
-  <Import Project="addons/wol_engine/GodotApi.props" />
+  <Import Project="$(WolEngineSdkRoot)/WolEngine.props" />
+  <Import Project="$(WolEngineSdkRoot)/GodotApi.props" />
 </Project>

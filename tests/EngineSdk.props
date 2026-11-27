@@ -1,0 +1,19 @@
+<Project>
+  <!-- The Godot-free test consoles use the engine as the vendored binary SDK (Directory.Build.props): its managed engine,
+       the Godot API it is built against, and its portable core. No engine source is compiled into them. -->
+  <PropertyGroup>
+    <WolEngineSdkConfiguration Condition="'$(Configuration)' == 'Debug'">Debug</WolEngineSdkConfiguration>
+    <WolEngineSdkConfiguration Condition="'$(Configuration)' != 'Debug'">Release</WolEngineSdkConfiguration>
+  </PropertyGroup>
+  <ItemGroup>
+    <Reference Include="WolEngine">
+      <HintPath>$(WolEngineSdkPlatform)/managed/$(WolEngineSdkConfiguration)/WolEngine.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+    <Reference Include="GodotSharp">
+      <HintPath>$(WolEngineSdkPlatform)/.dependencies/godot-api/api/$(WolEngineSdkConfiguration)/GodotSharp.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
+  </ItemGroup>
+  <Import Project="$(WolEngineCoreRoot)/WolEngine.Core.props" />
+</Project>

@@ -8,10 +8,10 @@
     <BaseOutputPath>../../.cache/decoders/bin/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/core/Install/ContentPack.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />
     <Compile Include="*.cs" />
   </ItemGroup>
+  <Import Project="../EngineSdk.props" />
 </Project>

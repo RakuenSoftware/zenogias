@@ -8,13 +8,9 @@
     <BaseOutputPath>../../.cache/domain-contracts/bin/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/runtime/combat/CommandExecutor*.cs" />
-    <Compile Include="../../addons/wol_engine/runtime/combat/CommandSequence.cs" />
-    <Compile Include="../../addons/wol_engine/runtime/party/Roster.cs" />
     <Compile Include="../../runtime/XenoWorld*.cs" />
     <Compile Include="../../runtime/ScriptVariables.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
-    <Compile Include="../../addons/wol_engine/core/Install/ContentPack.cs" />
     <Compile Include="TextReplacementContracts.cs" />
     <Compile Include="TextPackContracts.cs" />
     <Compile Include="../../runtime/field/*.cs" />
@@ -95,9 +91,6 @@
     <Compile Include="BattlingDrawContracts.cs" />
     <Compile Include="BattlingScriptContracts.cs" />
     <Compile Include="../../runtime/BattleCinematicState.cs" />
-    <Compile Include="../../addons/wol_engine/runtime/world/ActorPhysicsState.cs" />
-    <Compile Include="../../addons/wol_engine/runtime/world/ActorJumpState.cs" />
-    <Compile Include="../../addons/wol_engine/runtime/flow/*.cs" />
     <Compile Include="../../runtime/InventoryState.cs" />
     <Compile Include="../../runtime/ShopState.cs" />
     <Compile Include="../../runtime/GearEquipmentCatalog.cs" />
@@ -253,4 +246,5 @@
     <Compile Include="../../runtime/XenoSaveRecord.cs" />
     <Compile Include="../../runtime/XenoMemoryCardSave.cs" />
   </ItemGroup>
+  <Import Project="../EngineSdk.props" />
 </Project>

@@ -11,10 +11,10 @@ AGENTS.md requires.
 
 ## Running it
 
-Runs go on the test container, headless (see docs/BOOT_RUNTIME.md for the engine build):
+Runs go on the test container, headless, with the vendored SDK's editor (see docs/BOOT_RUNTIME.md):
 
 ```
-Godot --headless --audio-driver Dummy --path . res://tests/validate_disc_opening.tscn -- \
+.cache/engine-editor/linux-x64/Godot_v4.7.2-stable_mono_linux.x86_64 --headless --audio-driver Dummy --path . res://tests/validate_disc_opening.tscn -- \
   --disc-root=INSTALL --save-dir=SAVES --save-slot=15 --ticks=700000 --end-after-route \
   --continue=15 --resume-save=N --until-disc-change=2 \
   --battles --cautious-battles --escape-all --escape-all-gear --escape-share=0.3 --auto-equip \
