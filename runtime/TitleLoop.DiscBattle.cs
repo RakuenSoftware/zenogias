@@ -50,16 +50,22 @@ public partial class TitleLoop
     /// steps the routine while the disc loads the battle and waits for both (800b7bd0): the battle starts once the scene
     /// is ready and the routine has run its frames. A headless run has no frame and changes scene at once.</summary>
     private BattleEntryOverlay? _discBattleEntry;
+    /// <summary>Diagnostics: the campaign as each battle is entered, before the entry's own state is set up.</summary>
+    public Action<XenoWorld, BattleHandoff>? DiscBattleEntering;
     private async Task EnterDiscBattle(BattleHandoff request, SceneManager.SceneChangeMode mode)
     {
         try
         {
+            // The entry's logic side runs headless or drawn alike: the standard routine's pieces (800b7424) and their
+            // rand() before the battle's own start (the loader reads them past a short bank).
+            if (Campaign is { } entering) { DiscBattleEntering?.Invoke(entering, request); Xeno.Combat.BattleEntryCapture.Begin(entering, Disc, request.Entry); }
+            var pieces = Campaign?.EntryCapture;
             if (DisplayServer.GetName() != "headless" && Campaign is { } campaign)
             {
                 await ToSignal(RenderingServer.Singleton, RenderingServer.SignalName.FramePostDraw);
                 if (DiscBattleRequest != request || Failure != "") return;
                 using var image = ViewportCapture.Take(GetViewport());
-                _discBattleEntry = new BattleEntryOverlay(new BattleEntryTransition(request.Entry, campaign.NextRandom), ImageTexture.CreateFromImage(image));
+                _discBattleEntry = new BattleEntryOverlay(new BattleEntryTransition(request.Entry, pieces), ImageTexture.CreateFromImage(image));
                 _discBattleEntry.Completed += DiscBattleEntryCompleted; AddChild(_discBattleEntry);
             }
             await _scenes.ChangeScene("res://scenes/field/disc_battle.tscn", 0, mode: mode);

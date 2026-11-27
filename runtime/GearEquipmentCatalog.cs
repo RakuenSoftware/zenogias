@@ -51,6 +51,12 @@ public sealed partial class GearEquipmentCatalog
         gear.WeaponId=source.Weapon;gear.PrimaryWeaponId=source.PrimaryWeapon;gear.SecondaryWeaponId=source.SecondaryWeapon;gear.TertiaryWeaponId=source.TertiaryWeapon;
         gear.WeightCapacity=source.WeightCapacity;for(int slot=0;slot<3;slot++)gear.Accessories[slot]=source.Accessories[slot];
     }
+    /// <summary>
+    /// The Gear shop's recalculation 801d6150 (frame 801d61b8, engine 801d62a4, armour 801d6250, accessories 801d6334, weapons
+    /// 801d6738). Its accessory routine zeroes the Ether amplifier +54h (801d6428) and never adds the accessories' byte +1bh
+    /// (only the main menu's 801e44d8 does, <see cref="RecalculateMenu"/>), so every caller must be one of retail's: the list
+    /// entry 801d4a4c, the Tune-up return 801d5800 and the part preview 801d3870 / 801d3a0c.
+    /// </summary>
     public void Recalculate(CharacterState pilot)
     {
         var gear=pilot.Gear;InitializeEquipment(gear);

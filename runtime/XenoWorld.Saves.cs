@@ -411,7 +411,11 @@ public sealed partial class GearState
         Status82=source.TryGetProperty(nameof(Status82),out var status82)?status82.GetInt32():0;
         Status84=source.TryGetProperty(nameof(Status84),out var status84)?status84.GetInt32():0;
         Status86=source.TryGetProperty(nameof(Status86),out var status86)?status86.GetInt32():0;
-        if (Hp<0 || MaxHp<0 || Hp>MaxHp || Fuel<0 || MaxFuel<0 || Fuel>MaxFuel) throw new ArgumentException("The saved Gear has invalid resources.");
+        // Retail leaves HP (and fuel) above the maximum: New Game's Gear record 14 holds HP 99999 (kernel directory 16 file 1
+        // +0x978 + 14 * 0xa4 + 0x60), and the card load 801e4d10 sets MaxHP from the frame (801e41c0: 20000) and then stores
+        // the card's HP back (801e4ebc..801e4ef4), so a loaded campaign holds 99999 of 20000 (record 9: 14800 of 14000).
+        // A save of that campaign must read back; only negatives are refused.
+        if (Hp<0 || MaxHp<0 || Fuel<0 || MaxFuel<0) throw new ArgumentException("The saved Gear has invalid resources.");
     }
 }
 

@@ -85,39 +85,26 @@ public partial class TitleLoop
     }
     public string SavePromptText => _savePrompt?.DialogText ?? "";
     public bool SavePromptOpen => _savePrompt!=null;
-    private AcceptDialog? _discChange;
-    /// <summary>The drive check's required disc (801c8694); zero when the installed disc already satisfies it.</summary>
-    public int RequiredDisc { get; private set; }
-    public bool DiscChangeOpen => _discChange != null;
+    /// <summary>Disc switches made by the drive check since start (each one a seamless change of installed copy).</summary>
+    public int DiscSwitches { get; private set; }
 
-    /// <summary>801c8694 checks parameter+1 against 80028530. The installed copies replace physical insertion;
-    /// confirming the original INSERT DISC message selects that copy before the caller resumes.</summary>
+    /// <summary>801c8694 checks parameter+1 against 80028530 and, when another disc is needed, shows INSERT DISC until
+    /// the player swaps the CD. Both discs are installed together (<see cref="Xeno.Disc.XenoDiscSet.Open"/> requires
+    /// both), so the required copy is always present: Xeno switches to it at once instead of waiting on a swap, and the
+    /// caller resumes in the same frame as when the disc already matched.</summary>
     private void RequireDisc(int required, Action selected)
     {
-        if (required == DiscNumber) { selected(); return; }
-        var discs = DiscFieldView.Discs(DiscRoot);
-        var inserted = discs.Disc(required); // Reject an unavailable disc before suspending its caller.
-        if (_discChange != null) throw new InvalidOperationException("A disc insertion is already pending.");
-        bool treeWasPaused = GetTree().Paused;
-        RequiredDisc = required; Paused = true; GetTree().Paused = true;
-        var dialog = new AcceptDialog { Title = "", DialogText = DiscMenuCatalogs.For(Disc).InsertDisc[required - 1], ProcessMode = ProcessModeEnum.Always, Exclusive = true };
-        dialog.GetOkButton().Text = "Continue";
-        _discChange = dialog; AddChild(dialog);
-        dialog.Confirmed += () =>
+        if (required != DiscNumber)
         {
-            if (_discChange != dialog) return;
+            var inserted = DiscFieldView.Discs(DiscRoot).Disc(required);
+            int previous = DiscNumber;
             DiscNumber = inserted.DiscNumber;
             // The CD swap replaces the executable's directory table; the old field's script remains loaded until it exits.
             if (IsInstanceValid(DiscField) && DiscField!.Host != null) DiscField.Host.Directories = inserted.Directories;
-            _discChange = null; RequiredDisc = 0; dialog.QueueFree();
-            GetTree().Paused = treeWasPaused; Paused = _discMenuOwner != null;
-            GD.Print($"DISC_MENUS disc_selected disc={DiscNumber}");
-            selected();
-        };
-        // The original waits for the required disc, rather than cancelling the field/load request.
-        dialog.Canceled += () => dialog.PopupCentered();
-        dialog.PopupCentered(); dialog.GetOkButton().GrabFocus();
-        GD.Print($"DISC_MENUS disc_required current={DiscNumber} required={required} text=\"{dialog.DialogText.Replace('\n', ' ')}\"");
+            DiscSwitches++;
+            GD.Print($"DISC_MENUS disc_selected disc={DiscNumber} previous={previous} seamless=1");
+        }
+        selected();
     }
     private void CloseSavePrompt()
     {

@@ -40,7 +40,7 @@ public partial class XenogearsAssets
             int number = frame.Number;
             live.Bind($"{name}.{key}", texture, reads, () => Pixels(picture(bank.Frame(number, sheet, variant)), scaling), Image.Format.Rgba8, false);
         }
-        // Every picture is enlarged on the worker pool (pure texels); the main thread makes the textures.
+        // Every picture is enlarged on the worker pool (pure texels); the calling (main) thread makes the textures.
         var pictures = new List<(string Key, RgbaImage Picture, SpriteFrame Frame, Func<SpriteFrame, RgbaImage>? Live)>();
         foreach (var (number, frame) in built.Frames) pictures.Add((number.ToString(), frame.Image, frame, static composed => composed.Image));
         foreach (var (number, layers) in built.Layers)
@@ -50,19 +50,20 @@ public partial class XenogearsAssets
                 if (number != 0 && presentation?.Layering is { } layering) { int mask = layering.Layers[index].SubgroupMask; redraw = composed => composed.Layer(mask); }
                 pictures.Add(($"{number}.layer.{index}", layers[index], redraw == null ? null! : built.Frames[number], redraw));
             }
-        // Textures are made on the workers too (Godot's rendering server takes texture creation from any thread, as its
-        // threaded resource loading does); the drawings are bound in order on the main thread.
-        var textures = new ImageTexture[pictures.Count];
+        // Only the enlargement runs on the workers (plain byte arrays, no Godot object); every Image and ImageTexture is made
+        // here on the calling (main) thread, in order, and bound in order.
+        var scaled = new (byte[] Rgba, int Width, int Height)[pictures.Count];
         System.Threading.Tasks.Parallel.For(0, pictures.Count, index =>
         {
             var picture = pictures[index].Picture;
             byte[] rgba = scaling.ApplyRgba(picture.Pixels, picture.Width, picture.Height, out int width, out int height);
-            using var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba);
-            textures[index] = ImageTexture.CreateFromImage(image);
+            scaled[index] = (rgba, width, height);
         });
         for (int index = 0; index < pictures.Count; index++)
         {
-            var (key, _, frame, redraw) = pictures[index]; var texture = textures[index];
+            var (key, _, frame, redraw) = pictures[index]; var (rgba, width, height) = scaled[index];
+            using var image = Image.CreateFromData(width, height, false, Image.Format.Rgba8, rgba);
+            var texture = ImageTexture.CreateFromImage(image);
             images[key] = texture;
             if (redraw != null) Bind(key, texture, frame, redraw);
         }

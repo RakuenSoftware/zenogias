@@ -1,7 +1,6 @@
 using Godot;
 using System;
 using System.Collections.Generic;
-using System.Threading.Tasks;
 using Wol.Engine.Display;
 
 namespace Xeno;
@@ -17,7 +16,7 @@ public partial class TitleScreen : Control
     /// New Game returns result 0 and Continue loads a save (result 2) through the native slots.</summary>
     public bool LoadScreen;
     public Tween? FadeTween { get; private set; }
-    private Task<(int Code, string Output)>? _packWorker;
+    private string? _packPath; private bool _packShown;
     private TitleLoop _loop = null!;
     private XenogearsAssets _assets = null!;
     public override void _Ready()
@@ -67,19 +66,23 @@ public partial class TitleScreen : Control
         var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var ids = new List<string>(); foreach (int item in list.GetSelectedItems()) ids.Add(list.GetItemMetadata(item).AsString()); _assets.SetEnabledPacks(ids); _loop.SavePreferences();
     }
     private void MovePack(int direction) { var list = GetNode<ItemList>("Settings/Scroll/Options/Packs"); var selected = list.GetSelectedItems(); if (selected.Length == 0) return; int index = selected[0], destination = Math.Clamp(index + direction, 0, list.ItemCount - 1); list.MoveItem(index, destination); OnPackSelection(0, false); }
-    /// <summary>Installs a pack ZIP on a worker (<see cref="Wol.Engine.Install.ContentPackInstaller"/>); the list refreshes when it is done.</summary>
+    /// <summary>Installs a pack ZIP (<see cref="Wol.Engine.Install.ContentPackInstaller"/>) on the main thread one frame after
+    /// the status is shown: its pictures are verified by decoding them into Godot images, which are made on the main thread
+    /// only. The list refreshes when it is done.</summary>
     private void InstallPack(string path)
     {
-        if (_packWorker != null) return; string destination = ProjectSettings.GlobalizePath(_assets.PackRoot); GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Disabled = true; GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = "Installing content pack…";
-        _packWorker = Task.Run(() =>
-        {
-            try { return (0, "Installed pack: " + Wol.Engine.Install.ContentPackInstaller.Install(ProjectSettings.GlobalizePath(path), destination, XenogearsAssets.PackFormat, static data => { using var image = new Image(); return image.LoadPngFromBuffer(data) == Error.Ok; })); }
-            catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { return (1, error.Message); }
-        });
+        if (_packPath != null) return; GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Disabled = true; GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = "Installing content pack…";
+        _packPath = path; _packShown = false;
+    }
+    private (int Code, string Output) RunPackInstall(string path)
+    {
+        try { return (0, "Installed pack: " + Wol.Engine.Install.ContentPackInstaller.Install(ProjectSettings.GlobalizePath(path), ProjectSettings.GlobalizePath(_assets.PackRoot), XenogearsAssets.PackFormat, static data => { using var image = new Image(); return image.LoadPngFromBuffer(data) == Error.Ok; })); }
+        catch (Exception error) when (error is System.IO.IOException or System.IO.InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException or InvalidOperationException or FormatException) { return (1, error.Message); }
     }
     public override void _Process(double delta)
     {
-        if (_packWorker == null || !_packWorker.IsCompleted) return; var result = _packWorker.IsCompletedSuccessfully ? _packWorker.Result : (-1, _packWorker.Exception?.GetBaseException().Message ?? "Pack installation failed."); _packWorker = null; GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Disabled = false; RefreshPacks(); if (result.Item1 != 0) GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = result.Item2.Right(1000);
+        if (_packPath == null) return; if (!_packShown) { _packShown = true; return; }   // the status is drawn first
+        string path = _packPath; _packPath = null; GetNode<Button>("Settings/Scroll/Options/PackOrder/Install").Disabled = false;
+        var result = RunPackInstall(path); RefreshPacks(); if (result.Code != 0) GetNode<Label>("Settings/Scroll/Options/PackStatus").Text = result.Output.Right(1000);
     }
-    public override void _ExitTree() { _packWorker?.GetAwaiter().GetResult(); }
 }

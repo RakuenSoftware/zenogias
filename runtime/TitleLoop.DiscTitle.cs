@@ -89,6 +89,7 @@ public partial class TitleLoop
                     // resume words (+0x231a the map, +0x231e the entry point, +0x231c the camera word, +0x2320 the mode); a
                     // record saved from the map's menu carries +0x1836, so the arrival resumes at the saved place.
                     if ((world.Resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"fe 83 game mode 3 with resume field {world.Resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+                    DiscSound().LeaveField();   // 80085988: the field mode's end unregisters the common field set
                     ChangeField(world.Resume.Field, world.Resume.Position, new WorldMapArrival(world.Resume.Camera, world.Resume.Entry));
                     break;
                 default:
@@ -111,6 +112,9 @@ public partial class TitleLoop
             var world = Campaign ?? throw new InvalidOperationException("56 left for the world map without a campaign.");
             var resume = world.Resume;
             if ((resume.Field & 0x3fff) != WorldMapField) throw new NotSupportedException($"56 named map {resume.Field:x}: only the world map {WorldMapField:x} has a program.");
+            // 80085988: the field mode's end unregisters the common field set (id 0); a map cutscene registers its own
+            // set (map file b+6), which the driver refuses while one with the same id is registered (80038428, error 15h).
+            DiscSound().LeaveField();
             ChangeField(resume.Field, resume.Position, new WorldMapArrival(resume.Camera, resume.Entry));
         }
         catch (Exception error) { FieldFailed("Leaving for the world map failed: " + error.Message); }

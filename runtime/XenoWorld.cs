@@ -59,6 +59,10 @@ public sealed partial class XenoWorld
     public const int FirstAmmunition=50;
     private static int[] NewAmmunitionCounters() { var counters=new int[96];Array.Fill(counters,100);return counters; }
     public BattleState? Battle { get; private set; }
+    /// <summary>The standard entry's piece buffer of the battle being started (800b7424, Encounter and Scripted entries;
+    /// null for the other entries): the battle start lays it out before the loader runs, headless or drawn
+    /// (<see cref="Xeno.Combat.BattleEntryCapture"/>); the encounter built next takes it (BattleEncounter.FromDisc).</summary>
+    public Xeno.Combat.BattleEntryCapture? EntryCapture;
 
     public BattleState BeginBattle(bool fieldParty = true)
     {
