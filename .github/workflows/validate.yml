@@ -42,7 +42,7 @@ jobs:
         run: dotnet build --nologo
       - name: Verify the managed export includes the corrected API
         run: |
-          dotnet publish -c ExportRelease --no-self-contained -o build/managed-export
+          dotnet publish -c ExportRelease -p:XenoReadyToRun=false --no-self-contained -o build/managed-export
           python - <<'PY'
           import hashlib
           from pathlib import Path
