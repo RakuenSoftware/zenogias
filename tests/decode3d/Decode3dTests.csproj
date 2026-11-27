@@ -10,7 +10,7 @@
     <RootNamespace>Xeno.Tests.Decode3d</RootNamespace>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../addons/wol_engine/runtime/install/ContentPack.cs" />
+    <Compile Include="../../addons/wol_engine/core/Install/ContentPack.cs" />
     <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="../../runtime/battling/BattlingMath.cs" />
     <Compile Include="../../runtime/battling/BattlingRandom.cs" />

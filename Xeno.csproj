@@ -17,7 +17,9 @@
     <DefaultItemExcludes>$(DefaultItemExcludes);build/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs" />
+    <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs;addons/wol_engine/scripts/**/*.cs;addons/wol_engine/tests/**/*.cs;addons/wol_engine/.godot/**/*.cs;addons/wol_engine/.dependencies/**/*.cs;addons/wol_engine/obj/**/*.cs;addons/wol_engine/bin/**/*.cs;addons/wol_engine/core/**/*.cs" />
+    <!-- The engine's portable owners (installation contracts) are their own assembly, as in the engine's project. -->
+    <ProjectReference Include="addons/wol_engine/core/WolEngine.Core.csproj" />
     <!-- The engine's vertex light contract, run in this project by tests/validate_vertex_light.tscn. -->
     <Compile Include="addons/wol_engine/scripts/VertexLightContracts.cs" />
     <Compile Include="addons/wol_engine/scripts/ScreenPolygonContracts.cs" />

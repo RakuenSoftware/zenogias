@@ -920,7 +920,7 @@ public sealed partial class XenoFieldHost : IFieldHost
             // goes to black or from it over the same frames; with no frames (a zero divisor) it stays where it starts.
             if (effect.Mode != 2 || effect.Red != effect.Green || effect.Red != effect.Blue) throw new InvalidOperationException($"Screen layer 0 is the fader; mode {effect.Mode} colour {effect.Red:x}/{effect.Green:x}/{effect.Blue:x} is not a fade.");
             if (effect.Active == 0) Scene.FadeScreen(fadeIn: true, 1);
-            else if ((short)effect.Ticks > 0) { Scene.FadeScreen(fadeIn: effect.RedStep < 0, effect.Ticks); Scene.ScreenFade.Color = new Color(0, 0, 0, effect.Red / 65280f); Scene.FadeJob.Start = Scene.ScreenFade.Color; }
+            else if ((short)effect.Ticks > 0) { float level = effect.Red / 65280f, end = effect.RedStep < 0 ? 0 : 1; Scene.SetScreenFade(ScreenFadeMode.Mix, level, (end - level) / effect.Ticks); }
             else Scene.FadeScreen(fadeIn: effect.Red == 0, 1);
             return;
         }
