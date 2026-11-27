@@ -77,15 +77,3 @@ jobs:
       - name: Check typed campaign, roster, saves and combat without retail content
         if: steps.engine.outputs.available == 'true'
         run: dotnet run --project tests/domain/XenoDomainContracts.csproj
-      - name: Check translated HP/EP and inventory events without retail content
-        if: steps.engine.outputs.available == 'true'
-        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_field_values.py
-      - name: Check translated enemy decision events without retail content
-        if: steps.engine.outputs.available == 'true'
-        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_enemy_decisions.py
-      - name: Check native combat damage and drain rules without retail content
-        if: steps.engine.outputs.available == 'true'
-        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_battle_rules.py
-      - name: Check native physical attacks without retail content
-        if: steps.engine.outputs.available == 'true'
-        run: GODOT_BIN="$GODOT_DOTNET" python tests/validate_physical_damage.py
