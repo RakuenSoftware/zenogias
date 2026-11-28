@@ -34,7 +34,7 @@ window/hdr/request_hdr_output=true
 
 [rendering]
 driver/threads/thread_model=1
-rendering_device/driver.windows="d3d12"
+rendering_device/driver.windows="vulkan"
 viewport/hdr_2d=true
 wol/display_space_blending=true
 renderer/rendering_method="forward_plus"
