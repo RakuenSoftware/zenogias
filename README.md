@@ -68,6 +68,11 @@ stages the project from a whitelist, exports with the qualified editor, audits t
 its checksum to `dist/`. The audit refuses source, disc data and development files in the package, checks that the
 pinned assemblies are the ones that shipped, and records what went in as `BUILD.json`.
 
+The build is strict about its inputs: it runs on the target's native host, the official Godot editor and export
+templates are verified against the release's SHA-512 sums, an archive whose entries would escape the destination is
+refused, and the exported player is launched once with no disc installed to prove it starts. `tests/release/` holds
+the preflight checks that run without exporting anything.
+
 The three targets are `linux-x64`, `windows-x64` and `macos-universal`. The CI workflow builds each on its own host
 and publishes the archives as a preview release; see `.github/workflows/desktop.yml`.
 

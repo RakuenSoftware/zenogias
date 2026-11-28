@@ -26,10 +26,47 @@ public partial class Startup : Control
 
     public override void _Ready()
     {
+        if (Array.IndexOf(OS.GetCmdlineUserArgs(), "--verify-package") >= 0)
+        {
+            try { VerifyPackage(); GD.Print("XENO_PACKAGE_VERIFY_PASS"); GetTree().Quit(0); }
+            catch (Exception error) { GD.PushError(error.ToString()); GetTree().Quit(1); }
+            return;
+        }
         _assets = GetNode<XenogearsAssets>("/root/XenogearsAssets"); _loop = GetNode<TitleLoop>("/root/TitleLoop");
         GetNode<Button>("Installer/Disc1/Choose").Pressed += () => Choose(1); GetNode<Button>("Installer/Disc2/Choose").Pressed += () => Choose(2); GetNode<FileDialog>("DiscPicker").FileSelected += Selected; GetNode<Button>("Installer/Install").Pressed += BeginInstall;
         if (_assets.Failure == "" && StartWhenInstalled) { GetNode<Control>("Installer").Hide(); _loop.Start(); } else GetNode<Label>("Message").Text = _assets.Failure;
     }
+    /// <summary>Check that the exported player is self-contained and carries no game data.
+    /// The release build runs this once with no disc installed, to prove the package starts.</summary>
+    private static void VerifyPackage()
+    {
+        if (OS.HasFeature("editor")) throw new InvalidOperationException("Verify the exported executable, not the editor.");
+        // The engine is a separately compiled binary dependency, not part of the game assembly.
+        if (typeof(Wol.Engine.World.FieldScene).Assembly == typeof(Startup).Assembly)
+            throw new InvalidOperationException("The engine must be a separately compiled binary dependency.");
+        // The portable engine core must not depend on a host rendering backend.
+        var core = System.Reflection.Assembly.Load("WolEngine.Core");
+        foreach (var reference in core.GetReferencedAssemblies())
+            if (reference.Name is not { } name || !name.StartsWith("System", StringComparison.Ordinal))
+                throw new InvalidOperationException("The portable engine core depends on a host backend.");
+        // The test scenes are not compiled into the player.
+        foreach (var type in typeof(Startup).Assembly.GetTypes())
+            if (type.Namespace is { } space && space.StartsWith("Xeno.Tests", StringComparison.Ordinal))
+                throw new InvalidOperationException("Test code was compiled into the player.");
+        // No retail disc file, and no file whose content is a retail disc file.
+        var forbidden = new HashSet<string>(StringComparer.OrdinalIgnoreCase) { ".cs", ".cpp", ".hpp", ".h", ".pdb", ".mdb", ".csproj", ".sln", ".cue", ".iso", ".chd", ".img", ".str", ".xa", ".xml" };
+        var directories = new Stack<string>();
+        directories.Push("res://");
+        while (directories.TryPop(out var directory))
+            foreach (var file in DirAccess.GetFilesAt(directory))
+            {
+                var path = directory + (directory.EndsWith("/") ? "" : "/") + file;
+                if (forbidden.Contains(System.IO.Path.GetExtension(path)))
+                    throw new InvalidOperationException("Source, symbols or disc data in the player: " + path);
+                directories.Push(path);
+            }
+    }
+
     private void Choose(int disc) { ChoosingDisc = disc; var picker = GetNode<FileDialog>("DiscPicker"); picker.Title = "Choose Xenogears Disc " + disc; picker.PopupCenteredRatio(.75f); }
     private void Selected(string path) => GetNode<LineEdit>($"Installer/Disc{ChoosingDisc}/Path").Text = path;
     private void SetInputsEnabled(bool enabled)

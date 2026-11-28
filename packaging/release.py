@@ -27,7 +27,7 @@ class DesktopRelease:
     TARGETS = {
         "linux-x64": ("Linux x86_64", "linux", "x86_64", "ProjectZenogias.x86_64"),
         "windows-x64": ("Windows x86_64", "windows", "x86_64", "ProjectZenogias.exe"),
-        "macos-universal": ("macOS Universal", "macos", "universal", "ProjectZenogias.zip"),
+        "macos-universal": ("macOS Universal", "macos", "universal", "ProjectZenogias.app"),
     }
     # The exported player must not carry the game's own data or the development tree.
     FORBIDDEN_SUFFIXES = {".cs", ".cpp", ".hpp", ".h", ".pdb", ".mdb", ".csproj", ".sln",
@@ -89,11 +89,19 @@ class DesktopRelease:
         return identity
 
     def download(self, filename):
+        """Fetch an official Godot release file and verify it against the release's SHA-512 sums."""
         target = self.cache / filename
+        base = f"https://github.com/godotengine/godot/releases/download/{self.VERSION}-stable/"
         if not target.exists():
-            url = f"https://github.com/godotengine/godot/releases/download/{self.VERSION}-stable/{filename}"
-            print("download", url, flush=True)
-            urllib.request.urlretrieve(url, target)
+            sums = urllib.request.urlopen(base + "SHA512-SUMS.txt").read().decode()
+            expected = next(line.split()[0] for line in sums.splitlines() if line.endswith(filename))
+            print("download", base + filename, flush=True)
+            partial = target.with_suffix(target.suffix + ".download")
+            urllib.request.urlretrieve(base + filename, partial)
+            partial.replace(target)
+        with target.open("rb") as source:
+            if hashlib.file_digest(source, "sha512").hexdigest() != expected:
+                raise RuntimeError("Official checksum mismatch: " + filename)
         return target
 
     def unzip(self, archive, destination, strip_templates=False, prefix=None):
@@ -115,6 +123,8 @@ class DesktopRelease:
                     if not parts:
                         continue
                 name = str(Path(*parts))
+                if Path(name).is_absolute() or ".." in Path(name).parts:
+                    raise RuntimeError("Unsafe archive path: " + member.filename)
                 if member.is_dir():
                     (destination / name).mkdir(parents=True, exist_ok=True)
                     continue
@@ -177,6 +187,13 @@ class DesktopRelease:
         editor_binary = find_editor()
         if editor_binary is None:
             raise RuntimeError("The engine SDK archive holds no editor for " + self.args.target)
+        if host == "Darwin":
+            # The editor's own entitlements are kept when its replaced API resources are re-signed.
+            entitlements = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(editor_binary.parent.parent)])
+            signing = qualified / "editor.entitlements"
+            signing.write_bytes(entitlements)
+            self.run("codesign", "--force", "--deep", "--sign", "-", "--options=runtime", "--entitlements", signing, str(editor_binary.parent.parent))
+            self.run("codesign", "--verify", "--deep", "--strict", str(editor_binary.parent.parent))
         editor_binary.chmod(editor_binary.stat().st_mode | 0o111)
         api = self.sdk / ".dependencies/godot-api"
         if host == "Windows":
@@ -383,6 +400,16 @@ foreach (var path in args)
             "license": "AGPL-3.0-only",
         }
         (output / "BUILD.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        host = {"Linux": "linux-x64", "Windows": "windows-x64", "Darwin": "macos-universal"}[platform.system()]
+        if host == self.args.target:
+            # The player must start with no disc installed and report the missing disc, not crash.
+            executable = output / self.executable
+            if platform.system() == "Darwin":
+                with (executable / "Contents/Info.plist").open("rb") as info:
+                    executable = executable / "Contents/MacOS" / plistlib.load(info)["CFBundleExecutable"]
+            executable.chmod(executable.stat().st_mode | 0o111)
+            with tempfile.TemporaryDirectory(prefix="zenogias-no-disc-", dir=self.cache) as empty:
+                self.run(executable, "--headless", "--", "--verify-package", "--install-root=" + empty, cwd=output)
         archive = output.parent / f"ProjectZenogias-{version}-{self.args.target}.zip"
         with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as packed:
             for file in sorted(output.rglob("*")):
