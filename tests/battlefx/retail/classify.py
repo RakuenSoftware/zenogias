@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Summarise probe_*_lengths.json: per opcode the set of cursor advances of runs that completed."""
 import json, sys
 for name in sys.argv[1:]:

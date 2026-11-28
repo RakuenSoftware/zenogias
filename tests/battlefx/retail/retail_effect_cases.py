@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the battle effect VM handlers: one instruction of the battle step 800c11cc in the MIPS sandbox on
 random task records, recorded before/after (task record bytes, cursor advance, kernel random value).
 Usage: retail_effect_cases.py OUT.json [opcodes...]"""

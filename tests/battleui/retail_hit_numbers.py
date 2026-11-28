@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The retail hit numbers and "total damage" under unicorn: the battle overlay's objects of the executable's object system,
 drawn into the world's order table through the battle camera, packet by packet.
 

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field PICTURE opcodes (e1, fe77, fedd, da, fe40, fe9b, fe9c, fe9d, fea3, fe80, fe81, fe82, fe1b, fedf) and
 the picture part of the frame draw (800920d8 texture strips, 800757f8 palette upload).
 

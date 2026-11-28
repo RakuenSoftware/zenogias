@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the Gear action/animation interpreter: one instruction of the inline switch 800ab0d4 (battle overlay
 800aad54) in the MIPS sandbox (tests/battlefx/retail/sandbox.py, GTE modelled) on random controller and skeleton
 records, stopped at the first exit (800adeb8 wait, 800adebc next, 800adee8 return). Recorded before/after: controller

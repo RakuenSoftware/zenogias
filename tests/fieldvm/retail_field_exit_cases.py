@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field main loop's exits and the hand-off to the next game mode (the Battling program among them).
 
 'loop' cases run 80078558..800786ec, the field main loop's three exits after a frame, with s1 = 1 and s2 = -1 as

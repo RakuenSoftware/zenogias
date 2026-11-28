@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Execute original party HP/EP bonus admission and both original return handlers.
 Usage: python3 tests/validate_foot_resource_admission.py disc1.bin
 All memory changes are isolated in the native oracle; no game save is read or written.

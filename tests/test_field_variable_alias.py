@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original field heap/unchecked-store evidence for aliases into the party sprite buffers.
 
 The allocation sequence follows 80085890 then 80077c98; this is a bounded

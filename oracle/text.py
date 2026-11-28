@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Decode the disc character set and preserve message timing as native data."""
 import struct
 

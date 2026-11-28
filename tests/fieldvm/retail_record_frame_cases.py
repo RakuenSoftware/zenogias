@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field frame's record step 800a31e8 (FieldInterpreter.RecordFrame).
 
 Calls the original routine (field overlay, base 8006faf0) in the MIPS sandbox of retail_field_cases.py over generated

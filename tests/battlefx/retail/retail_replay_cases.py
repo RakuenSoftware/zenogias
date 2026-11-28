@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run original kernel replay/direction cases. Usage: retail_replay_cases.py OUT.json.
 
 Uses existing retail sandbox and user-owned disc. No function stubs execute: synthetic

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native character equipment recalculation with the owned US menu program.
 
 Runs the original stored recalculation 801e36d4 and displayed-stat routine

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare native target-marker clocks with the owned cursor update callback."""
 import json
 from pathlib import Path

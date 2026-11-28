@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original on-foot kind-2 Ether predispatch and recipient results, isolated method contexts only.
 
 usage: retail_status_ether_cases.py disc1.bin output.json

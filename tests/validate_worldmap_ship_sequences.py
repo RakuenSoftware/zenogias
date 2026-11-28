@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the Yggdrasil task's under-sea and scripted sequences as the retail program runs them and export every frame for the
 typed owners (runtime/worldmap/WorldMapShip.Dock.cs, WorldMapYggdrasil.Sea.cs), checked by tests/domain
 --worldmap-ship-sequences=.

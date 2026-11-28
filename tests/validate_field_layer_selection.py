@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the owned field overlay's surface selector, with geometric hits supplied.
 
 This bounded check covers layer selection, not the original GTE triangle walker

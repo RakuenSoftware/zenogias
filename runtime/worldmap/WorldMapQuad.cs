@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno;
 
 /// <summary>One textured four-point primitive (POLY_FT4, code 0x2c / 0x2e) a map draw links into the ordering table: its screen

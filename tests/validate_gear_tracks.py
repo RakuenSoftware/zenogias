@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the stepped Gear bone and camera track curves with the owned US handlers.
 
 Retail 800af678 starts a scripted bone track (Gear OP1D) and 800a0838 steps it;

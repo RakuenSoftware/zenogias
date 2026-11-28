@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original Disc1 field sprite-page upload oracle (asset-only, no world/cards).
 
 usage: retail_field_sprite_page_cases.py disc1.bin OUTPUT_DIRECTORY [field ...]

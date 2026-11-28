@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import struct,sys,collections
 import os;ROOT=os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)) if '__file__' in dir() else '.','../../..'));sys.path.insert(0,ROOT)
 from capstone import Cs,CS_ARCH_MIPS,CS_MODE_MIPS32,CS_MODE_LITTLE_ENDIAN

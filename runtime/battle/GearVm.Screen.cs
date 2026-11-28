@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>The Gear's VRAM moves, screen slots (+118) and emitters (+110): 1a 1b 1c and timeline records 3/4 and 9.</summary>

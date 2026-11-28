@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the Yggdrasil task as the retail program runs it at sea (configuration 4, travel mode 5, Yggdrasil type 2) and
 export every frame for the typed owner (runtime/worldmap/WorldMapShip.cs), checked by tests/domain --worldmap-sea=<file>.
 

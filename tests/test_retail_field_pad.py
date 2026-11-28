@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Owned-disc regression for the frame oracle's pad queue.
 
 Run with XENO_TEST_DISC=/path/to/disc1.bin python -m unittest discover -s tests -p 'test_*.py'.

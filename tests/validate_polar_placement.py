@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for C3 20's polar placement: runs the update callback 800b5cc0 (installed by 800b5dc4) under Unicorn.
 The program step 80023210 is skipped and the GTE ApplyMatrix 80049cec is supplied (rows of the matrix times the vector,
 each shifted right 12); the rotation 8003f738 and the radius scale 80022cac run as retail code. Each case compares the

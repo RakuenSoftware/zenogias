@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Setups for the battle-side Gear handlers (GearVm.Battle.cs): the battle globals they read are seeded, the ones they
 write are recorded. A second Gear controller (OTHER, skeleton OTHER_SKEL) sits in some slots of 800d3368."""
 import random, struct

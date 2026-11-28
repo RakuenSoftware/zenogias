@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native Gear command panel and cockpit decoration with retail 80089af8 / 80088b80 / 80074ab8.
 
 Three retail oracles run offline on the owned battle overlay (the game never runs these instructions):

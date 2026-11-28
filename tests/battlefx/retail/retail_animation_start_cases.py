@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the sprite animation start 800245d8 (the field's and the battle's): a task record with a primary set
 (+48) and an alternate set (+4c, or none), the set attached last (+44) and its record (+24), started on animation n (the
 primary's) or ~n (the alternate's) in the MIPS sandbox (800591ad = 0, frame skip 1). Records before/after, which set is

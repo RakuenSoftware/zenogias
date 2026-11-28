@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle of the Battling program's own menu (runtime/battling/BattlingMenu.cs).
 
 The Battling program (kernel module 4, unpacked at 8006faf0) runs in Unicorn beside the boot executable; the kernel's

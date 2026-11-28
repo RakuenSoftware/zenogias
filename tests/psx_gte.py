@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Running COP2 instructions under unicorn (which has no COP2) on the one GTE model, tests/fieldvm/psx_gte_full.py.
 
 Every COP2 instruction of the loaded code (mtc2 / mfc2 / ctc2 / cfc2 / lwc2 / swc2 and the commands) is replaced by a nop

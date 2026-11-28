@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the action records 800c3fe8 (runtime/combat/BattleActionRecords.cs): random step lists of the
 accumulator reset 80085350, the record clear 80085388 (record [800c3eac]+2dah) and the commit's record write 80085454(r)
 (packets 800d2c54 amounts, stride 4, and 800d2c88 types), run in the MIPS sandbox from the battle BSS (all zero). Recorded:

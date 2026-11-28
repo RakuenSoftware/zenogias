@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """pcs.py <code> [address]: PC updates (+0xcc writes with the add before them) and operand reads of a handler or routine."""
 import sys
 exec(open('fdis.py').read())

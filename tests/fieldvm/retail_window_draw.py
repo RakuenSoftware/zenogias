@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field's dialogue window drawing: the field overlay's window table set-up (8007decc, which builds every
 record's packets through 8007ee0c), the opener's record part (8007f8dc) for real field text, then frame by frame the windows'
 frame 800805f4 + 8008004c, which runs the text renderer 80034888 (glyphs by 80034ffc, strips by LoadImage), the drawer

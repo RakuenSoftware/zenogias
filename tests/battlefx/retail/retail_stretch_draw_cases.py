@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for module 4's stretch draw 801fc508 (with its part draw 801fc168): a module block (+38 / +3c the offset,
 +48 the sprite task), a sprite task with random built parts (object +30, count +40 bits 2..7, shift +40 bits 8..12, depth
 +30), +3c bits 24 / 29 clear. RotTransPers (8004a64c) is stubbed to project a point (x, y, z) to the screen point

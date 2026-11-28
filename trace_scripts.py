@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Conservative static field disassembly using Noah's opcode metadata.
 Follows all actor entrypoints and branch/call targets; unknowns stop that path.
 """

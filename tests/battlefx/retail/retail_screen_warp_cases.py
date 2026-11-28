@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for module 6's screen warp (c3 54): its grid setup 801fc470 (-> 801fc4a8, the block from the heap stub),
 then frame by frame the tick 801fc000 and the draw 801fc11c with the double-buffer index 800cbb34 alternating. SquareRoot0
 and Square0 run on the modelled coprocessor; ReadGeomOffset / ReadGeomScreen / SetGeomOffset / SetGeomScreen (8004a0bc,

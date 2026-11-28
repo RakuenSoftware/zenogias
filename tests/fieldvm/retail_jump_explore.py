@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail jump explorer: which walk regions of a field connect by the player's jump.
 Strict walking (no 0x800000, the body's classes, no steep uphill, layer changes only downward / level) gives regions; from
 each region's boundary triangles the retail jump (retail_mover_cases' JumpSandbox: a7, 8008110c, the sprite tick, live)

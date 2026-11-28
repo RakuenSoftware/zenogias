@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle heap: the battle mode (game mode 2, 8001808c entry 2: 8001b6c4 in the executable, which
 calls 80070f40 in the battle overlay, disc file 38 at 8006faf0) runs from its start under unicorn over the kernel's own
 heap code, and every 80031bdc (allocate) / 800320e8 (free) call is recorded with its caller, size, mode, tags and result.

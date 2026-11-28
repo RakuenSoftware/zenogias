@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace Xeno.Tests;
 // Isolated source-context fixture: progress65, registration82c/82d/841, clear82e/868 and a nearby gate pose

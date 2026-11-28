@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail check of the battle's sprite draws against the port's. Input: the draws the port made in a disc battle
 (tests/validate_disc_battle.tscn --trace-sprites=FILE --trace-ticks=..: per draw the routine, the task record, its drawing
 object, built parts and subgroup table before the draw, its parent's +2e, the frame view, the geometry offset, 800c3664,

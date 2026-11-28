@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno;
 
 /// <summary>The save store the File entry's three operations act on.</summary>

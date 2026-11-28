@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>The battle's sound files (Godot-free, shared by the sound service and the battle's Gears).</summary>

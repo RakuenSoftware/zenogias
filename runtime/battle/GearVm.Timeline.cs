@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>The sub-timeline 800ae2a4: timed records a call (63) or a pose's event list (800ae1bc) installs at +a0, run

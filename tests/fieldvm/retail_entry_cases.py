@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the entrance placement 8009fa54 (op 16's 800a0b6c call): a random entrance table (800adc00: 0xff, then rows of
 x, z s16, layer, camera, facing; camera / facing 0xff often), a random row, variables 6 and 8 (800c3a68, both signed in the
 bitmap 800adbf8 or not), run in the field sandbox with the placement 8009e574 recorded and returned. Recorded: the

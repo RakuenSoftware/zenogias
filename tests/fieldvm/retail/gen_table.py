@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 import os
 """Writes runtime/field/FieldOpcodeTable.cs from the retail evidence: sandbox runs of every handler
 (probe_lengths.json via proposal.json), static reads of the handlers, and overrides.json (handlers read by hand)."""

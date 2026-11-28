@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Qualify the exile scene's Gear recovery against the owner's retail handler.
 
 This is an offline instruction oracle. Gameplay executes translated WoL flows.

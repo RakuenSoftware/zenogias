@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno;
 
 /// <summary>RAM words outside the save record that more than one program reads and writes.</summary>

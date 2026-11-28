@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the facing pass's ease 80073988 (-> 80073930): random current facing, goal, rate and 800adc18
 (the snap frames), run in the field sandbox; the C# test (`FieldVmTests facing`) compares FieldInterpreter.Ease.
 usage: retail_facing_cases.py disc1.bin out.json [cases]"""

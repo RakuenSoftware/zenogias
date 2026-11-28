@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check the Battling motion decoder against the retail motion code.
 
 Unicorn runs the program's own motion builder 8008b13c and stepper 8008b730

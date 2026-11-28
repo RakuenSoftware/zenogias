@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Lockstep oracle of the Battling fight update on the owned disc.
 
 The Battling program (disc file 35 at 8006faf0) runs in Unicorn beside the

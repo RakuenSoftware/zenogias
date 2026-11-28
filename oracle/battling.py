@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Read the Battling program's Gear catalogue from the user's disc.
 
 Battling is kernel module 4: disc file 35 (kernel table 8004eaa0[4] + 22),

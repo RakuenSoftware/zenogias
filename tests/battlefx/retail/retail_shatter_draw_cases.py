@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for module 3's shatter draw 801fc1a8: a 74h-byte shatter block (+38 a random model matrix, +58 the count,
 +6c a TMD object found in the ability banks, +70 random fragments, +64/+68 the packet buffers), a random frame view at
 8004fbb8. CompMatrix (8004931c), SetRotMatrix / SetTransMatrix run on the modelled coprocessor; RotTransPers3/4 (8004a67c /

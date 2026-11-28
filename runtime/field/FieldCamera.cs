@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Field;
 
 /// <summary>A retail camera vector: three s32 words in memory order x, y, z, 16.16 fixed point in field units

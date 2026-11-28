@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the map's party, Gear and Yggdrasil tasks as the retail program runs them and export every frame for the typed
 owners (runtime/worldmap/WorldMapShip.cs WorldMapGear / WorldMapGearFollower / WorldMapShip, WorldMapEncounters.Control.cs),
 checked by tests/domain --worldmap-gears=.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle of the Battling tables the disc decoder (runtime/battling/BattlingProgram.cs) reads.
 
 The Battling program (kernel module 4) runs in Unicorn beside the kernel executable (the machine of

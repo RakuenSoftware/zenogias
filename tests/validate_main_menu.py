@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native main menu's request and top-level rules with the owned US code (the C# side reads its catalogue
 from the disc: --disc-image).
 

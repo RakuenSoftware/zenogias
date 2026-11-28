@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Xeno.Battle;
 using Xeno.Battling;
 using Xeno.Field;

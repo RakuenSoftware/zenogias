@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Text.Json;
 namespace Xeno.Tests;
 /// <summary>Explicit staged native174ENTRY0 UNIT; no cards or campaign proof.</summary>

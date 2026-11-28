@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;
 namespace Xeno.Tests;
 /// <summary>Isolated actual-disc NPC/corner fixture: constructs the observed body pose, never writes a campaign save.</summary>

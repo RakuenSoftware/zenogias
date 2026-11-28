@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Ports of the world-map program's terrain routines (private FAT file 37, loaded at 0x8006faf0), instruction by
 instruction, over its tables and the map files read straight from the owned disc (RetailMap). The other world-map
 oracles build on it.

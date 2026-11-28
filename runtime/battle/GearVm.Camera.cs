@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>The Gear handlers that drive the battle camera's tracks (battle overlay 800ad724..800adcf0, 800ab58c); the

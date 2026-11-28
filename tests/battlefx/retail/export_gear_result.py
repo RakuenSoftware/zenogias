@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original MIPS Gear result/placement oracle. Pass an output directory; uses existing retail sandbox.
 No cards, campaign state, or runtime mutations.
 """

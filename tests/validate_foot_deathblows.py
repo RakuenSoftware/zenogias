@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the retail on-foot Deathblow trigger (80085eb4) as the oracle for the input patterns the runtime reads from the disc
 (BattleOverlayTables.DeathblowPatterns; the domain contract --foot-deathblow-cases needs --disc-image).
 

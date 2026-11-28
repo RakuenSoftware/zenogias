@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native Abilities and deathblow lists with the owned US menu program.
 
 Runs the original table loader 801c72bc (codes 2 and 4) over the menu table

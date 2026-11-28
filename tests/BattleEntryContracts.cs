@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;
 using System;
 using System.Text.Json;

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using System.IO;
 using System.Runtime.CompilerServices;
 using Xeno.Battling;

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field interpreter's actor family (FieldInterpreter.Actors.cs).
 
 Runs the original handlers (field overlay, table 800ae2a0) in the MIPS sandbox of retail_field_cases.py over generated

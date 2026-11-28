@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the actor frame's passes after the walks (FieldInterpreter.Collision.cs).
 
 Runs, in the actor sandbox of retail_motion_cases.py (four actors), one of:

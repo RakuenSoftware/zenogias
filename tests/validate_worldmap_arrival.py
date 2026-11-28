@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the world map's arrival (where the party stands when the playable map starts) with the retail routines.
 
 The world-map program (directory 0 file 15) runs in the MIPS sandbox of validate_worldmap_encounters.py over each

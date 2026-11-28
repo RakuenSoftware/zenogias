@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Draw one frame of the retail window oracle (tests/fieldvm/retail_window_draw.py output) over a backdrop, as the GPU would:
 the frame's packets in order with the VRAM words the oracle recorded for each textured packet (a dump frame), draw modes
 (E1h page and blend rate, E2h texture window), SPRT / POLY_FT4 (axis-aligned) texels modulated by colour / 128 unless raw,

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle of the Battling script machine 8007107c (tutorial lessons and the scripted event).
 
 The machine of validate_battling_match.py (kernel + Battling program, two real Gears set up and a round initialised by

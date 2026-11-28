@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare field/battle CD-boundary metadata to the original executable's FAT instructions."""
 import os
 import struct

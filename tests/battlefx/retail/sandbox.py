@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Shared MIPS sandbox for the battle overlay (directory 1 file 0x10, base 8006faf0) over the main executable.
 
 Used by the length probes and the retail case generators of tests/battlefx. Unmapped reads/writes map a zero page

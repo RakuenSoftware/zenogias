@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;
 namespace Xeno.Tests;
 /// <summary>Isolated original generator script, normal pad only after constructed source pose. No save/campaign promotion.</summary>

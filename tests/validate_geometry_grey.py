@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for F9 3A mode 3 (toward grey). Runs, under Unicorn:
 - the executable's stage palette transform 80025d4c (its GTE instruction GPF at 80025f2c and the IR0 load at 80025d84
   are supplied) and compares every 15-bit entry exactly with the rule the engine's GeometryTint applies in 32 packed

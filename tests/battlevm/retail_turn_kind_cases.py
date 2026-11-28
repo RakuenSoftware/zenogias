@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle's turn kinds: skipped turns, the automatic party turn and the turn-end results.
 
 Runs the battle overlay (disc 1 file 38, base 8006faf0, with the main executable) in a MIPS sandbox (unicorn):

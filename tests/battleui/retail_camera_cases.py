@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle camera (runtime/battle/BattleCamera.cs).
 
 Runs the battle overlay's own camera routines (disc 1 file 38 at 8006faf0, with the main executable) in a MIPS sandbox:

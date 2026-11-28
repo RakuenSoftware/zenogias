@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using System.Linq;
 using System.Text.Json;
 using Xeno.Field;

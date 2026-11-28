@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run original party admission and both original returns; no game/card state is written.
 
 Usage: python3 tests/validate_foot_stat_admission.py disc1.bin

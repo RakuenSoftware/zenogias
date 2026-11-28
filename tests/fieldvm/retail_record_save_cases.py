@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for a memory-card save made between two field record steps.
 
 Each case takes a running game's save record (validate_memory_card_save.live_record: the kernel image with random campaign

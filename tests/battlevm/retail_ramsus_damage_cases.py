@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original earned-card damage calculation and Ramsus reaction; isolated fixtures, never a campaign.
 Usage: retail_ramsus_damage_cases.py disc1.bin fixture-output-directory
 Export fixtures with XenoDomainContracts --ramsus-damage-export first. All original

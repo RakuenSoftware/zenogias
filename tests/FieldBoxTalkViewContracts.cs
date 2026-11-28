@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Threading.Tasks;
 namespace Xeno.Tests;
 // Analysis-only: constructed p56 Maison-complete context and nearby floor pose; no card writes or route promotion.

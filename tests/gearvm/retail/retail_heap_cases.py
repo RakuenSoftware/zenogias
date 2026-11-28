@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the kernel heap (runtime/battle/KernelHeap.cs): random operation lists run on the executable's own
 heap code under unicorn: 80031a68(start, end) makes the heap (one free block, the end block), then
   alloc   80031bdc(size, mode) with mode 0 (first fit from the bottom), 1 (from the top) or 2 (best fit), from a caller

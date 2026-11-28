@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using F=Xeno.Battling.BattlingFighterFlags;
 using M=Xeno.Battling.BattlingFighterMarks;
 

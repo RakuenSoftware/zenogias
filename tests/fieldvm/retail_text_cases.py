@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the dialogue text renderer (main executable 80034888 with the character step 80033df0, the confirm
 800345e0): runs them in the field sandbox (retail_field_cases.Sandbox) over generated window records and messages,
 frame by frame, and records the record's text fields after each frame. The C# test (`FieldVmTests text`) runs the

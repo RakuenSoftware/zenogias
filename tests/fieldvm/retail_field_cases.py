@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field interpreter's own opcodes.
 
 Runs the original handlers of the field overlay (disc 1 file 36, base 8006faf0; opcode table 800ae2a0) in a MIPS

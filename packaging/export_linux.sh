@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Builds the Linux x86_64 release of Xeno (and, with --validation, the validation pack that adds the test scenes).
 #
 #   packaging/export_linux.sh [--validation] [--out DIR]

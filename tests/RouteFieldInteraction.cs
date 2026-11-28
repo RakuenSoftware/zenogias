@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Xeno.Field;
 namespace Xeno.Tests;
 /// <summary>Observed native actor interaction lifetime, shared by the route driver and isolated input fixtures.</summary>

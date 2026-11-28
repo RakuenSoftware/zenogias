@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field SOUND opcodes (74, fe0e, fe0f, fe5d, fe62..fe66, fe8c, feb0).
 
 Runs the original handlers in the same MIPS sandbox as retail_field_cases.py. The routines the handlers call into the

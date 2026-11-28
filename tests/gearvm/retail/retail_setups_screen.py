@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Setups for the Gear's VRAM moves, screen slots and attachments (GearVm.Screen.cs, GearVm.Attach.cs): 1a's MoveImage
 (8004495c), 1b's and 1c's screen slot routines (800a3640, 800a429c) are stubbed and their arguments logged (case key
 'calls'); 25 writes the attached Gear (OTHER), which is recorded."""

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail Battling view 80089a98(node, eye, reference) (look-at 800898bc, screen aspect 80096fe0) on the GTE model: the screen x of
 player 1 and player 2 for a camera and positions the port printed (ValidateBattlingScene BATTLING_SCENE_CAMERA), to check the
 scene's handedness (XenoHandedness.MirrorView) against retail.

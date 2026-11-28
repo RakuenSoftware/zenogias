@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the kernel frame build 8001dae8 (8001d53c for sheet sets): sprite banks of the party's battle drawings
 and attack bundles (directory 45), enemy rosters (directory 13) and ability banks (directory 14); a random frame, picture
 origin, CLUT, semi-transparency bits (+3c byte >> 5), palette flag (+3c bit 30) and variant (+3c bits 20..23), colour word

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the per-frame actor update (FieldInterpreter.ActorFrame, 8008110c's actor loop).
 
 Runs the loop body 8008120c..80081378 for actor 0 in the actor sandbox of retail_actor_cases.py: the walk 80082bb8 with

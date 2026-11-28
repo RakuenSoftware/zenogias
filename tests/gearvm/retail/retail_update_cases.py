@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the Gear track engine 800a0838(pool 800c3d0c, skeleton, group, scale): one update in the MIPS sandbox
 (tests/battlefx/retail/sandbox.py; SquareRoot0, ApplyMatrix 80049cec on the modelled GTE) over a random skeleton whose
 records carry tracks of every kind on every channel (streams over random pose data). Recorded: the pool records, the

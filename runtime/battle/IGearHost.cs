@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>What the Gear interpreter asks of the scene it runs in (battle: the battle's Gear presentation and action

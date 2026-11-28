@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Check camera control/rate conversion against the owner's retail US field overlay."""
 import itertools
 from pathlib import Path

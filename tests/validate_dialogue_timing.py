@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Execute the owned retail text timeout and confirm routines without rendering."""
 from pathlib import Path
 import struct

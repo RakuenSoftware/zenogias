@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the retail merchant program (menu mode 4: kernel directory 16 file 7, base 801c5000) under unicorn and record what it
 draws, as tests/validate_menu_draw_retail.py does for the main menu (same machine: boot fonts, New Game, launcher 8001c634).
 

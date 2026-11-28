@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native debug items (33 Debug Item, 34 Debug Skill) with the owned US menu program.
 
 Runs the item effect 801e31c0 for both items, with 801e3510 and its two routines

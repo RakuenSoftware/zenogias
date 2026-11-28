@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the Yggdrasil's scripted departure (arrival mode 3, field 290 -> Bart's Lair) with the retail routines.
 
 The sandbox of validate_worldmap_encounters.py runs, over the loaded configuration-2 map:

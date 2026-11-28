@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the action record builders (runtime/combat/BattleActionRecords.Builders.cs): random step lists of the
 retail routines that write the records 800c3fe8, run in the MIPS sandbox from the battle BSS (all zero):
   index    [800c3eac]+2dah = r

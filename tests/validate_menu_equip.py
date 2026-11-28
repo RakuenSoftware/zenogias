@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native character Equip screen with the owned US menu program.
 
 Runs the original candidate filter 801de5cc, preview write 801dfb68, confirm

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Export owned-retail cases for the locomotion and resource half of the Battling fighter tick.
 
 Runs the retail routines of the Battling program (disc file 35 at 8006faf0) in

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for module 5's trail draw 801fc5c4 (with its width 801fc000 and part draw 801fc110): a module block (+38 the
 length, +48..+50 the start, +58 the sprite task), a sprite task with random built parts (object +30, count +40 bits 2..7,
 shift +40 bits 8..12, +40 bit 0 random, depth bias +30 random with the gate's edges), random object angles and scales with

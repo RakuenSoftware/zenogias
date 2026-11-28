@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native Special Options rules with the retail Gear modal 8008cfb8 and its confirm 8008cde4.
 
 8008cfb8 (opened by 80083780 on Gear page 18h) runs offline on the owned battle overlay with scripted

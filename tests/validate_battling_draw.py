@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle of what the Battling program (kernel module 4, base 8006faf0) draws in its 2-D layer.
 
 The boot executable and the program run under unicorn on tests/validate_menu_draw_retail.py's machine (CD, GPU, heap,

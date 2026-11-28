@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the colours of a TMD effect model's packets (BattleModelPackets): TMDs found in the ability banks
 (retail_shatter_cases.tmds); 800b1720(TMD object, packets, rate, raw) builds the packets, then type 15's recolour
 800b2aec(TMD object, packets, packets 2, r, g, b) runs with random object colour words; the packet colour bytes are read

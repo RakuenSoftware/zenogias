@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Security.Cryptography;using System.Text.Json;using Xeno.Combat;using Xeno.Disc;
 namespace Xeno.Tests;
 /// <summary>Explicit175formation1 UNIT with originalassets, mountednativeWeltall0, ordinaryUI; nevercampaign/cardproof.</summary>

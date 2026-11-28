@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Export owned-retail cases of the Battling computer opponent.
 
 Runs the retail opponent logic of the Battling program (disc file 35 at

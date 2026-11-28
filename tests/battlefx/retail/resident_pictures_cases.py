@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original800bf9ec→8002dde4→LoadImage fixture. CD/heap/waits isolated; upload parser runs unchanged."""
 import sys,struct,json,hashlib
 from pathlib import Path

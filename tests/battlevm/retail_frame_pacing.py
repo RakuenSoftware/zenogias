@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle's frame pacing: the battle frame 800be790 (battle overlay, disc file 38 at 8006faf0) runs
 under unicorn with every routine it calls recorded and returned, except the kernel update list 8001c964, which runs as
 retail code over an empty list (gp 80059170) so that its global-pause branch (80059428 counting down, 8001c98c..8001c990

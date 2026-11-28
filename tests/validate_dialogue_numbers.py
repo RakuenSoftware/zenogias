@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Execute the owned retail dialogue number path: window registers filled at open, then 0F 09/0A/0C formatting."""
 from pathlib import Path
 import struct

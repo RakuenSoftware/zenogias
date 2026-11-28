@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """A PlayStation geometry coprocessor model for the field sandboxes: all data and control registers, MVMVA in every
 form, RTPS / RTPT (with the unsigned Newton-Raphson division), SQR, OP, GPF. Follows the hardware documentation
 (psx-spx): 44-bit MAC sums, IR saturation (lm), SZ/SXY FIFOs, OFX/OFY 16.16 offsets, H, DQA/DQB.

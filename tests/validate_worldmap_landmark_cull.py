@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail landmark draw 800848f4 over the cutscene modes' frames: which instances reach the model draw 8002c700 (80084cb0).
 
 For each cutscene mode (8..18) the 'look' pad script runs in validate_worldmap_cutscenes.run; every STEP-th frame the

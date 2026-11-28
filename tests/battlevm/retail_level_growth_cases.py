@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail level growth (Result program 801e308c, directory 16 file 2 at 801de000) against the typed rule.
 Usage: retail_level_growth_cases.py disc1.bin card-record.raw
 The card record (an unpacked save, e.g. from FootDamageParity's export) gives the characters' real records. Each case

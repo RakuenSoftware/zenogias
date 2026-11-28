@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The retail battle HUD under unicorn: what the battle draws on screen in front of the arena, packet by packet.
 
 The boot executable, the battle overlay (directory 1 file 0x10 at 8006faf0) and the combat interface program (directory 12

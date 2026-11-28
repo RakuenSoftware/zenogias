@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the retail menu program (kernel directory 16 file 3, base 801c5000) under unicorn and record what it draws.
 
 The boot executable and the overlay are loaded as on the PlayStation; the menu is entered through its launcher 8001c634

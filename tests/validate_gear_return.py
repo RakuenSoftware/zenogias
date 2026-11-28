@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Execute both owned US battle-return routines and check canonical Gear cleanup."""
 import hashlib
 import json

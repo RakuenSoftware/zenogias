@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Native Yggdrasil bridge menu request80071890..8007197c, with the program exit record8009b6e4.
 Isolated original-MIPS module fixtures; not an earned campaign traversal.
 """

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world-map cutscene modes (arrival modes 8..18) as the retail program runs them and record their task state.
 
 The world-map program (private FAT file 37, loaded at 0x8006faf0) and the boot executable run in an offline MIPS sandbox

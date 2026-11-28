@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native main-menu panel figures with the owned US menu program.
 
 Runs the play-time digit split 801c7f34 on random counters, the nine-digit form

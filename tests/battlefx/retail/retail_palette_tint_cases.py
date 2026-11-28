@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the battle arena's palette tint (800a6ae8 -> slot modes 0..3: 80025d4c, mode 4: 80026f44): random 15-bit
 CLUT words (zero, the STP bit, every channel level), random offsets (the slot's s8 bytes 800c3aaf..b1, raw in 5-bit levels),
 modes and weights (800c3aae, 20h - level). 80025d4c(count, source, read, target; red, green, blue, mode, weight) and

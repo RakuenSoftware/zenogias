@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the world map's menu and minimap buttons with the retail US routines.
 
 Runs fragments of the world-map program (private FAT file 37) in the offline MIPS sandbox of

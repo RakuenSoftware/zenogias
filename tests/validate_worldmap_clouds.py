@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world map's clouds as the retail program runs them (WorldMapClouds): the set-up's 800863e0 (eighty clouds from the
 kernel generator 8003fa38) and 800865a0 (the POLY_FT4 templates), then frame after frame the draw task's 80086798, which
 calls the frame hook 8009cd40 (the mover 80086700) and links the cloud quads.

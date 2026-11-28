@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the retail Gear merchant program (menu mode 5: kernel directory 16 file 8, base 801c5000) under unicorn and record what
 it draws, as tests/validate_shop_draw_retail.py does for the merchant (same machine: boot fonts, New Game, launcher 8001c634).
 

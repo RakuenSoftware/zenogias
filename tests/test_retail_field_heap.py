@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original tagged cleanup must operate on the same heap as field allocations."""
 import os
 import sys

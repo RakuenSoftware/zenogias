@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare canonical C# Gear recalculation with the owned US Gear-shop code.
 
 Runs original 801d6150 and its five callees with real equipment tables and

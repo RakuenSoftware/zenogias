@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>Control flow, waits, counters and resume cursors of the Gear interpreter (battle overlay addresses; the field

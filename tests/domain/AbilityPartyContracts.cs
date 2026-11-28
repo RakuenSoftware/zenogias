@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using System;using System.Linq;using System.Collections.Generic;
 using System.Reflection;using Xeno;using Xeno.Disc;using Xeno.Battle;using Xeno.Combat;using Wol.Engine.Combat;
 namespace Xeno.Tests.Domain;

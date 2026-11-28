@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Whole-frame retail oracle for a field: the field mode (game mode 1, 8001808c entry 1: 80077e88 in the field overlay,
 disc file 36 at 8006faf0) runs from its start under unicorn, as 80019acc starts it (the mode's bss 800af5e4..800c426c
 cleared), over the save record (kernel directory 16 file 1 at 8006d634: +0x231a the field, +0x2320 variable 2). The

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>Root motion of the Gear interpreter: the root's angular and linear velocity/acceleration that 800aad54

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the battle sprite motion: 80022cdc (x/z by velocity, then 80022b2c: ground lookup 800ba8f4 over the
 arena terrain 800d3344/800d39cc/800d3348, landing and bounce, gravity) on random task records placed over an arena's
 terrain, and the approach callback tick 800b5854 / distance task tick 800bf73c on a watcher object.

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for party staging (FieldInterpreter.Party.cs): fe 18 (8008bdd8), fe c6 (8008bc80), fe 1a (8008b894 ->
 8008b978) and fe 19 (8008c334 -> 8008c180 / 8008bf38).
 

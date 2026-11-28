@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the map's object tasks as the retail program runs them beside the Yggdrasil at sea and export every frame for the
 typed owners (runtime/worldmap/WorldMapSeaObjects*.cs, WorldMapShip.cs), checked by tests/domain --worldmap-sea-objects=.
 

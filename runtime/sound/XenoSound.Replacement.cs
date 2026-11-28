@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Sound;
 
 /// <summary>A community pack's stand-in for numbered music pieces (content key <c>music/N</c>, N the driver's piece number).</summary>

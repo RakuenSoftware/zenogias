@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original on-foot damage calculation over an earned card's party and a disc formation; isolated fixtures, never a campaign.
 Usage: retail_foot_damage_cases.py disc1.bin fixture-output-directory
 Export the fixtures with XenoDomainContracts --foot-damage-export first (FootDamageParity.cs). The party records come

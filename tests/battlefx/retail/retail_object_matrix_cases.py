@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for 80022038 (-> 80022090), the object matrix the model draws (80025718 / 800257f0) build: a task with +3c
 bit 28 set, +3a (the motion scale) 0 or random, +40 bit 0 random, its object (+20) with random angles +00..+04 and scales +06..+0a. RotMatrix 8003f738,
 ScaleMatrixL 8004974c and MulMatrix0 8004920c run on the modelled coprocessor (ScaleMatrix 80049dcc is plain CPU code). Recorded: the object's +0c rotation (nine

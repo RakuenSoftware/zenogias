@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for battle effect (sprite task) instruction lengths.
 
 The battle sprite VM step 800c11cc (installed over the kernel step 800248d4 while byte 800591ad is set) reads the opcode

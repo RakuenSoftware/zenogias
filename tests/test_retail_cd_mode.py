@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Source-proven CD mode and backpressure, with no physical seek/delivery timing model."""
 import os
 import struct

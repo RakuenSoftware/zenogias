@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from investigate import *
 rows=[]
 for disc in [1,2]:

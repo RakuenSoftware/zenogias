@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the ribbon segment 800b51b0 (called by 800c08cc from the ribbon's draw 800b56e4): a run of up to 16
 segments with random 3D points (equal points skipped by the routine), the projection 8004a67c stubbed to hand random screen
 points, a random width (800c3e9c), semi bits (800c3d4c), layer bytes (800d2fd8) and owner depth (800d3334). Recorded per

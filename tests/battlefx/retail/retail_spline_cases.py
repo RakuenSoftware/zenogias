@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the battle spline walk 800c08cc with five control points (the ribbon's draw 800b56e4 calls it with
 5, the drawn points +78 and the segment routine 800b51b0): random s16 points (x, y, z, pad), the callback stubbed to
 record each (from, to) pair of s32 points. 800c0d18's GTE GPF runs on the modelled coprocessor. The C# runner

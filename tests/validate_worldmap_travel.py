@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world map's player-control routines of the retail US program in the offline MIPS sandbox and export their
 results for the typed owners (runtime/worldmap/WorldMapMover.cs, WorldMapShip.cs), checked by
 tests/domain/XenoDomainContracts.csproj --worldmap-control-cases=<file>.

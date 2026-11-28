@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle's frame cost: the whole battle mode runs under unicorn (tests/gearvm/retail/retail_battle_heap.py:
 game mode 2, 8001b6c4 -> 80070f40 in the battle overlay, disc file 38 at 8006faf0, its bss 800c3a6c..800d39f0 cleared,
 the event / interface modules read at run time with their COP2 words run on tests/psx_gte.py) on a cycle clock, so that

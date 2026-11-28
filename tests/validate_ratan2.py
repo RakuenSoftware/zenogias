@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Export owned-retail ratan2 cases for the shared engine's octant-angle effect.
 
 Field opcode CA (8009a824) stores ratan2(y, x) from 8004b32c in a script

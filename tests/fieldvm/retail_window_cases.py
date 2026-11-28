@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the dialogue windows' frame: 800805f4 (free finished / closed records, transition count) then
 8008004c (input, queue, text 80034888, the drawer 8007e1c0's geometry and continue marker, the choice cursor 8007dcf8)
 over the four records at 800c26b0 (stride 0x498), frame by frame with generated pad words. The C# test

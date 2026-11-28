@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle event interpreter.
 
 Runs one instruction the way the event overlay's interpreter 801e879c does (disc 1 file 3087 at 801e5000, with the

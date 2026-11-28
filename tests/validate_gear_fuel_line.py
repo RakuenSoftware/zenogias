@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native Gear command panel fuel line with retail 800898f0.
 
 The routine (called by the Gear turn setup 8007ff14 at 800800a0) runs offline on the owned battle

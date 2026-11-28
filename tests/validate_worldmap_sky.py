@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world map's sky as the retail program draws it (WorldMapSky): the set-ups' templates 800736dc (the gradient's
 POLY_G4) and 800739b8 (the horizon's POLY_FT4 and its two draw-mode packets), then frame after frame the draw task's
 80073b04 (horizon) and 800737ec (gradient).

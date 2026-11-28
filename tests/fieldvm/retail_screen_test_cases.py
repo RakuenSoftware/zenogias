@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the actor draw pass's screen test 80075e84..80075ecc: a random projected point (SXY word at sp+0x98,
 X low half, Y high half; near the edges and anywhere in -0x400..0x3ff) and a random script entity +4, run in the field
 sandbox up to 80075ed0; recorded: +4 after the test. The C# test (`FieldVmTests screen`) compares FieldProjection.OffScreen.

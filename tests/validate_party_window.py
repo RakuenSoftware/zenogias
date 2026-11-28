@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native battle party window parts with the retail per-frame HUD routines.
 
 Bounded retail routines run offline as the oracle; the game receives typed state, never these instructions:

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for Gear action/animation program instruction lengths.
 
 The interpreter is inline in the battle overlay's Gear controller update: 800ab0d4 reads a u16 at the program cursor

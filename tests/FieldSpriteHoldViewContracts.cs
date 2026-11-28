@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;using System.Security.Cryptography;using System.Text.Json;using Xeno.Battle;
 namespace Xeno.Tests;
 /// <summary>Explicit isolated original108ENTRY5 UNIT; no cards or campaign progress evidence.</summary>

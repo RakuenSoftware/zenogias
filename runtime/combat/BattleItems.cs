@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Combat;
 
 /// <summary>Original immutable 16-byte consumable definition, decoded during installation.</summary>

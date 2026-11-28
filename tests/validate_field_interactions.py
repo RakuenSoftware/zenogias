@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Verify the original facing cone used to select field talk targets."""
 from pathlib import Path
 import struct

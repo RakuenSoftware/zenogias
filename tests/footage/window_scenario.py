@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Build a retail window oracle scenario (tests/fieldvm/retail_window_draw.py) from a run's window trace (XENO_WINDOW_TRACE=1:
 WINDOW open / choice / close / pad / shown lines, the windows' frame count of XenoFieldHost.DialogueFrames). Frames are made
 relative to FIRST (a frame on which no window was open); the oracle dumps the listed frames' texels.

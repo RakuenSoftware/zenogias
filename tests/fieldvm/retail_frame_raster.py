@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Software GPU for a recorded order table (tests/fieldvm/retail_field_frame.py): polygons (flat, shaded, textured; 3 and 4
 corners), rectangles and sprites, draw mode (E1) and the drawing offset (E5) and area (E3/E4), 4/8/15-bit textures with
 their CLUT, raw and modulated texturing, the four semi-transparency modes and transparent texel 0. Corners are inclusive of

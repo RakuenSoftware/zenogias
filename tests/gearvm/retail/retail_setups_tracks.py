@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Setups of the Gear rig-state handlers' retail cases (retail_gear_cases.py): a track pool at 800c3d0c (records at
 POOLMEM), skeleton records holding tracks of it and parent pointers, and a pose table (controller +14) of synthesized
 poses (encodings 0 and 1, statics, stream descriptors, event lists). The pool records and the raw skeleton are

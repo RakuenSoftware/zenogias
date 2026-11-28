@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the Gear merchant (menu request 5) with the owned US Gear shop program, kernel directory 16 file 8 (base 801c5000).
 
 The retail screens run under unicorn on scripted pad codes, the same way tests/validate_shop_retail.py runs the merchant

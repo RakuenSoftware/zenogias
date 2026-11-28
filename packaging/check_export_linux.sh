@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # Checks the exported Linux build as a player launches it:
 #
 #   packaging/check_export_linux.sh --disc-root=DIR OUTDIR [VALIDATION_BUILD]

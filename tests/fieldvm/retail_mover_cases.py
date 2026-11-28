@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the walk surface (FieldWalkSurface) and the move (FieldInterpreter.Commit) on real field walkmeshes.
 
 Runs, in the MIPS sandbox of retail_field_cases.py with a disc field's walkmesh in memory as 80071198..80071280 leave it

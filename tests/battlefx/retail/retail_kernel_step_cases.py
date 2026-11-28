@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the kernel sprite step 800248d4 (the step every sprite program runs on outside a battle: 800591ad = 0):
 one instruction from the loop head 8002490c in the MIPS sandbox on random task records, with the field's frame skip
 (80059198 = 1, 80071fcc), recorded as retail_effect_cases.py records the battle step. The C# runner (`cases`) runs them on

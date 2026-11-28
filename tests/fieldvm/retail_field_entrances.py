@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original 8009fa54 entrance decoding, including source rows beyond the declared entrance list.
 
 Only placement (8009e574) and variable reads (800a3018) are supplied by this function-level harness.

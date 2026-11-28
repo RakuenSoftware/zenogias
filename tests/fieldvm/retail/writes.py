@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """writes.py: for every opcode handler, the memory it writes under several fills (sandbox), classified:
 entity-only (script entity / slot words), interpreter globals, or other (engine). -> writes.json"""
 import json, sys, struct, random, collections

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Persistence checks for the long-running retail battle cost oracle (no disc or emulator run)."""
 import json
 import struct

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Read Xenogears' disc table, raw STR movies and title image.
 
 The FAT uses 2048-byte reads for normal files, but movie lengths count 2336-byte

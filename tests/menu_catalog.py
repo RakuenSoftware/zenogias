@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The menu catalogues as the runtime decodes them from the disc (tests/domain --dump-menu-catalog), for the menu oracles that
 pick their random inputs from them (the expected values always come from the retail code they run)."""
 import json, subprocess, tempfile

@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using Godot;using System;using System.IO;using System.Linq;using System.Collections.Generic;
 namespace Xeno.Tests;
 /// <summary>Isolated original69 gondola contact, constructed nearby pose; native choreography and normal pad only.</summary>

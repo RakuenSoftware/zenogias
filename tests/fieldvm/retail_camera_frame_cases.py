@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field camera's frame update (FieldCamera.Frame).
 
 Runs the frame update 80073230 of the field overlay in the MIPS sandbox of retail_field_cases.py over generated camera

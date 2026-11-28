@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world map's tree draw 8008615c (with 80099bfc) as the retail program runs it and record the packets it links.
 
 The world-map program (private FAT file 37, at 0x8006faf0) and the boot executable run in the offline MIPS sandbox of

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the native File entry with the owned US menu program.
 
 Runs the File loop 801d9f98(0, 0) of the field main menu (mode byte 80059460 = 0)

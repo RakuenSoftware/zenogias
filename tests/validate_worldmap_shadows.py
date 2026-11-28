@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the map's ground-shadow draw 800747dc as the retail program runs it and export its packets.
 
 The world-map program and the boot executable run in the offline MIPS sandbox (validate_worldmap_travel.Retail over one map

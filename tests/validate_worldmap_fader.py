@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the playable world map's fader (task slot 0: init 800923a8, update 800925a0).
 
 The world-map program and executable run in the offline sandbox (tests/validate_worldmap_encounters.Sandbox). As the map's

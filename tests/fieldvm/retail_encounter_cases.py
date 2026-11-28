@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field's random encounters (FieldEncounters, FieldInterpreter.Encounters.cs).
 
 Runs a7 (8009f5f4, which calls 80079288 while a direction is held) and f7 (8008e85c -> 8008e718) in the actor

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 from investigate import *
 for disc in [1,2]:
  d=Disc(ROOT/f'disc{disc}.bin'); out=ROOT/f'analysis/disc{disc}'; fields=[]

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The map menu's opening 800758c0..80075958 (the world-map program, private FAT file 37) in the offline sandbox of
 validate_worldmap_encounters.py over the real map files: +0x1836 = 1, +0x231c = (camera yaw 8009bd3a + 0x2000) & 0x3fff,
 the in-Gear bytes +0x22b1..+0x22b3 (8006f8e5) copied to +0x183c..+0x1840 (800758fc), the body byte 80059179 kept in

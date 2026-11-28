@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Export original kernel direction/replay and battle drawing assembly.
 Usage: export_sprite_replay.py OUTPUT_DIRECTORY. No emulator instructions execute.
 """

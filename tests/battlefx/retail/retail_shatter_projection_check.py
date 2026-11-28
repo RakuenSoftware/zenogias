@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail check of a drawn shatter's screen placement: module 3's draw 801fc1a8 run in the MIPS sandbox on the inputs a
 Godot run dumped (tests/ValidateDiscBattle --dump-shatter=FILE: the frame's view 8004fbb8, the GTE offset, the kept model
 matrix +38, the fragments +70, the TMD object +6c) with the coprocessor's perspective transformation modelled (projection.py:

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the Gears' GPU packets: the battle mode runs under unicorn as retail_battle_heap.py runs it (the
 kernel's heap, CD reads, the GTE on tests/psx_gte.py), and every packet build and Gear draw is recorded with what it reads
 and what it leaves:

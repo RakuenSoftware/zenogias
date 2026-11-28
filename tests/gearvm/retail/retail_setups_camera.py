@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Setups for the Gear camera handlers (0f 65 66 67 68 69 6a; GearVm.Camera.cs): the battle globals of
 retail_setups_battle.battle, plus the camera: the Gear track pool 800c3d0c (records at POOLMEM, some in use), the camera
 track table 800c3bac[9] (some slots holding pool records), the camera registers 800c3b84..800c3baa, the drawn eye

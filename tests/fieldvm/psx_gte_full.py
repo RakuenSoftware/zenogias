@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """A PlayStation GTE (COP2) model for whole-frame retail oracles: the data and control registers and the commands the
 field's draw uses (RTPS, RTPT, NCLIP, MVMVA, AVSZ3, AVSZ4, SQR, OP, GPF, GPL, and with lighting=True the lighting and
 depth-cue commands NCS/NCT/NCDS/NCDT/NCCS/NCCT/CC/CDP/DPCS/DPCT/INTPL/DCPL; without it they pass the colour register RGBC

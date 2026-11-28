@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Owned-disc regression for the original field stream initializer's FAT queries."""
 import os
 import sys

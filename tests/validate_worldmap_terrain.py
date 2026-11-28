@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the world map's terrain draw (800983a0 then 8009932c, with 800987ac, 80099708 and 8009980c) as the retail program runs it
 and record its words and the triangles it links.
 

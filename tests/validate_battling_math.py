@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Export owned-retail cases for the geometry helpers of the Battling fighter simulation.
 
 The Battling program (disc file 35 at 8006faf0) does its geometry with kernel

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The world-map program (private FAT file 37) in an offline MIPS sandbox over the real map files (Sandbox) and the
 addresses of its encounter, map-loop and terrain words, which the other world-map oracles build on.
 """

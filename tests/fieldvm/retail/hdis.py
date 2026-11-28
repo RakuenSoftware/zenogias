@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """hdis.py <code>...: disassembly of a field handler up to its last return (fe xx = 1xx)."""
 import sys
 exec(open('fdis.py').read())

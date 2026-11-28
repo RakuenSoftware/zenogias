@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail level growth (Result 801e308c, directory 16 file 2 at 801de000) cases for the typed C# ApplyLevels.
 Usage: retail_level_growth_typed.py disc1.bin card-file OUT.json
 Each case takes a real character record from the card (a native 0x2000-byte card file), sets its level / remaining

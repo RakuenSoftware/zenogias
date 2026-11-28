@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original end-disc menu, forced card disc and drive check; fixtures do not qualify late-story gameplay.
 
 Uses an earned card supplied by --card, the original save/load routines, and the original prompt/check functions.

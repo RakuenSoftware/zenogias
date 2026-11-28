@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field's particle groups (FieldParticleGroups).
 
 Runs the field overlay's particle code under unicorn over generated states: the group start 800a99a8 (templates at

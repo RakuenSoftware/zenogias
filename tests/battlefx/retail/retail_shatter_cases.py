@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for effect f9 1d (800b494c -> 800b6a7c -> module 3's 801fc4c4, the shatter): TMDs found in the ability
 banks (directory 0x0c), the operand record random, the kernel random (8003fa38) a recorded sequence; module 3 (directory
 0x0c file 5, engine directory 14 file 3) is loaded at 801fc000. 8001d1d8 (the kernel task) is stubbed to hand a zeroed

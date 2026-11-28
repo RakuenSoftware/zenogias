@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field camera's view matrix and the one screen projection: runs the look-at 80073750, the chain
 80072150 (roll, world rotation, offset, scale -> 800afa64), the actor matrix 80072254 and 8007f814 (CompMatrix + RTPS)
 over generated camera and actor words, with every COP2 instruction of the executable and the overlay run by a full

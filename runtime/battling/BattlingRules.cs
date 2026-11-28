@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battling;
 
 /// <summary>What the lobby script reads through field fe c0 after a bout (byte 80050622).</summary>

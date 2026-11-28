@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 using System;using System.IO;using System.Text.Json;using Xeno.Battle;
 namespace Xeno.Tests.Domain;
 internal static class FieldSpriteHoldContracts{

@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Read-only Xenogears raw-disc inventory. Offsets follow Noah's US loader.
 FAT indices are zero-based table entries, including directory markers.
 """

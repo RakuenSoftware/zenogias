@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the enemy AI interpreter.
 
 Runs the battle overlay's own turn runner 800799c8(slot) (disc 1 file 38, base 8006faf0, with the main executable) in a

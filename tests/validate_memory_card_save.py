@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The retail memory-card save file, proven on the US menu program (kernel directory 16 file 3, base 801c5000).
 
 Save (File / Save, 801cbd90): the card file is opened as "bu00:BASLUS-00664" + chr(0x30 + slot) (801cc200..801cc264,

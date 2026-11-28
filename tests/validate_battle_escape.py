@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare native Escape with the owned US roll and persistence routines.
 
 Original instructions run only in a bounded offline oracle. Production installs

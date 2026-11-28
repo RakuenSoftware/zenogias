@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Static check for handlers the sandbox cannot finish: every function reachable from a handler (branches and jal
 targets, to jr $ra) is searched for stores to offset 64h (the sprite task's program cursor) or 10h. A handler with no
 such store anywhere in its call tree keeps the dispatcher's fixed advance. Indirect calls (jalr) are listed."""

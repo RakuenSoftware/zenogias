@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle scene shake (runtime/battle/BattleCamera.Shake.cs).
 
 Runs the battle overlay's shake routines (disc 1 file 38 at 8006faf0, with the main executable) in the MIPS sandbox of

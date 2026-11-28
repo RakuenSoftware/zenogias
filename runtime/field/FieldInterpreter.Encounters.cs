@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Field;
 
 /// <summary>Random encounters: f7 arms the field's timers, a7 steps them (80079288). The state is the host's one

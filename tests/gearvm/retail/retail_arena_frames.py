@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the arena's Gear program (slot 1fh, BattleGears.Arena.cs): the program table at the arena
 configuration + u32 +514 (part 1 = animation 0) runs on the battle overlay's program runner 800aad54 in the MIPS sandbox,
 once as the start runs it (800aa934: flags -1, one update) and then once per Gear frame (800aaa20: flags 0, one update).

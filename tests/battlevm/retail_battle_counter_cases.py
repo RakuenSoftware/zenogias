@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle count 8005941c (XenoWorld.BattleCounter).
 
 Every instruction on disc 1 that addresses 8005941c (lui 0x8006 + offset -0x6be4, found in every file, unpacked and split

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the battle Gear draw: 8009f844 (from the draw loop 800a9e70) on the GTE model (tests/psx_gte.py).
 
 The boot executable and the battle overlay are loaded as on the PlayStation; every COP2 instruction runs on the one GTE

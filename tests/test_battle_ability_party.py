@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Original BB080/B14CC/BFA9C ownership and wait-order contracts.
 
 Only child animation/frame/loader calls are stubbed to observe their call order;

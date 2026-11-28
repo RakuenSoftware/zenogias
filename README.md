@@ -157,3 +157,11 @@ Their absence from a checkout does not mean that they were recovered cuts or tha
 The game is the game. The central released narrative and ending are preserved; newly written material is attributed as
 newly written. Preservation is about the **play**, not the assets: an implementor may replace every model and every
 line of text and still be running Xenogears, because the interpreter is what makes it Xenogears.
+
+## License
+
+AGPL-3.0-only. See [LICENSE](LICENSE).
+
+Zenogias is independent and unofficial, and is not affiliated with or endorsed by [[vault:v1:c21a615c-5b77-4da4-ac45-5637abe886b0]].
+Xenogears and its original content and branding belong to their respective rights holders. This project's code
+licence grants no rights to the original game or its assets.

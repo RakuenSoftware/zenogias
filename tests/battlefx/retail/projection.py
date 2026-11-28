@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """The geometry coprocessor's perspective transformation for the battle oracles: RTPS / RTPT (sf = 1, lm = 0) and AVSZ3 /
 AVSZ4 on top of the sandbox's modelled coprocessor (rotation, translation, MVMVA), following the hardware: MAC1..3 =
 TR << 12 + R * V >> 12, IR1..3 saturated to s16, SZ3 = MAC3 saturated to 0..ffffh pushed on the SZ FIFO, the unsigned

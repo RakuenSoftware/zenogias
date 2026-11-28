@@ -1,4 +1,5 @@
 #!/bin/bash
+# SPDX-License-Identifier: AGPL-3.0-only
 # sheets.sh <idx dir> <out prefix> <seconds per thumb> : labelled 10x10 contact sheets
 cd "$1"; step=$3; n=$(ls i*.jpg | wc -l)
 for ((s=0; s*100<n; s++)); do

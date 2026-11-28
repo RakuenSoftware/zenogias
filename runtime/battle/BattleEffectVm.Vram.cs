@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Battle;
 
 /// <summary>Effect sub-opcodes that move VRAM rectangles through the battle's one VRAM (the host's MoveImage).</summary>

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for RotTransPers 8004a64c (RTPS on the modelled coprocessor, projection.py) and RotTransPers4 8004a7bc
 (RTPT + RTPS + AVSZ4): random rotations, translations and vectors with the battle's H 200h and GTE offset (a0h, a4h);
 recorded: the screen points written, the otz handed back (8004a64c: SZ3 >> 2; 8004a7bc: OTZ) and the flag word. The C#

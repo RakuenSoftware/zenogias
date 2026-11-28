@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the field MOVIE opcodes (fe60, fea0, fe67, fe61, fe85, fecb, fecc).
 
 Runs the original handlers in the same MIPS sandbox as retail_field_cases.py. The handlers only write memory (the

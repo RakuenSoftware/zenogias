@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Typed world-map packages for the nine story maps of disc 1.
 
 The world-map program is private FAT file 37, loaded at 0x8006faf0. Every table

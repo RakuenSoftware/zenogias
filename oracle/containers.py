@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Resource containers as the retail loaders read them."""
 import struct
 

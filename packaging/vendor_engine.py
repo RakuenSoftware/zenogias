@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# SPDX-License-Identifier: AGPL-3.0-only
 """Vendor a published wol-engine binary SDK into addons/wol_engine.
 
 Xeno consumes the engine only as the binary SDK that RakuenSoftware/wol-engine-release publishes: compiled managed and

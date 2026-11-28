@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Run the retail battle entry routines and export their per-frame state.
 
     .venv/bin/python tests/validate_battle_entry.py disc1.bin --export-cases=.cache/battle-entry/cases.json

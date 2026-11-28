@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle: run every field-script opcode handler of the field overlay in a MIPS sandbox and record
 how far it moves the script PC (script entity +0xcc).
 

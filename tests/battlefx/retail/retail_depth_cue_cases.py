@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail cases for the GTE depth cue a battle inherits and the FLAG bit 15 gate of its order-table entries: SetFogNearFar
 80048ab0(near, far, h) runs from InitGeom's registers (DQA -1062h, DQB 1400000h) with random near / far (the field's e5
 operands, s16) and h (the field camera distance 800af9f8); recorded DQA / DQB. Then RotTransPers 8004a64c (projection.py)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Compare the merchant (menu request 4) with the owned US merchant program, kernel directory 16 file 7 (base 801c5000).
 
 The retail program runs under unicorn from its main control 801ccad8 on scripted pad codes (the code the frame routine

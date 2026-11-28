@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: AGPL-3.0-only
 """Retail oracle for the Gear draw's light state: the battle mode runs under unicorn as retail_battle_heap.py runs it, and
 each frame records what the Gear draw 800a9a50 computes before its packets:
 

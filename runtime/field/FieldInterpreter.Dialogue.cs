@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: AGPL-3.0-only
 namespace Xeno.Field;
 
 /// <summary>Dialogue window family (field overlay; dialogue entry 8009c5a8). One handler per opcode.</summary>
