@@ -91,10 +91,15 @@ class DesktopRelease:
     def download(self, filename):
         """Fetch an official Godot release file and verify it against the release's SHA-512 sums."""
         target = self.cache / filename
+        sums_file = self.cache / "SHA512-SUMS.txt"
         base = f"https://github.com/godotengine/godot/releases/download/{self.VERSION}-stable/"
+        if not sums_file.exists():
+            sums_text = urllib.request.urlopen(base + "SHA512-SUMS.txt").read().decode()
+            sums_file.write_text(sums_text, encoding="utf-8")
+        else:
+            sums_text = sums_file.read_text(encoding="utf-8")
+        expected = next(line.split()[0] for line in sums_text.splitlines() if line.endswith(filename))
         if not target.exists():
-            sums = urllib.request.urlopen(base + "SHA512-SUMS.txt").read().decode()
-            expected = next(line.split()[0] for line in sums.splitlines() if line.endswith(filename))
             print("download", base + filename, flush=True)
             partial = target.with_suffix(target.suffix + ".download")
             urllib.request.urlretrieve(base + filename, partial)
@@ -170,8 +175,6 @@ class DesktopRelease:
         # The qualified editor is the engine release's own editor/ entry: the official Godot editor
         # with the engine's rebuilt Godot API assemblies beside it. It is a local tool, never vendored.
         qualified = self.cache / "qualified" / self.runtime["commit"] / self.args.target
-        if not any(candidate.is_file() for candidate in qualified.glob("Godot_v*")):
-            self.unzip(self.sdk_archive(), qualified, prefix="editor/")
 
         def find_editor():
             for candidate in sorted(qualified.glob("Godot_v*")):
@@ -184,16 +187,19 @@ class DesktopRelease:
                     return inner
             return None
 
+        if find_editor() is None:
+            self.unzip(self.sdk_archive(), qualified, prefix="editor/")
         editor_binary = find_editor()
         if editor_binary is None:
             raise RuntimeError("The engine SDK archive holds no editor for " + self.args.target)
         if host == "Darwin":
             # The editor's own entitlements are kept when its replaced API resources are re-signed.
-            entitlements = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(editor_binary.parent.parent)])
+            bundle = editor_binary.parents[2]
+            entitlements = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(bundle)])
             signing = qualified / "editor.entitlements"
             signing.write_bytes(entitlements)
-            self.run("codesign", "--force", "--deep", "--sign", "-", "--options=runtime", "--entitlements", signing, str(editor_binary.parent.parent))
-            self.run("codesign", "--verify", "--deep", "--strict", str(editor_binary.parent.parent))
+            self.run("codesign", "--force", "--deep", "--sign", "-", "--options=runtime", "--entitlements", signing, str(bundle))
+            self.run("codesign", "--verify", "--deep", "--strict", str(bundle))
         editor_binary.chmod(editor_binary.stat().st_mode | 0o111)
         api = self.sdk / ".dependencies/godot-api"
         if host == "Windows":
@@ -254,11 +260,11 @@ using System.IO;
 using System.Reflection;
 
 foreach (var path in args)
-{{
+{
     var name = AssemblyName.GetAssemblyName(path);
     var module = Assembly.LoadFile(Path.GetFullPath(path));
     Console.WriteLine(name.Version + " " + module.ManifestModule.ModuleVersionId);
-}}
+}
 """, path)
         return result.strip().splitlines()[-1].strip()
 

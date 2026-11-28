@@ -32,14 +32,14 @@ jobs:
         os: [ubuntu-22.04, windows-2022, macos-15]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: [[vault:v1:1e8dabf8-7785-473d-b6eb-38a636656bb7]]
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
           sparse-checkout-cone-mode: false
           sparse-checkout: |
             /packaging/release.py
             /tests/release/
-      - uses: [[vault:v1:4c48c397-cbd4-4c68-8359-cf7a0e2f8bbf]]
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Check release preflight and provenance without exporting
@@ -60,13 +60,13 @@ jobs:
     env:
       TARGET: ${{ matrix.target }}
     steps:
-      - uses: [[vault:v1:1e8dabf8-7785-473d-b6eb-38a636656bb7]]
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: [[vault:v1:4c48c397-cbd4-4c68-8359-cf7a0e2f8bbf]]
+      - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - uses: [[vault:v1:8587f8b8-36dc-4e83-8b3e-3da2b81bf1dc]]
+      - uses: actions/setup-dotnet@v4
         with:
           dotnet-version: '10.0.403'
       - name: Install the desktop runtime dependencies
@@ -76,7 +76,7 @@ jobs:
         shell: bash
         run: python packaging/release.py "$TARGET" --version "$BUILD_VERSION"
       - name: Upload player archives only
-        uses: [[vault:v1:9395d8a1-0dfa-4b6e-8f8c-9ef9ace59c49]]
+        uses: actions/upload-artifact@v4
         with:
           name: ProjectZenogias-${{ matrix.target }}
           path: |
@@ -91,10 +91,10 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: [[vault:v1:1e8dabf8-7785-473d-b6eb-38a636656bb7]]
+      - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - uses: [[vault:v1:4e89c9e9-94a8-48df-8560-8df23855a9d4]]
+      - uses: actions/download-artifact@v4
         with:
           path: release-dist
           merge-multiple: true
@@ -112,4 +112,4 @@ jobs:
           else
             release_args+=(--target "$GITHUB_SHA")
           fi
-          gh release create "$BUILD_VERSION" release-dist/*.zip release-dist/*.zip.sha256 "[[vault:v1:77048e0a-78c2-49d3-8066-282bc26e78f7]]"
+          gh release create "$BUILD_VERSION" release-dist/*.zip release-dist/*.zip.sha256 "${release_args[@]}"

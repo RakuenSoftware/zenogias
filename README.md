@@ -80,7 +80,7 @@ A player needs the owner's own discs. The first launch verifies and installs the
 no game data.
 
 `packaging/export_linux.sh` remains the development export, and `packaging/check_export_linux.sh --disc-root=DIR
-OUTDIR` launches its result as a player would — splash, boot movie, title, [[vault:v1:f05a7133-65e5-467d-8b2e-f7754ba46159]],
+OUTDIR` launches its result as a player would — splash, boot movie, title, New Game,
 field 4 — after `packaging/export_linux.sh --validation`.
 ## The discs
 
@@ -99,7 +99,7 @@ See [installation, runtime and validation](docs/BOOT_RUNTIME.md), [the runtime p
 
 ## Disc 1: played through
 
-The disc 1 route has been played from [[vault:v1:f05a7133-65e5-467d-8b2e-f7754ba46159]] to the disc change (story
+The disc 1 route has been played from New Game to the disc change (story
 progress 249, field 612) on the installed discs, **using normal pad input only**. The run ends with the native "Save?"
 prompt, a disc-change save written for disc 2, and a seamless switch into disc 2's first field (670).
 
@@ -130,22 +130,22 @@ then returns to the title. This is not full retail parity.
 
 ## The reconstruction material
 
-[[vault:v1:b77ab107-10b0-4c57-a380-17b9741784a0]] 2 scenario, the official-source research, the English revision records and their tools live in the sibling
+The Disc 2 scenario, the official-source research, the English revision records and their tools live in the sibling
 project `../xeno-disc2`, which is its own repository. This repository links out to it rather than owning it:
 
 - [Playable campaign brief](../xeno-disc2/PLAYABLE_CAMPAIGN_BRIEF.txt): the continuous fifteen-chapter route.
 - [Scenario](../xeno-disc2/SCENARIO.txt): preserved events, proposed gameplay and revelation gates.
 - [Expansion drafts](../xeno-disc2/EXPANSION_DRAFT_01.txt): numbered scene drafts continue through the other `EXPANSION_DRAFT_*.txt` files.
-- [[[vault:v1:c3e16f2b-821f-43f0-8fe5-0e3909c9d154]] audit](../xeno-disc2/PERFECT_WORKS_BOTH_DISCS.txt): omissions, supplementary history and material already present in the game.
+- [Perfect Works audit](../xeno-disc2/PERFECT_WORKS_BOTH_DISCS.txt): omissions, supplementary history and material already present in the game.
 - [Restoration register](../xeno-disc2/RESTORATION_REGISTER.json) and [source catalogue](../xeno-disc2/SOURCES.json): evidence and remaining verification.
 - [English revision records](../xeno-disc2/script/ENGLISH_REVISIONS.json) and [editorial policy](../xeno-disc2/script/EDITORIAL_POLICY.txt): targeted corrections, preservation locks, optional choices and holds.
 - [Chronology checks](../xeno-disc2/CHRONOLOGY_PASS_03.txt) and [character knowledge](../xeno-disc2/CHARACTER_KNOWLEDGE.txt): context that new scenes must respect.
 - [Emeralda's character arc](../xeno-disc2/EMERALDA_SCENE_PASS.txt) and [antagonist scene plan](../xeno-disc2/ANTAGONIST_SCENE_PLAN.txt): source-based integration and dialogue order for the latest pass.
-- [[[vault:v1:a72e1ec6-445c-41fe-ac33-8343dd7643dd]] script](../xeno-disc2/NEW_SCRIPT.txt): the Japanese-first retranslation of both discs, with its package and tools.
+- [New script](../xeno-disc2/NEW_SCRIPT.txt): the Japanese-first retranslation of both discs, with its package and tools.
 
 New staging is identified separately from released dialogue, surviving unused material, official supplementary writing
 and explicit developer statements. The drafts are not presented as a recovered Takahashi screenplay.
-[[vault:v1:0f5154ae-5bf1-44a0-8c16-7172ead47cfc]] is the lowest priority; the current scenes use her established NPC
+Playable Margie is the lowest priority; the current scenes use her established NPC
 role. Hammer's iconic `MAD SKILLZ` moment is preserved.
 
 ## What an implementor replaces
@@ -184,6 +184,6 @@ line of text and still be running Xenogears, because the interpreter is what mak
 
 AGPL-3.0-only. See [LICENSE](LICENSE).
 
-Zenogias is independent and unofficial, and is not affiliated with or endorsed by [[vault:v1:c21a615c-5b77-4da4-ac45-5637abe886b0]].
+Zenogias is independent and unofficial, and is not affiliated with or endorsed by Square Enix.
 Xenogears and its original content and branding belong to their respective rights holders. This project's code
 licence grants no rights to the original game or its assets.

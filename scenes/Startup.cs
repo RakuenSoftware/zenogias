@@ -58,13 +58,17 @@ public partial class Startup : Control
         var directories = new Stack<string>();
         directories.Push("res://");
         while (directories.TryPop(out var directory))
+        {
+            var prefix = directory.EndsWith("/") ? directory : directory + "/";
+            foreach (var sub in DirAccess.GetDirectoriesAt(directory))
+                directories.Push(prefix + sub);
             foreach (var file in DirAccess.GetFilesAt(directory))
             {
-                var path = directory + (directory.EndsWith("/") ? "" : "/") + file;
+                var path = prefix + file;
                 if (forbidden.Contains(System.IO.Path.GetExtension(path)))
                     throw new InvalidOperationException("Source, symbols or disc data in the player: " + path);
-                directories.Push(path);
             }
+        }
     }
 
     private void Choose(int disc) { ChoosingDisc = disc; var picker = GetNode<FileDialog>("DiscPicker"); picker.Title = "Choose Xenogears Disc " + disc; picker.PopupCenteredRatio(.75f); }

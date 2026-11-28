@@ -118,7 +118,7 @@ becomes a property of the build.
 ## What stays fixed
 
 The game is the game. The central released narrative and ending are preserved. Newly written material is attributed
-as newly written. The interpretation of retail behaviour rests on the original Japanese, on the [[vault:v1:c3e16f2b-821f-43f0-8fe5-0e3909c9d154]]
+as newly written. The interpretation of retail behaviour rests on the original Japanese, on the Perfect Works
 and on first-party developer information, and it distinguishes a direct developer statement from other official book
 writing, from named staff and from fan interpretation.
 
