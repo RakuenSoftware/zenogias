@@ -6,8 +6,7 @@ pad input only. The run ends with the native "Save?" prompt, a disc-change save 
 into disc 2's first field (670).
 
 `tests/routes/disc1.route` is that run's route: 5817 comma-separated steps of field numbers, coordinates and talk/pad/save
-steps. It contains no retail text. The memory-card saves, run logs, captures and planning notes stay local and ignored, as
-AGENTS.md requires.
+steps. It contains no retail text. The memory-card saves, run logs, captures and planning notes stay local and ignored.
 
 ## Running it
 

@@ -171,7 +171,7 @@ logical name when the game plays it; the disc's own data stays underneath and ru
 
 ## Verification
 
-Logic checks run headlessly; rendered checks use an isolated virtual display (see `AGENTS.md`). The disc checks take the
+Logic checks run headlessly; rendered checks use an isolated virtual display, never the desktop. The disc checks take the
 copy install with `--disc-root=PATH` (or `--discs=PATH` for the domain contracts) and never touch the player's files.
 
 ```sh
@@ -192,10 +192,6 @@ and encounters (`validate_disc_battle`, `validate_disc_encounter`), Battling (`v
 offline MIPS sandbox (Unicorn) of the original executable and overlays: they read the disc through `oracle/`
 (`oracle/xenogears_disc.py`) and write cases the C# contracts compare against (`tests/fieldvm`, `tests/battlevm`,
 `tests/battlefx`, `tests/gearvm`, `tests/battleui`, `tests/validate_*.py`).
-
-Earlier notes on retail behaviour written for the removed install-time pipeline remain in the repository history
-(`git show 7b30aae:docs/BOOT_RUNTIME.md`); their addresses are still the specification, their file and validator
-references are not.
 
 ## Provenance
 

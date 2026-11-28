@@ -1,3 +1,6 @@
+# Local agent instructions (per-machine, not shared)
+/AGENTS.md
+
 # Local disc images and source inputs
 /*.bin
 /*.chd
