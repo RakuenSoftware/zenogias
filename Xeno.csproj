@@ -8,7 +8,10 @@
     <AssemblyName>Xeno</AssemblyName>
     <!-- The engine is the vendored binary SDK from wol-engine-release (packaging/vendor_engine.py), never its source. -->
     <WolEngineSdkRoot>$(MSBuildProjectDirectory)/addons/wol_engine/platforms/$(WolEngineTarget)</WolEngineSdkRoot>
-    <GodotApiConfiguration Condition="'$(Configuration)' == 'Release'">Release</GodotApiConfiguration>
+    <!-- The published player carries the Release Godot API. Godot's own SDK already maps Debug
+         to the Debug API and ExportRelease to the Release one; overriding it here as Release only
+         for the Release configuration made the export fall back to Debug and ship the wrong assembly. -->
+    <GodotApiConfiguration Condition="'$(Configuration)' != 'Debug'">Release</GodotApiConfiguration>
   </PropertyGroup>
   <!-- The exported release (packaging/export_linux.sh): precompiled (ReadyToRun) so the launch does not wait on the JIT.
        XenoReadyToRun=false turns it off for comparison. -->

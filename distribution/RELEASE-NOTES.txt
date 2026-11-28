@@ -1,0 +1,27 @@
+SPDX-License-Identifier: AGPL-3.0-only
+
+Preview of [[vault:v1:a07bd7f9-4bb3-4c78-82d6-11006b07ef7d]], an independent, unofficial Xenogears runtime.
+The launch splash and window/application icons use the shared WoL engine artwork.
+Not affiliated with or endorsed by [[vault:v1:c21a615c-5b77-4da4-ac45-5637abe886b0]]. Original game content and
+branding belong to their respective rights holders.
+
+Downloads: Linux x86_64, Windows x86_64, and universal macOS (Intel/[[vault:v1:54bd7586-f61b-409f-8f92-4478db2f479c]]).
+Each ZIP includes the compiled game, vendored engine, self-contained Godot/.NET
+runtime and third-party notices. Extract the whole ZIP and keep its files together.
+The adjacent .zip.sha256 files provide download checksums.
+
+You must supply your own US Xenogears discs (SLUS-01040 and SLUS-01041) as BIN/CUE. Installation
+verifies their files locally. No retail game assets, disc images, BIOS, original-game fonts, music, movies,
+dialogue, manual or installed-disc cache are supplied in these packages.
+
+[[vault:v1:a07bd7f9-4bb3-4c78-82d6-11006b07ef7d]] is a scene interpreter: it runs the original Xenogears scripts
+from the discs and asks an engine-agnostic interface for what to draw. This preview
+vendors the audited Linux, Windows and macOS engine SDKs from the public
+wol-engine-release repository. The disc 1 route has been played from [[vault:v1:f05a7133-65e5-467d-8b2e-f7754ba46159]] to the
+disc change on real pad input; disc 2 beyond that boundary is still being built.
+macOS previews are ad-hoc signed and are not notarized. This is preview software;
+visual fidelity and retail parity remain subject to the limitations in the README.
+
+[[vault:v1:a07bd7f9-4bb3-4c78-82d6-11006b07ef7d]] code remains AGPL-3.0-only. Third-party software retains its own licences.
+That licence does not grant rights to the original game's content. Requiring an
+owned disc is not a legal clearance or a guarantee against third-party complaints.
