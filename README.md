@@ -1,4 +1,4 @@
-# Xenogears
+# Project Zenogias
 
 **Zenogias is a scene interpreter for Xenogears.** It runs the original scripts from the original discs and turns them
 into calls that any engine can answer. It is not a decompilation-and-recompilation, and not a port that has to be
