@@ -88,27 +88,30 @@ by the presentation layer, so that an implementor without the pack system can su
 The phases below are **the plan, not a description of today's tree**. Several are not implemented; that is expected
 and not a defect.
 
-**Phase 8 — Publish the interface.**
+They continue the numbering in `docs/RUNTIME_PLAN.md`, where P0-P8 built the runtime that reads the discs and P8 removed
+the install-time conversion. These are the phases that follow it.
+
+**Phase 9 — Publish the interface.**
 Specify the seam so it can be implemented from the specification, without reading a thousand source files: the
 interfaces, their semantics, the retail addresses that justify each member, and the contract each one carries. The
 C# interfaces become the reference implementation of that specification. Extend the boundary beyond C# so the interface
 can be implemented in another language, and state the engine-agnostic types the interpreter requires of its host.
 
-**Phase 9 — Separate script from event.**
+**Phase 10 — Separate script from event.**
 Today the interpreter reads the retail bytecode and there is one script source. The goal is a script layer that is
 *overridable*: an implementor can supply their own event scripts, and the interpreter runs either the original
 bytecode or the replacement, with the same handler semantics. New events become possible without patching the
 interpreter.
 
-**Phase 10 — Separate resources from presentation.**
+**Phase 11 — Separate resources from presentation.**
 Models, textures and other assets move from "what the disc happens to carry" to "what the adapter resolves", so an
 implementor can bring their own without a pack format and without touching the interpreter.
 
-**Phase 11 — Widen the substitution vocabulary.**
+**Phase 12 — Widen the substitution vocabulary.**
 The pack key families grow beyond audiovisual: models, textures, script blocks, event definitions and translations
 become first-class replaceable resources with their own formats and their own integrity rules.
 
-**Phase 12 — Make the boundary enforced.**
+**Phase 13 — Make the boundary enforced.**
 A check that fails when the interpreter layer names an engine type, so "engine-agnostic" stops being a convention and
 becomes a property of the build.
 

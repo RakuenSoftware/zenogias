@@ -1,18 +1,47 @@
-XENO AND THE SHARED WOL ENGINE
-Requirement recorded2026-11-01
+ZENOGIAS, THE INTERPRETER, AND THE SHARED WOL ENGINE
+Requirement recorded 2026-11-01; restated as an interpreter boundary 2026-11-28
 
-Xeno repository:git@github.com:RakuenSoftware/zenogias.git
-Engine SDK releases:https://github.com/RakuenSoftware/wol-engine-release/releases
-Xeno never contains engine source; it vendors the published binary SDK.
+Zenogias repository: git@github.com:RakuenSoftware/zenogias.git
+Engine SDK releases: https://github.com/RakuenSoftware/wol-engine-release/releases
+Zenogias never contains engine source; it vendors the published binary SDK.
 
-AUTHOR'S REQUIREMENT
-Xeno uses wol-engine for its renderer and the same underlying HD2.5D foundation
-as all of that engine's game consumers. This is a shared engine requirement,
-not merely a request to imitate its look with an independent implementation.
+THE REQUIREMENT
+Zenogias uses wol-engine for its renderer and the same underlying HD2.5D foundation
+as all of that engine's game consumers. This is a shared engine requirement, not
+merely a request to imitate its look with an independent implementation.
+
+WHAT THE PROJECT IS
+Zenogias is a scene interpreter for Xenogears. It runs the original Xenogears
+scripts from the original discs and turns them into calls that an engine can
+answer. It is not a decompilation-and-recompilation of the game, and not a port
+that must be rebuilt whenever the presentation layer changes.
+
+Three layers, with a boundary between them:
+
+  THE INTERPRETER owns the script and the game state: opcodes, scheduling,
+  variables, call frames, one campaign state and one roster. It never draws,
+  never loads a texture and never names an engine type.
+
+  THE INTERFACE is what the interpreter asks the world to do. It is the reusable
+  artifact: an implementor answers it with their engine's calls.
+
+  THE ADAPTER is one implementation of that interface. This repository's answer
+  uses wol-engine.
+
+Measured on the current tree: runtime/field (72 files), runtime/worldmap (47),
+runtime/battling (23) and runtime/menu (25) contain no reference to Wol.Engine
+at all, and runtime/field/IFieldHost.cs names no engine type even in a comment.
+Sixteen interfaces make up the seam. The engine-specific code is concentrated in
+the adapter: runtime/XenoFieldHost.*, scenes/field/DiscBattleView.*,
+scenes/battling/*, and the state classes that own presentation.
+
+See docs/PROJECT_GOALS.md for the phases ahead: publishing the interface,
+separating scripts from events, separating resources from presentation, widening
+the substitution vocabulary, and making the boundary enforced by a check.
 
 OWNERSHIP
 wol-engine owns the common rendering mechanisms and their runtime contracts.
-Xeno consumes them and supplies its game content, staging and rules. Shared
+Zenogias consumes them and supplies its game content, staging and rules. Shared
 renderer fixes belong upstream once, with all consumers using that implementation.
 Do not copy the engine into this repository or create game-specific wrappers
 that conceal duplicate rendering behavior.
@@ -22,41 +51,47 @@ capabilities as they are exposed. Xeno-specific scenes, authored camera framing,
 art, materials and content configure that foundation. They do not redefine the
 shared renderer or require WoL's gameplay or campaign to become Xeno's rules.
 
+The engine is one adapter among possible ones. An implementor who wants Unity, a
+bespoke renderer or a browser implements the same interface against their engine
+and gets the same game. Nothing in the interface may require wol-engine.
+
 CURRENT INTEGRATION STATUS
-Xeno vendors the engine's published binary SDK at addons/wol_engine
+Zenogias vendors the engine's published binary SDK at addons/wol_engine
 (packaging/vendor_engine.py): the managed WolEngine and WolEngine.Core assemblies,
 the native spatial extension for Linux, Windows and macOS, the Godot API
 assemblies the engine is qualified against, empty C# resource identity stubs
 and engine scenes. VENDOR.json names the wol-engine-release runtime-<commit>
-release and every file hash; CI checks them and refuses non-empty engine
-source. Xeno registers the engine's SceneManager, DisplaySettings and
-InputBindings autoloads from the SDK; the engine owns scene transitions and
-rendered-node retirement. Engine changes are made in wol-engine and reach Xeno
-through a new SDK release.
+release and every file hash; CI checks them and refuses non-empty engine source.
+Zenogias registers the engine's SceneManager, DisplaySettings and InputBindings
+autoloads from the SDK; the engine owns scene transitions and rendered-node
+retirement. Engine changes are made in wol-engine and reach Zenogias through a
+new SDK release.
 
-NEXT IMPLEMENTATION BOUNDARY
-The boot/title milestone now loads original local content through Godot's
-shared Compatibility renderer with the same presentation settings as the X
-consumer. Video and title UI use the engine's existing scene lifecycle owner.
-This verifies the consumer dependency and 2D presentation path. It does not
-claim that Xenogears field geometry, sprites, lighting, walkmeshes or the full
-HD2.5D world presentation have already been imported. Those are later consumers
-of the same engine, not permission for a separate PS1 renderer.
+EVENT EXECUTION
+Zenogias runs the original Xenogears scripts itself. One C# interpreter per
+script language reads the bytecode from the disc, decodes each opcode once and
+runs the one handler for it: FieldInterpreter for the field scripts,
+BattleEventInterpreter for battle events and EnemyAiInterpreter for enemy AI.
+The Gear action programs and the world map have their own owners. All of them
+operate over one campaign state and one roster; there is no second copy of the
+party, the inventory or the variables.
+
+There is no intermediate converted program and no per-script generated code.
+Installation copies the discs' data off the owner's discs and nothing else: the
+file table, the movie streams as raw sectors and the boot executable, with a
+SHA-256 per file. What the interpreter runs is the original script.
+
+Xenogears opcode handling belongs in this repository, not upstream: it is the
+game's own semantics, not a shared engine mechanism. Missing mechanisms in the
+*rendering* belong in wol-engine. The line is between the game's meaning and
+the engine's presentation.
+
+SOURCE DATA AND THE RENDERER
+PlayStation maps and walkmeshes can inform layout and asset work. Their
+presentation still uses wol-engine's shared HD2.5D foundation. Noah and
+XenoREADER are local research references, not alternate runtime renderers or
+engine dependencies. Reusing layout evidence does not authorize a separate
+PlayStation rendering pipeline in Zenogias.
 
 Authoritative engine boundary:
 https://github.com/RakuenSoftware/wol-engine/blob/12839b27ee2a00c991d8bf50caa8640cd9f183b6/docs/repository_boundaries.md
-
-SOURCE DATA AND THE RENDERER
-Original PlayStation maps and walkmeshes can inform layout and asset work.
-Their presentation still uses wol-engine’s shared HD2.5D foundation. Noah and
-XenoREADER are local research references, not alternate runtime renderers or
-engine dependencies. Reusing layout evidence does not authorize a separate
-PlayStation rendering pipeline in Xeno.
-
-EVENT EXECUTION
-Xeno translates original disc scripts into shared flow/predicate/mutation and
-command data during installation. All runtime event execution belongs to the
-engine's WorldEventRuntime. Xeno owns source conversion, translated catalogs,
-content packs and presentation adapters; no Xenogears opcode interpreter runs
-in Xeno. Original assets and scripts are implementation targets for the shared
-engine. Missing mechanisms belong upstream, not in a parallel game executor.
