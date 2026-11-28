@@ -11,6 +11,7 @@
 /Noah/
 /XenoREADER/
 /tools/
+!/tools/release.py
 
 # Tool caches and future engine import/build output
 __pycache__/

@@ -54,7 +54,7 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y libxkbcommon0 libxcursor1 libxinerama1 libxi6 libgl1
       - name: Build, audit and package the player
         shell: bash
-        run: python tools/release.py "$TARGET" --version "$BUILD_VERSION"
+        run: python packaging/release.py "$TARGET" --version "$BUILD_VERSION"
       - name: Upload player archives only
         uses: [[vault:v1:9395d8a1-0dfa-4b6e-8f8c-9ef9ace59c49]]
         with:

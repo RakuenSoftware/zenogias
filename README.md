@@ -57,10 +57,10 @@ To move to a newer engine, publish its SDK through wol-engine-release, then run
 
 ## Releases
 
-`tools/release.py` builds the desktop player for one target on its native host:
+`packaging/release.py` builds the desktop player for one target on its native host:
 
 ```sh
-python3 tools/release.py linux-x64 --version v0.1.0-preview.main.1
+python3 packaging/release.py linux-x64 --version v0.1.0-preview.main.1
 ```
 
 It takes the engine SDK archive from [wol-engine-release](https://github.com/RakuenSoftware/wol-engine-release),
