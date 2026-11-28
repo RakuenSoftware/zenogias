@@ -65,8 +65,16 @@ public partial class Startup : Control
             foreach (var file in DirAccess.GetFilesAt(directory))
             {
                 var path = prefix + file;
-                if (forbidden.Contains(System.IO.Path.GetExtension(path)))
+                var ext = System.IO.Path.GetExtension(path);
+                if (ext.Equals(".cs", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (!string.IsNullOrWhiteSpace(FileAccess.GetFileAsString(path)))
+                        throw new InvalidOperationException("Source code in the player: " + path);
+                }
+                else if (forbidden.Contains(ext))
+                {
                     throw new InvalidOperationException("Source, symbols or disc data in the player: " + path);
+                }
             }
         }
     }

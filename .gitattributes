@@ -1,0 +1,2 @@
+# Vendored engine SDK files are verified by exact SHA-256 in addons/wol_engine/VENDOR.json.
+addons/wol_engine/** -text
