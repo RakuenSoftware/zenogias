@@ -196,9 +196,13 @@ class DesktopRelease:
             # The editor's own entitlements are kept when its replaced API resources are re-signed.
             bundle = editor_binary.parents[2]
             entitlements = subprocess.check_output(["codesign", "-d", "--entitlements", ":-", str(bundle)])
-            signing = qualified / "editor.entitlements"
-            signing.write_bytes(entitlements)
-            self.run("codesign", "--force", "--deep", "--sign", "-", "--options=runtime", "--entitlements", signing, str(bundle))
+            sign_cmd = ["codesign", "--force", "--deep", "--sign", "-", "--options=runtime"]
+            if entitlements.strip():
+                signing = qualified / "editor.entitlements"
+                signing.write_bytes(entitlements)
+                sign_cmd += ["--entitlements", str(signing)]
+            sign_cmd.append(str(bundle))
+            self.run(*sign_cmd)
             self.run("codesign", "--verify", "--deep", "--strict", str(bundle))
         editor_binary.chmod(editor_binary.stat().st_mode | 0o111)
         api = self.sdk / ".dependencies/godot-api"
@@ -257,13 +261,17 @@ class DesktopRelease:
         result = self.run_dotnet("""
 using System;
 using System.IO;
-using System.Reflection;
+using System.Reflection.Metadata;
+using System.Reflection.PortableExecutable;
 
 foreach (var path in args)
 {
-    var name = AssemblyName.GetAssemblyName(path);
-    var module = Assembly.LoadFile(Path.GetFullPath(path));
-    Console.WriteLine(name.Version + " " + module.ManifestModule.ModuleVersionId);
+    using var stream = File.OpenRead(Path.GetFullPath(path));
+    using var pe = new PEReader(stream);
+    var reader = pe.GetMetadataReader();
+    var version = reader.GetAssemblyDefinition().Version;
+    var mvid = reader.GetGuid(reader.GetModuleDefinition().Mvid);
+    Console.WriteLine(version + " " + mvid);
 }
 """, path)
         return result.strip().splitlines()[-1].strip()
@@ -366,7 +374,12 @@ foreach (var path in args)
             self.run(editor, "--headless", "--editor", "--import", "--path", stage, "--quit")
             self.run(editor, "--headless", "--path", stage, "--export-release", self.preset, output / self.executable)
         if self.native_platform == "macos":
-            self.run("codesign", "--force", "--deep", "--sign", "-", "--preserve-metadata=entitlements", output / self.executable)
+            has_sig = subprocess.run(["codesign", "-d", str(output / self.executable)], capture_output=True).returncode == 0
+            sign_cmd = ["codesign", "--force", "--deep", "--sign", "-"]
+            if has_sig:
+                sign_cmd.append("--preserve-metadata=entitlements")
+            sign_cmd.append(output / self.executable)
+            self.run(*sign_cmd)
             self.run("codesign", "--verify", "--deep", "--strict", output / self.executable)
         self.audit(output)
         shutil.copy2(self.root / "LICENSE", output / "LICENSE")
