@@ -55,11 +55,28 @@ dotnet build
 To move to a newer engine, publish its SDK through wol-engine-release, then run
 `packaging/vendor_engine.py --commit FULL_SHA --replace` and commit `addons/wol_engine`.
 
-A Linux release build (official Godot 4.7.2 .NET export template, ReadyToRun, baked shaders, splash and icon) is made
-with `packaging/export_linux.sh` into `build/export/linux/`. `packaging/check_export_linux.sh --disc-root=DIR OUTDIR`
-launches the result as a player would — splash, boot movie, title, [[vault:v1:f05a7133-65e5-467d-8b2e-f7754ba46159]],
-field 4 — after `packaging/export_linux.sh --validation`.
+## Releases
 
+`tools/release.py` builds the desktop player for one target on its native host:
+
+```sh
+python3 tools/release.py linux-x64 --version v0.1.0-preview.main.1
+```
+
+It takes the engine SDK archive from [wol-engine-release](https://github.com/RakuenSoftware/wol-engine-release),
+stages the project from a whitelist, exports with the qualified editor, audits the result and writes the archive and
+its checksum to `dist/`. The audit refuses source, disc data and development files in the package, checks that the
+pinned assemblies are the ones that shipped, and records what went in as `BUILD.json`.
+
+The three targets are `linux-x64`, `windows-x64` and `macos-universal`. The CI workflow builds each on its own host
+and publishes the archives as a preview release; see `.github/workflows/desktop.yml`.
+
+A player needs the owner's own discs. The first launch verifies and installs them locally, and the package carries
+no game data.
+
+`packaging/export_linux.sh` remains the development export, and `packaging/check_export_linux.sh --disc-root=DIR
+OUTDIR` launches its result as a player would — splash, boot movie, title, [[vault:v1:f05a7133-65e5-467d-8b2e-f7754ba46159]],
+field 4 — after `packaging/export_linux.sh --validation`.
 ## The discs
 
 Xeno needs the owner's own US Xenogears discs. First-run installation copies the two images off them into
