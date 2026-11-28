@@ -1,25 +1,45 @@
 # Xenogears
 
-A Xenogears reconstruction. The repository holds the playable game: the runtime that reads the original discs and
-runs the original scripts, the scenes that draw them, and the checks that prove the two agree.
+**Zenogias is a scene interpreter for Xenogears.** It runs the original scripts from the original discs and turns them
+into calls that any engine can answer. It is not a decompilation-and-recompilation, and not a port that has to be
+rebuilt whenever the presentation layer changes.
 
-The scenario, the source research and the English script work live in a separate project next door, `../xeno-disc2`.
-This repository is the runtime and the playable result.
+The aim is a **definitive, reusable play of Xenogears**: a specification anyone can bring up against any engine, with
+their own models, textures, events, scripts and translations, and get the same game underneath. The game logic is the
+original game's logic; the presentation is the implementor's.
 
-## What it is
+The repository holds that runtime: the interpreter, the typed campaign state, the interface the interpreter asks the
+world through, one adapter that answers it for the shared WoL engine, and the checks that prove the two agree. The
+scenario, the source research and the English script work live in a separate project next door, `../xeno-disc2`.
 
-Xeno consumes the shared WoL engine as the **binary SDK** published by
-[RakuenSoftware/wol-engine-release](https://github.com/RakuenSoftware/wol-engine-release) and uses the same underlying
-**HD2.5D rendering foundation** as the engine's other consumers. Shared rendering belongs in that engine. Xeno owns
-the game rules, the scenario, the script, the scenes and the content. See [the engine boundary](docs/ENGINE_BOUNDARY.txt)
-and the engine's [repository boundaries](https://github.com/RakuenSoftware/wol-engine/blob/main/docs/repository_boundaries.md).
+**[Project goals and the plan](docs/PROJECT_GOALS.md)** — what the interpreter is, what an implementor is expected to
+bring, and what the phases ahead are.
 
-The runtime is **C# on Godot 4.7.2 .NET**. The engine is vendored at `addons/wol_engine` as its published SDK: compiled
-managed and native binaries plus empty script identity stubs, **no engine source**. `VENDOR.json` records the release
-and the hash of every vendored file; CI verifies it.
+## How it is put together
 
-Python appears only **offline**, in `oracle/` and the disassembly tools at the repository root. It never runs as part
-of the game.
+Three layers, with a clear boundary between them.
+
+**The interpreter** owns the script and the game state: opcodes, scheduling, variables, call frames, one campaign state
+and one roster. It never draws, never loads a texture and never names an engine type. Measured on this tree,
+`runtime/field` (72 files), `runtime/worldmap` (47), `runtime/battling` (23) and `runtime/menu` (25) contain **zero**
+references to the engine. `runtime/field/IFieldHost.cs` is the largest of the sixteen interfaces that make up the
+seam, and it names no engine type at all.
+
+**The interface** is what the interpreter asks the world to do. It is the reusable artifact: an implementor answers it
+with their engine's calls.
+
+**The adapter** is one implementation of that interface — this repository's answer, using the shared WoL engine as the
+**binary SDK** published by
+[RakuenSoftware/wol-engine-release](https://github.com/RakuenSoftware/wol-engine-release) and its **HD2.5D rendering
+foundation**. Shared rendering belongs in that engine; Xeno owns the game rules, the scenario, the script, the scenes
+and the content. See [the engine boundary](docs/ENGINE_BOUNDARY.txt) and the engine's
+[repository boundaries](https://github.com/RakuenSoftware/wol-engine/blob/main/docs/repository_boundaries.md).
+
+The SDK is vendored at `addons/wol_engine`: compiled managed and native binaries plus empty script identity stubs,
+**no engine source**. `VENDOR.json` records the release and the hash of every vendored file; CI verifies it.
+
+The runtime is **C# on Godot 4.7.2 .NET**. Python appears only **offline**, in `oracle/` and the disassembly tools at
+the repository root. It never runs as part of the game.
 
 ## Building and running
 
@@ -106,6 +126,23 @@ and explicit developer statements. The drafts are not presented as a recovered T
 [[vault:v1:0f5154ae-5bf1-44a0-8c16-7172ead47cfc]] is the lowest priority; the current scenes use her established NPC
 role. Hammer's iconic `MAD SKILLZ` moment is preserved.
 
+## What an implementor replaces
+
+The retail assets are one *input* to the interpreter, not the output it is fixed to. An implementor brings their own:
+
+| | |
+| --- | --- |
+| **Engine** | Any. The interpreter asks the interface; their adapter answers it. |
+| **Models and textures** | Their own, in their own format, replacing retail assets wholly or in part. |
+| **Events and event scripts** | New events, layered over or replacing the original ones. |
+| **Translations** | Their own text, in their own script or language. |
+
+The runtime already supports a narrow form of this: a content pack may supply replacement dialogue for
+`text/field.d<disc>.<field>`, and bind movies, music, sound and pictures by logical name over the disc's own timeline.
+The installer refuses any key that is not audiovisual, so a pack can never carry event data. **Widening that
+vocabulary — models, textures, script blocks, event definitions — is future work**, described in
+[the project goals](docs/PROJECT_GOALS.md).
+
 ## What never belongs in this repository
 
 The discs belong to their owner. The released English and Japanese dialogue, the extracted script corpus, the converted
@@ -114,3 +151,9 @@ assets, the book scan, the third-party checkouts and the generated reports **sta
 project's `.gitignore` covers the retail corpus and the source archives.
 
 Their absence from a checkout does not mean that they were recovered cuts or that the translation is complete.
+
+## What stays fixed
+
+The game is the game. The central released narrative and ending are preserved; newly written material is attributed as
+newly written. Preservation is about the **play**, not the assets: an implementor may replace every model and every
+line of text and still be running Xenogears, because the interpreter is what makes it Xenogears.
