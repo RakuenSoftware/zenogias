@@ -74,7 +74,7 @@ chmod +x "$TEMPLATES"/linux_*.x86_64
 PROJECT=$ROOT/build/export/project
 mkdir -p "$PROJECT"
 rsync -a --delete --exclude=/.git --exclude=/build --exclude=/bin --exclude=/obj --exclude=/.godot --exclude='*.import' \
-  --exclude=/restoration --exclude=/.cache --exclude='/tests/*/bin' --exclude='/tests/*/obj' \
+  --exclude=/.cache --exclude='/tests/*/bin' --exclude='/tests/*/obj' \
   "$ROOT/" "$PROJECT/"
 cp "$ROOT/packaging/Xeno.sln" "$PROJECT/Xeno.sln"
 
