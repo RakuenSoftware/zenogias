@@ -283,5 +283,14 @@ public sealed class DiscBattleEventHost : IBattleEventHost
             _sound.EndVoice(); _voice = false; return false;
         }
     }
-    public void BattleRoutine9c0e0() => throw Missing("8009c0e0(0)");
+    /// <summary>OP4A -> 8009c0e0(0): party slot 0 enters attack level 4 for 3 command turns (entity +148h = 4, +162h = 3)
+    /// and character 0's Gear special-option word (8006ed0e, <see cref="CharacterState.GearCommandFlags"/>) gains bit 4000h (System Id).</summary>
+    public void BattleRoutine9c0e0()
+    {
+        var slot0 = _encounter.State[0];
+        slot0.AttackLevel = 4;
+        slot0.Mode4Turns = 3;
+        _encounter.World.Roster.Get(0).GearCommandFlags |= 0x4000;
+        Calls.Add("BattleRoutine9c0e0 slot=0");
+    }
 }

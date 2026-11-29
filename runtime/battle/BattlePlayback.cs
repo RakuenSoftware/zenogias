@@ -142,16 +142,17 @@ public sealed partial class BattlePlayback : IBattleEffectHost
         }
     }
 
-    /// <summary>801e962c (battle loader, disc file 2615 at 801e4000): the VRAM width in words a character's battle pictures
-    /// take, which moves the next on-foot party member's picture origin (801e6b58).</summary>
+    /// <summary>801e962c (battle loader, directory 12 file 4 at 801e4000, <see cref="XenoDisc.DirectoryFile"/>(12, 2)):
+    /// the VRAM width in words a character's battle pictures take, which moves the next on-foot party member's picture
+    /// origin (801e6b58).</summary>
     private static int PartyWidth(XenoDisc disc, int character)
     {
-        var loader = disc.File(BattleLoaderFile);
+        var loader = disc.DirectoryFile(BattleLoaderDirectory, BattleLoaderNumber);
         int at = 0x562c + character;   // 801e962c - 801e4000
-        return (uint)at < (uint)loader.Length ? loader[at] : throw new BattleEffectException($"The battle loader (disc file {BattleLoaderFile}) has no picture width for character {character} (801e962c).");
+        return (uint)at < (uint)loader.Length ? loader[at] : throw new BattleEffectException($"The battle loader (directory {BattleLoaderDirectory} number {BattleLoaderNumber}) has no picture width for character {character} (801e962c).");
     }
-    /// <summary>The battle loader overlay (801e4000) on the disc.</summary>
-    public const int BattleLoaderFile = 2615;
+    /// <summary>The battle loader overlay (801e4000): directory 12, file 4 (DirectoryFile(12, 2); disc 1 file 2615, disc 2 file 2610).</summary>
+    public const int BattleLoaderDirectory = 12, BattleLoaderNumber = 2;
 
     public int Random() => _random();
     public BattleEffectTask? SlotSprite(int slot) => (uint)slot < (uint)Bodies.Length ? Bodies[slot] : null;

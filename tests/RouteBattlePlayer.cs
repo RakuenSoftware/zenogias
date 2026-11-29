@@ -41,7 +41,7 @@ public sealed partial class RouteBattlePlayer
     private string? _button; private int _hold, _rest, _tapAge;
     // The turn's intent: what the player decided when the turn came.
     private long _turn = -1; private int _turnSlot = -1, _listed;
-    private enum Intent { Attack, HealItem, HealEpItem, ReviveItem, HealEther, OffensiveEther, AccuracyEther, Guard, Combo, Escape, FrameRepair }
+    private enum Intent { Attack, HealItem, HealEpItem, ReviveItem, HealEther, OffensiveEther, AccuracyEther, Guard, Combo, Escape, FrameRepair, CallGear }
     /// <summary>The HP share under which a member with nothing to heal it runs (--escape-share, default 0.3).</summary>
     public static double EscapeShare = 0.3;
     /// <summary>The HP share under which a member is healed (--heal-share, default 0.4), and an absolute HP under which a
@@ -205,7 +205,7 @@ public sealed partial class RouteBattlePlayer
             if(selection.Target==_wantTarget || (selection.Descriptor&7)!=0 && (state.AbilityTargets.Mask&~7)==0 && (state.AbilityTargets.Mask&(1<<_wantTarget))!=0)return Press("ui_accept");
             return TargetInput(selection.Target,_wantTarget,state.AbilityTargets.Mask);
         }
-        int goal = _intent switch { Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem => 2, Intent.HealEther or Intent.OffensiveEther when actor.Mounted => 0x13, Intent.FrameRepair => 0x18, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Combo => 7, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
+        int goal = _intent switch { Intent.HealItem or Intent.HealEpItem or Intent.ReviveItem => 2, Intent.HealEther or Intent.OffensiveEther when actor.Mounted => 0x13, Intent.FrameRepair => 0x18, Intent.HealEther or Intent.OffensiveEther or Intent.AccuracyEther => 4, Intent.Guard => 3, Intent.Combo => 7, Intent.CallGear => 0xa, Intent.Escape => actor.Mounted ? 0x17 : 9, _ => 1 };
         if (_intent == Intent.Attack && controls.AttackPage) return AttackInput(encounter);
         if (controls.Menu == goal)
         {
@@ -317,6 +317,14 @@ public sealed partial class RouteBattlePlayer
         bool striker = !actor.Mounted && !cures && _footEther.Striker(actor.Slot, state);
         if (striker && low >= 0 && share >= EscapeShare) { _log($"turn {who}: striker keeps attacking (slot {low} at {share:0.00}) {_footEther.Totals(actor.Slot)}"); low = -1; share = Math.Max(HealShare, EscapeShare); }
         if (escapeAll && (low < 0 || share >= EscapeShare)) { _intent = Intent.Escape; Escapes++; _log($"turn {who}: escape (escape-all)"); return; }
+        // Against a Gear-scale opponent, an on-foot party member whose ring offers Gear (page 0ah) calls its Gear first.
+        if (!actor.Mounted && actor.GearCommandHalfword == 0 && (actor.CommandTable & 0x100) == 0 && actor.Character.Gear.Id >= 0 && actor.Character.Gear.Hp > 0)
+        {
+            bool gearFoe = false;
+            for (int slot = 3; slot < BattleState.SlotCount && !gearFoe; slot++)
+                gearFoe = state[slot].Filled && state[slot].Hp > 0 && state[slot].Mounted;
+            if (gearFoe) { _intent = Intent.CallGear; _log($"turn {who}: call Gear (Gear opponent on screen)"); return; }
+        }
         // Grinding fights instead of running, but a fight the party cannot finish (the foes' HP has not fallen for
         // GrindStallTurns of its turns: physical-proof foes with the Ether spent) is left as a player would, by Escape.
         if (Grinding && !actor.Mounted)

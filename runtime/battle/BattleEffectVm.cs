@@ -295,11 +295,18 @@ public sealed partial class BattleEffectVm
 
     /// <summary>The task leaves the task list (8001cd94 / 8001cb48 / 800320e8). A sprite task's free (80022eb8) first
     /// releases its children when +ac bit 5 is set (80022f34..80022f4c -> 8001ce74): the module drawings c3 24 / c3 25 make
-    /// (801fc7b0, 801fc6fc set the bit) end with the task they draw.</summary>
+    /// (801fc7b0, 801fc6fc set the bit) end with the task they draw; then when +b0 bit 11 (0x800, spawned children) is set
+    /// (80022f54..80022f6c -> 8001d034) it clears +70 (Parent) on every surviving child so 98 (800c1e14) and other parent
+    /// readers see no parent.</summary>
     public void Release(BattleEffectTask task)
     {
         if (task.Released) return;
         if ((task.SpeedWord & 0x20) != 0) ReleaseChildren(task);
+        if ((task.U32(0xb0) & 0x800) != 0)
+        {
+            foreach (var other in Tasks) if (ReferenceEquals(other.Parent, task)) other.Parent = null;
+            task.Children.Clear();
+        }
         task.Released = true; task.Cursor = -1; task.Parent?.Children.Remove(task); Uncount(task); Host.Released(task);
     }
 

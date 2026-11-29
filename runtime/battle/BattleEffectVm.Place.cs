@@ -93,7 +93,8 @@ public sealed partial class BattleEffectVm
     /// x negated when the sprite faces mirrored, +ac bit 2; scaled by its +2c) added to its whole place.</summary>
     private static (int, int, int) Anchor(BattleEffectTask task, int at, int n, BattleEffectTask sprite, int group)
     {
-        if ((sprite.U32(0x3c) & 3) != 1) throw new BattleEffectException($"Battle effect bc {n:x2} at 0x{at:x} (task {task.Name}): {sprite.Name} draws no sprite, so 80020674 leaves the point unset.");
+        // A Gear target has no 2D sprite (+3c & 3 != 1); retail 80020674 skips the subgroup offset, so fall back to its whole place.
+        if ((sprite.U32(0x3c) & 3) != 1) return (sprite.S16(2), sprite.S16(6), sprite.S16(0xa));
         var groups = sprite.FrameSet?.Subgroups(sprite.Frame) ?? new (int, int, int)[8];
         int x = groups[group].X, y = groups[group].Y;
         if ((sprite.SpeedWord & 4) != 0) x = -x;

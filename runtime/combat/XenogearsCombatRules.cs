@@ -1000,6 +1000,8 @@ public sealed partial class XenogearsCombatRules : ICombatRules<XenoWorld, Comba
                 t.Status7c=t.Status80=t.Status84=t.Status88=t.Status8c=0;
                 packet.Type=2;packet.Amount=unchecked((ushort)t.CombatMaxHp)*arguments.Power/10;
                 battle.RecoveryMask|=1<<target.Slot;
+                // Retail 800722cc..800722e0: a revived combatant (800d2c9e) clears its dead ready mark (-1/0xff) and reloads readiness from ReadinessSaved.
+                target.ReadinessReady=0;target.Readiness=target.ReadinessSaved;
             }
             else if(arguments.Operation==CombatOperation.GearFrameRepair)
             {

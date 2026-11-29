@@ -391,7 +391,8 @@ public sealed partial class BattleEffectVm
     /// by +2c).</summary>
     private static (int X, int Y) PinPoint(BattleEffectTask sprite, int group)
     {
-        if ((sprite.U32(0x3c) & 3) != 1) throw new BattleEffectException($"Battle effect pin: {sprite.Name} draws no sprite, so 800b59bc leaves its subgroup point unset.");
+        // A Gear target has no 2D sprite (+3c & 3 != 1); retail 800b59bc skips the subgroup offset, so fall back to its whole place.
+        if ((sprite.U32(0x3c) & 3) != 1) return (sprite.S16(2), sprite.S16(6));
         var groups = sprite.FrameSet?.Subgroups(sprite.Frame) ?? new (int, int, int)[8];
         int x = groups[group & 7].X, y = groups[group & 7].Y;
         if ((sprite.SpeedWord & 4) != 0) x = -x;

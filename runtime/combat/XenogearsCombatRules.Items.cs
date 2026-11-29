@@ -113,6 +113,8 @@ public sealed partial class XenogearsCombatRules
             if (actor.CommandLoadout==2 && (actor.Status88&0x400)!=0) for (int index=22;index<=32;index++) if (index!=23) recipient.AbilityTargets[index]=0x2000;
             actor.Status7c=actor.Status80=actor.Status84=actor.Status88=actor.Status8c=0;
             actor.Hp=unchecked((ushort)(unchecked((int)actor.CombatMaxHp*factor)/10));items.ResultMask|=1<<recipient.Slot;
+            // Retail 800722cc..800722e0: a revived combatant (800d2c9e) clears its dead ready mark (-1/0xff) and reloads readiness from ReadinessSaved.
+            recipient.ReadinessReady=0;recipient.Readiness=recipient.ReadinessSaved;
         }
         for (int lane=0;lane<3;lane++)
         {

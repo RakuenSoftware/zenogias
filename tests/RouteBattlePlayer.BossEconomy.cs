@@ -93,13 +93,16 @@ public sealed partial class RouteBattlePlayer
         var state = encounter.State;
         if (striker && standing > 1) return false;
         if (!state.Controls.ItemsEnabled || (actor.CommandTable & 0x10) != 0 || actor.Mounted) return false;
-        // The fallen member worth a body most: the best turn shown (then the bigger max HP).
-        int fallen = -1; long fallenBest = -2;
+        // The fallen member worth a body most: one whose max HP survives the standing group hits first, then the best turn shown (then max HP).
+        int groupThreat = _threat.GroupSum(state);
+        int fallen = -1; long fallenBest = -2; bool fallenSurvives = false;
         for (int slot = 0; slot < 3; slot++)
         {
             if (!RouteFootRevivalPolicy.DeadTarget(state, slot)) continue;
+            bool survives = groupThreat == 0 || state[slot].MaxHp > groupThreat;
             long turn = _footEther.BestTurn(slot, state);
-            if (fallen < 0 || turn > fallenBest || turn == fallenBest && state[slot].MaxHp > state[fallen].MaxHp) { fallen = slot; fallenBest = turn; }
+            if (fallen < 0 || survives != fallenSurvives && survives || survives == fallenSurvives && (turn > fallenBest || turn == fallenBest && state[slot].MaxHp > state[fallen].MaxHp))
+            { fallen = slot; fallenBest = turn; fallenSurvives = survives; }
         }
         if (fallen < 0) return false;
         var bag = Bag(encounter); int item = -1; long revived = 0;
@@ -178,21 +181,27 @@ public sealed partial class RouteBattlePlayer
                 bool better = item < 0 || (heal >= need ? itemAmount < need || heal < itemAmount : itemAmount < need && heal > itemAmount);
                 if (better) { item = itemIndex[k]; itemAmount = heal; }
             }
-            // An item clears what the Ether does not.
-            if (item >= 0 && (ether < 0 || amount < need && itemAmount > amount)) { ether = -1; amount = itemAmount; }
+            // An item clears what a known Ether does not (and is preferred over gambling on an unseen Ether when the item heals substantially).
+            if (item >= 0 && (ether < 0 || amount < need && itemAmount > amount || known < 0 && itemAmount >= Math.Min(need, 300))) { ether = -1; amount = itemAmount; }
             else item = -1;
             return amount;
         }
+        int groupHit = _threat.GroupSum(state);
         int low = -1, needy = 0; long lowNeed = 0;
         for (int slot = 0; slot < 3; slot++)
         {
             var member = state[slot]; if (!member.Filled || member.Hidden || member.Hp <= 0 || member.MaxHp <= 0 || member.Mounted) continue;
-            bool needs = threshold > 0 ? member.Hp <= (striker ? threshold / 2 : threshold) && member.Hp < member.MaxHp && member.Hp <= BossHealCap * member.MaxHp
+            // When single exceeds MaxHp (instant kill) and BossFutile is off, heal to survive the group hit (if MaxHp > groupHit)
+            // rather than topping off members whose MaxHp cannot survive it anyway.
+            int effectiveThreshold = !BossFutile && single > member.MaxHp
+                ? (groupHit > 0 && member.MaxHp > groupHit ? groupHit : Math.Max((int)(member.MaxHp * HealShare), HealBelow))
+                : threshold;
+            bool needs = effectiveThreshold > 0 ? member.Hp <= (striker ? effectiveThreshold / 2 : effectiveThreshold) && member.Hp < member.MaxHp && member.Hp <= BossHealCap * member.MaxHp
                 : member.Hp / (double)member.MaxHp < Math.Max(HealShare, EscapeShare) || member.Hp < HealBelow;
             if (!needs) continue;
             // No HP outlasts a single hit bigger than the member's max HP: its heals only feed the next hit.
             if (BossFutile && single > 0 && member.MaxHp <= single) continue;
-            long need = Math.Min(member.MaxHp - member.Hp, Math.Max(1, (threshold > 0 ? threshold : (long)(member.MaxHp * HealShare)) - member.Hp + 1));
+            long need = Math.Min(member.MaxHp - member.Hp, Math.Max(1, (effectiveThreshold > 0 ? effectiveThreshold : (long)(member.MaxHp * HealShare)) - member.Hp + 1));
             needy++;
             if (low < 0 || member.Hp < state[low].Hp) { low = slot; lowNeed = need; }
         }

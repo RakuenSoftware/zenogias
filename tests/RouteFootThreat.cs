@@ -41,6 +41,9 @@ public sealed class RouteFootThreat
             long hp = state[slot].Filled ? state[slot].Hp : 0;
             if (hp != _hpNow[slot]) { _hpAtTurn[slot] = _hpNow[slot]; _hpNow[slot] = hp; }
         }
+        // A healing cast this player armed: the queue entry it runs in (latched before reading popups, which can appear on the same tick).
+        if (_cureCharacter >= 0 && _cureQueue < 0 && queue.Program == BattleProgram.PlayerTechnique && queue.Actor is { Slot: < 3 } caster && caster.Character.Id == _cureCharacter)
+            _cureQueue = queue.Running;
         for (int slot = 0; slot < 3; slot++)
         {
             ref readonly var popup = ref state.Displays[slot];
@@ -61,9 +64,6 @@ public sealed class RouteFootThreat
             _actionMask |= 1 << slot; _actionBiggest = Math.Max(_actionBiggest, popup.Amount);
             if ((_actionMask & (_actionMask - 1)) != 0) _group[attacker] = Math.Max(_group[attacker], _actionBiggest);
         }
-        // A healing cast this player armed: the queue entry it runs in.
-        if (_cureCharacter >= 0 && _cureQueue < 0 && queue.Program == BattleProgram.PlayerTechnique && queue.Actor is { Slot: < 3 } caster && caster.Character.Id == _cureCharacter)
-            _cureQueue = queue.Running;
     }
 
     /// <summary>A healing Ether cast was chosen: its recovery is remembered from the numbers it draws.</summary>
@@ -112,8 +112,7 @@ public sealed class RouteFootThreat
     /// <summary>The opponent to strike (-1: none standing).</summary>
     public int Focus(BattleState state)
     {
-        int prior = 1;
-        for (int slot = 3; slot < Slots; slot++) prior = Math.Max(prior, _biggest[slot]);
+        const int prior = 1;
         int best = -1; double bestScore = 0;
         for (int slot = 3; slot < Slots; slot++)
         {
