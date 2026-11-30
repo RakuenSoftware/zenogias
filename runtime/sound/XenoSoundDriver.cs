@@ -34,6 +34,7 @@ public sealed class XenoSoundDriver : IDisposable
     private const uint BankFree = 0x80038310;           // (handle)
     private const uint SetRegister = 0x80038428;        // (seds): sound-effect set, kept in memory while registered
     private const uint SetUnregister = 0x8003852c;      // (seds)
+    private const uint SetFind = 0x8003864c;            // (seds or 0, identifier) -> registered set handle or 0
     private const uint MusicOpen = 0x80039850;          // (smds) -> music handle (kept in memory while open)
     private const uint MusicStart = 0x80039a80;         // (handle, volume, ticks)
     private const uint MusicResume = 0x80039b68;        // (handle, volume, ticks): from its position
@@ -159,6 +160,8 @@ public sealed class XenoSoundDriver : IDisposable
         uint at = Allocate(seds); Call(SetRegister, unchecked((int)at)); return at;
     }
     public void UnregisterSoundSet(uint set) { Call(SetUnregister, unchecked((int)set)); Release(set); }
+    /// <summary>8003864c(0, identifier): whether a sound-effect set with this identifier (+0x14) is currently registered.</summary>
+    public bool HasSoundSet(int identifier) => Call(SetFind, 0, identifier & 0xffff) != 0;
 
     /// <summary>80039850: opens a music sequence; returns (handle, memory) — both are released by <see cref="CloseMusic"/>.</summary>
     public (int Handle, uint Memory) OpenMusic(byte[] smds)

@@ -203,7 +203,7 @@ public sealed class PsxVram
         if (u < 0 || v < 0 || width < 1 || height < 1 || u + width > 256 || v + height > 256) throw new InvalidDataException($"Texture rectangle ({u},{v},{width},{height}) leaves its 256x256 page.");
         int tx = (status & 15) * 64, ty = (status >> 4 & 1) * 256, depth = status >> 7 & 3;
         int px = (clut & 63) * 16, py = clut >> 6 & 0x3ff;
-        if (depth == 3) throw new InvalidDataException($"Texture page {status:#06x}: colour depth 3 is reserved.");
+        // PS1 GPU hardware (GP0 E1h) treats reserved colour depth 3 identically to 2 (15-bit direct), matching VramPictureSet.PageWords.
         if (depth < 2 && py >= Height) throw new InvalidDataException($"CLUT {clut:#06x} row {py} is outside VRAM.");
         var image = new RgbaImage(width, height); var pixels = image.Pixels;
         if (depth < 2)

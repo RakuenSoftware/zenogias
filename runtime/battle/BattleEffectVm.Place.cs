@@ -49,8 +49,8 @@ public sealed partial class BattleEffectVm
             // by +38 - +38 / 2; 8002047c..800204b4: the same four of the actor.
             case >= 0x12 and <= 0x15: point = Raised(Need(task.Target, "its target (+74)"), kind - 0x12); break;
             case >= 0x20 and <= 0x23: point = Raised(Need(Actor, "the actor (800c3e1c)"), kind - 0x20); break;
-            // 8002044c: the parent's place, untransformed.
-            case 0x16: point = Whole(Need(task.Parent, "its parent (+70)")); transform = false; break;
+            // 8002044c: the parent's place, untransformed (if the parent already ended and 8001d034 cleared +70, PS1 reads 0 from address 0).
+            case 0x16: point = task.Parent is { } parent ? Whole(parent) : (0, 0, 0); transform = false; break;
             // 800203e8: the screen centre against the GTE offset ((a0h - OFX) * 2, (70h - OFY) * 2) at the task's z.
             case 0x17: point = ((0xa0 - GeomOffset.X) * 2, (0x70 - GeomOffset.Y) * 2, task.S16(0xa)); transform = false; break;
             // 80020428: the task's own place, untransformed; 800203b0 / 800203cc first set / clear the kernel task's

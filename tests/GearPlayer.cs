@@ -84,9 +84,9 @@ public static partial class GearPlayer
             return fuel>=table[2].Fuel?0x20:fuel>=table[1].Fuel?0x10:fuel>=table[0].Fuel?0x80:0x40;
         }
         // Booster only when the ring offers it (a Gear whose command table disables it shows it greyed: right goes nowhere).
-        if(booster && (pilot.Gear.Status80&0x8000)==0 && (Tactics?fuel>=BoosterReserve*pilot.Gear.MaxFuel:fuel*2>=pilot.Gear.MaxFuel) && (controls.BoosterCommand || controls.AttackCommand && encounter.RingTarget(0)==0x15))return controls.BoosterCommand?0x20:0x2000;
+        if(booster && feedback?.HoldForSelfDrain!=true && (pilot.Gear.Status80&0x8000)==0 && (Tactics?fuel>=BoosterReserve*pilot.Gear.MaxFuel:fuel*2>=pilot.Gear.MaxFuel) && (controls.BoosterCommand || controls.AttackCommand && encounter.RingTarget(0)==0x15))return controls.BoosterCommand?0x20:0x2000;
         Xeno.Combat.BattleParticipant? enemy=null;for(int slot=3;slot<Xeno.Combat.BattleState.SlotCount;slot++)if(state[slot].Filled && state[slot].Hp>0 && state[slot].Mounted){enemy=state[slot];break;}
-        if(pilot.Id==3 && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
+        if(pilot.Id==3 && feedback?.HoldForSelfDrain!=true && enemy!=null && (enemy.Character.Gear.Status7c&0x10)==0 && encounter.TechniqueAvailable(0))return controls.TechniqueCommand?0x20:controls.AttackCommand?0x1000:0x2000;
         bool charge=Tactics && !BasicOnly && table.Length==15 && enemy!=null ? TacticalOpening(encounter,actor,feedback,fuel)<0 : fuel<table[0].Fuel+table[3].Fuel;
         if(charge && (controls.GuardCommand || !controls.AttackCommand || encounter.RingTarget(2)==0x12))
         {

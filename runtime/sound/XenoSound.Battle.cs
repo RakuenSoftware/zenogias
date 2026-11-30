@@ -122,6 +122,8 @@ public sealed partial class XenoSound
     /// registered by 80038428): returns its handle and the identifier (+0x14) its sounds are named by.
     /// </summary>
     public (uint Handle, int Identifier) RegisterSet(byte[] seds) => (Driver.RegisterSoundSet(seds), BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14)));
+    /// <summary>8003864c(seds, 0): whether a set with <paramref name="seds"/>'s identifier (+0x14) is already registered.</summary>
+    public bool HasSet(byte[] seds) => seds.Length >= 0x16 && Driver.HasSoundSet(BinaryPrimitives.ReadUInt16LittleEndian(seds.AsSpan(0x14)));
     /// <summary>8003852c: releases a set from <see cref="RegisterSet"/>.</summary>
     public void UnregisterSet(uint handle) => Driver.UnregisterSoundSet(handle);
     /// <summary>8003a094: stops the channels playing any sound of a set from <see cref="RegisterSet"/>.</summary>

@@ -326,7 +326,7 @@ public partial class DiscBattleView : Node3D
             gears.BundlePresentation = (slot, bundle) =>
             {
                 var drawing = bundle.Drawing;
-                if (drawing.Length < 2 || drawing[1].Length == 0) return false;
+                if (drawing.Length < 2 || drawing[1].Length == 0 || sound.HasSet(drawing[1])) return false;
                 bundleSets[bundle] = sound.RegisterSet(drawing[1]).Handle; return true;
             };
             gears.BundleRelease = (slot, bundle) => { if (bundleSets.Remove(bundle, out uint handle)) sound.UnregisterSet(handle); };

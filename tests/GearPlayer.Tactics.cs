@@ -42,6 +42,12 @@ public static partial class GearPlayer
         /// <summary>Displayed damage and recovery numbers on the enemies, this encounter.</summary>
         public long EnemyDamage { get; private set; }
         public long EnemyRecovered { get; private set; }
+        /// <summary>The most recent displayed self-damage an enemy dealt to itself, and the largest hit a party member dealt.</summary>
+        public int LastEnemySelfHit { get; private set; }
+        public int MaxPlayerHit { get; private set; }
+        /// <summary>True when a foe has both damaged itself and recovered more than our hits dealt, until its last self-damage
+        /// drops within one seen party hit (so Charge waits out self-halving instead of feeding counter-heals).</summary>
+        public bool HoldForSelfDrain => LastEnemySelfHit > 0 && EnemyRecovered >= 10000 && EnemyRecovered > EnemyDamage && (MaxPlayerHit <= 0 || LastEnemySelfHit > MaxPlayerHit);
 
         // Per party slot: the enemies' shown recovery total at the start of its last two turns, and whether the enemies showed
         // recovery in both of the intervals before this turn (a sustained heal: the burst window).
@@ -67,7 +73,7 @@ public static partial class GearPlayer
         private void ResetTally()
         {
             Array.Clear(_recoveredAt); Array.Clear(_recoveredBefore); Array.Fill(_turnSeen, -1); Array.Clear(_burst);
-            Array.Clear(_selfRepair); Array.Clear(_dealt); Array.Clear(_actions); Array.Fill(_lastAction, -1); MaxPartyHit = 0; EnemyDamage = EnemyRecovered = 0;
+            Array.Clear(_selfRepair); Array.Clear(_dealt); Array.Clear(_actions); Array.Fill(_lastAction, -1); MaxPartyHit = 0; EnemyDamage = EnemyRecovered = 0; LastEnemySelfHit = MaxPlayerHit = 0;
         }
 
         private void Tally(BattleState state, int slot, int kind, int amount)
@@ -81,7 +87,12 @@ public static partial class GearPlayer
                 if (actor.Slot == slot && kind == 2 && state[slot].Mounted) _selfRepair[slot] = Math.Max(_selfRepair[slot], amount);
                 return;
             }
-            if (kind == 0) EnemyDamage += amount; else if (kind == 2) EnemyRecovered += amount;
+            if (kind == 0)
+            {
+                if (actor.Slot >= 3) { if (amount > 0) LastEnemySelfHit = amount; }
+                else { EnemyDamage += amount; if (amount > MaxPlayerHit) MaxPlayerHit = amount; }
+            }
+            else if (kind == 2) EnemyRecovered += amount;
             if (actor.Slot >= 3 || !actor.Mounted || kind != 0 || queue.Program != BattleProgram.PlayerAttack || queue.Playback.Phase != Wol.Engine.Combat.SequencePhase.Playing) return;
             var current = queue.Playback.Current;
             if (current.Kind != BattleActionKind.Attack || (uint)current.DamageRecord >= 64) return;
@@ -146,6 +157,7 @@ public static partial class GearPlayer
     /// <summary>The attack-page opening a --gear-tactics pilot presses (a tier 1..3), 0 for a basic attack, -1 for Charge.</summary>
     private static int TacticalOpening(BattleEncounter encounter, BattleParticipant actor, Feedback? feedback, long fuel)
     {
+        if (feedback?.HoldForSelfDrain == true) return -1;
         var state = encounter.State; var table = encounter.GearAttacks; int learned = actor.Character.Abilities2;
         int level = Math.Min(state.GearTurnLevel, 3), aim = AimTier(encounter, actor, feedback);
         // No learned Deathblow: the basic attacks run until the tank no longer holds a weak attack and the first Deathblow's fuel.

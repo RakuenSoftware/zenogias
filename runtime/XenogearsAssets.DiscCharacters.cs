@@ -134,7 +134,11 @@ public partial class XenogearsAssets
     }
 
     /// <summary>The campaign's name for name control 0f 05 n (80034260): n &lt; 0x80 is name slot n (the entered name, else the
-    /// kernel's, directory 16 file 1). n &gt;= 0x80 reads RAM table 8006f2e8 (written by the field overlay, 80085f98..8008605c),
-    /// which is runtime state; it stays a character_name token, which the dialogue loader rejects until that state is modelled.</summary>
-    public static Func<int, string?> NameResolver(XenoWorld world, string[] kernelNames) => slot => slot < 0x80 && slot < kernelNames.Length ? world.Names.Resolve(slot, kernelNames[slot]) : null;
+    /// kernel's, directory 16 file 1); n &gt;= 0x80 indexes party slot n - 0x80 via <see cref="XenoWorld.PartyIdentity"/>
+    /// (8006f2e8, matching <see cref="Xeno.Field.FieldTextWindow"/>).</summary>
+    public static Func<int, string?> NameResolver(XenoWorld world, string[] kernelNames) => slot =>
+    {
+        if (slot >= 0x80) slot = world.PartyIdentity(slot - 0x80);
+        return (uint)slot < 0x80 && slot < kernelNames.Length ? world.Names.Resolve(slot, kernelNames[slot]) : null;
+    };
 }

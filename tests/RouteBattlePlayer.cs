@@ -484,6 +484,7 @@ public sealed partial class RouteBattlePlayer
     private bool TryGearRepair(BattleEncounter encounter, BattleParticipant actor, int low, string who)
     {
         var state = encounter.State; var target = state[low];
+        if (_gearFeedback.HoldForSelfDrain && target.Hp > Math.Max(_gearFeedback.MaxPartyHit + 1000, 5000)) return false;
         double share = target.Hp / (double)target.MaxHp;
         if (!(share < GearHealShare || target.Hp < GearFloor)) return false;
         if ((actor.CommandTable & 0x20) == 0)
@@ -516,6 +517,7 @@ public sealed partial class RouteBattlePlayer
             _log($"turn {who}: repair Gear slot {low} ({target.Hp}/{target.MaxHp}) with Fix Frame HP fuel={repair.Cost}");
             return true;
         }
+        if (low != actor.Slot && TryGearRepair(encounter, actor, actor.Slot, who)) return true;
         var shown = new List<string>();
         var list = encounter.Techniques;
         for (int ability = 0; ability < list.Length; ability++) if (list[ability] is { } t) shown.Add($"ether{ability}:cost{t.Cost}/desc{t.Descriptor:x}/{(encounter.TechniqueAvailable(ability) ? "ok" : "no")}/{(encounter.TechniqueRepairsGear(ability) ? "repair" : "-")}");
