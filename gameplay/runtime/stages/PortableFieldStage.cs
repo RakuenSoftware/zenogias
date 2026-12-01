@@ -242,7 +242,8 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         }
         if (menus.Dispatchable(_drawBuffer, body))
         {
-            int menuRequest = menus.Pending;
+            int menuRequest = menus.Request;
+            menus.Request = FieldMenus.None;
             menus.Pending = 0;
             _onMenu(menuRequest);
             return;

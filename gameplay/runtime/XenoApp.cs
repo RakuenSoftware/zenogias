@@ -244,9 +244,9 @@ public sealed class XenoApp : IGameApp
         });
     }
 
-    public void OpenMainMenu(int mode)
+    public void OpenMainMenu(int request)
     {
-        if (mode == 2 && _titleMenu != null)
+        if (request == FieldMenus.Load && _titleMenu != null)
         {
             if (_fieldStage != null) _fieldStage.Paused = true;
             _titleMenu.Show(0);
@@ -254,6 +254,7 @@ public sealed class XenoApp : IGameApp
         }
         if (_world == null || _mainMenu == null) return;
         if (_fieldStage != null) _fieldStage.Paused = true;
+        int mode = request == FieldMenus.SavePrompt ? 1 : 0;
         _mainMenu.Present(_world, mode, () => { if (_fieldStage != null) _fieldStage.Paused = false; });
     }
 
