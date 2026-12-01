@@ -345,4 +345,49 @@ public sealed partial class PortableFieldStage
         string blend = mode switch { 1 => "add", 2 => "subtract", _ => "mix" };
         _mount.Field.ApplySpriteStyle(id, new PortableSpriteStyle(Blend: blend));
     }
+
+    public new int DirectoryWord(int index) => _disc.Directories[index] & 0xffff;
+    public new byte[] ReadFieldFile(int number) => _disc.DirectoryFile(XenoDisc.FileTableDirectory, number - 2);
+
+    public new void UploadTim(byte[] file, int x, int y, int clutX, int clutY, int clutWidth, int clutHeight)
+    {
+        var tim = PsxTim.Read(file);
+        (int, int)? clutAt = clutY == -1 ? null : (clutX, clutY);
+        (int, int)? clutSize = tim.Clut is { } clut && (clutWidth != 0 || clutHeight != 0)
+            ? (clutWidth != 0 ? clutWidth : clut.Width, clutHeight != 0 ? clutHeight : clut.Height)
+            : null;
+        Vram.Upload(tim, (x, y), clutAt, clutSize);
+    }
+
+    public new void BackgroundPictureChanged(FieldBackgroundChange change)
+    {
+        base.BackgroundPictureChanged(change);
+        var p = State.Pictures;
+        switch (change)
+        {
+            case FieldBackgroundChange.Panorama:
+            {
+                if (p.PanoramaHeight == 0) return;
+                int x = p.PanoramaX, y = p.PanoramaY, texels = p.PanoramaWidth, height = p.PanoramaHeight, depth = p.PanoramaDepth, clut = p.PanoramaPalette << 6;
+                var img = Vram.DecodeSpan(x, y, texels, height, depth, clut);
+                _mount.Field.SetBackgroundPanoramaPicture(
+                    PortableFieldDiscDocument.PanoramaLayer,
+                    PortableFieldDiscDocument.ToRaster(img),
+                    new Vector2(texels, height));
+                _mount.Field.SetBackgroundPanorama(PortableFieldDiscDocument.PanoramaLayer, (short)p.PanoramaTurns);
+                break;
+            }
+            case FieldBackgroundChange.Anchor:
+                _mount.Field.SetBackgroundAnchor(p.Anchor98 / 64f, -p.Anchor94 / 64f);
+                break;
+            default:
+            {
+                Vector3 Band(int at) => new(p.Gradient[at] / 255f, p.Gradient[at + 1] / 255f, p.Gradient[at + 2] / 255f);
+                _mount.Field.SetBackgroundColors(
+                    PortableFieldDiscDocument.GradientLayer,
+                    Band(0), Band(4), Band(8), (short)p.GradientAc / 256f);
+                break;
+            }
+        }
+    }
 }

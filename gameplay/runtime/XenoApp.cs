@@ -192,6 +192,7 @@ public sealed class XenoApp : IGameApp
         _battlingStage?.Dispose(); _battlingStage = null;
         _fieldStage?.Dispose(); _fieldStage = null;
         _world ??= XenoNewGame.Create(ActiveDisc);
+        _moviePlayer?.Stop();
         _host.ClearMoviePicture();
         _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
         _fieldStage = new PortableFieldStage(
@@ -260,6 +261,7 @@ public sealed class XenoApp : IGameApp
 
     private void EnterTitleField()
     {
+        _moviePlayer?.Stop();
         _host.ClearMoviePicture();
         _world = XenoNewGame.Create(ActiveDisc);
         EnterField(XenoNewGame.InitialField(ActiveDisc), XenoNewGame.InitialEntry(ActiveDisc));

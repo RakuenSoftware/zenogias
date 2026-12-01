@@ -56,7 +56,23 @@ public partial class PortableRuntimeContracts : Node
             if (_ticks == 5 && !_verifiedField)
             {
                 _verifiedField = true;
-                app.EnterField(60, 0);
+                // Verify Title Field 490 -> Background layers -> Confirm -> Start Menu -> New Game
+                app.EnterField(490, 0);
+                if (app.FieldStage == null || app.FieldStage.FieldId != 490)
+                    throw new InvalidOperationException("Title Field 490 did not load.");
+                if (app.FieldStage.BackgroundChanges < 3)
+                    throw new InvalidOperationException($"Title Field 490 did not apply panorama/anchor/gradient background (changes={app.FieldStage.BackgroundChanges}).");
+                for (int i = 0; i < 120; i++) app.FieldStage.StepVblank(0);
+                for (int i = 0; i < 6; i++) app.FieldStage.StepVblank(0x0020);
+                if (app.TitleMenu is not { Visible: true })
+                    throw new InvalidOperationException($"Confirm on Title Field 490 did not open PortableTitleMenu. req={app.FieldStage.Menus.Request} pend={app.FieldStage.Menus.Pending} btns={app.FieldStage.Buttons:x} flags0={app.FieldStage.Interpreter.Entities[0].Flags0:x} pc={app.FieldStage.Interpreter.Entities[0].Slots[0].Pc:x4}");
+                if (!app.HandleInputAction("ui_accept"))
+                    throw new InvalidOperationException("Confirm on PortableTitleMenu did not trigger New Game.");
+                if (app.TitleMenu.Visible || app.FieldStage?.FieldId != 60)
+                    throw new InvalidOperationException($"New Game from PortableTitleMenu did not enter Field 60 (field={app.FieldStage?.FieldId}).");
+                GD.Print("XENO_PORTABLE_TITLE_FLOW_OK");
+
+                // Already on Lahan Village (field 60)
                 if (app.FieldStage == null || app.FieldStage.FieldId != 60)
                     throw new InvalidOperationException("PortableFieldStage did not load field 60.");
                 GD.Print($"XENO_PORTABLE_FIELD_OK field={app.FieldStage.FieldId}");

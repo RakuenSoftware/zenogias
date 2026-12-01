@@ -217,7 +217,7 @@ public sealed class PortableMenuFramePresenter : IDisposable
     {
         var c = new Vector4((word & 0xff) / 255f, (word >> 8 & 0xff) / 255f, (word >> 16 & 0xff) / 255f, 1f);
         if (!semi) return c;
-        return (mode >> 5 & 3) switch { 0 => new Vector4(c.X, c.Y, c.Z, .5f), 3 => new Vector4(c.X * .25f, c.Y * .25f, c.Z * .25f, 1f), _ => c };
+        return (mode >> 5 & 3) switch { 0 => new Vector4(c.X, c.Y, c.Z, .5f), 2 => new Vector4(0f, 0f, 0f, MathF.Max(c.X, MathF.Max(c.Y, c.Z))), 3 => new Vector4(c.X * .25f, c.Y * .25f, c.Z * .25f, 1f), _ => c };
     }
 
     private string Texture(int page, int clut, int u, int v, int width, int height, bool semi)

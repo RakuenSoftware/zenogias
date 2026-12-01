@@ -13,6 +13,7 @@ public sealed class PortableTitleMenu : IDisposable
     private MenuProgram? _program;
     private XenoFont? _font;
     private MenuVram? _vram;
+    public static readonly int[] Entries = { MenuTitleScreen.NewGame, MenuTitleScreen.Continue, MenuTitleScreen.Sound, MenuTitleScreen.Settings };
     private int _selection;
     private bool _visible;
 
@@ -38,7 +39,7 @@ public sealed class PortableTitleMenu : IDisposable
     public void Show(int initialSelection = 0)
     {
         _visible = true;
-        _selection = Math.Clamp(initialSelection, 0, 2);
+        _selection = Math.Clamp(initialSelection, 0, Entries.Length - 1);
         Draw();
     }
 
@@ -53,12 +54,12 @@ public sealed class PortableTitleMenu : IDisposable
         if (!_visible) return false;
         switch (action)
         {
-            case "ui_up": _selection = (_selection + 2) % 3; Draw(); return true;
-            case "ui_down": _selection = (_selection + 1) % 3; Draw(); return true;
+            case "ui_up": _selection = (_selection + Entries.Length - 1) % Entries.Length; Draw(); return true;
+            case "ui_down": _selection = (_selection + 1) % Entries.Length; Draw(); return true;
             case "ui_accept":
                 if (_selection == 0) NewGameRequested?.Invoke();
                 else if (_selection == 1) ContinueRequested?.Invoke();
-                else SettingsRequested?.Invoke();
+                else if (_selection == 3) SettingsRequested?.Invoke();
                 return true;
             default: return false;
         }
@@ -68,7 +69,7 @@ public sealed class PortableTitleMenu : IDisposable
     {
         if (!_visible || _program == null || _font == null) return;
         var table = new MenuOrderTable();
-        MenuTitleScreen.Draw(_program, _selection, table, _vram);
+        MenuTitleScreen.Draw(_program, Entries[_selection], table, _vram);
         _presenter.Invalidate();
         _presenter.Present(table.Drawn());
     }
