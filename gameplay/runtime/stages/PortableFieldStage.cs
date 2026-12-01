@@ -189,6 +189,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         State.Input.Poll(padWord);
         _vblanks++;
         if ((_vblanks & 1) != 0) return;
+        if (_screenPicture.Frozen) { _screenPicture.EndTick(State.Pictures, Vram, _mount.Field); return; }
         FieldFrame();
     }
 
@@ -218,6 +219,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _interpreter.DrawPass();
         State.Pictures.Frame(this);
         _vramPictures.Flush();
+        _screenPicture.EndTick(State.Pictures, Vram, _mount.Field);
         _interpreter.SoundSources.Frame(_interpreter);
         MenuFrame();
         _world.NextRandom();

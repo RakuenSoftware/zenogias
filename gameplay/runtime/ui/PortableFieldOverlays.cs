@@ -3,7 +3,9 @@ using System;
 using System.Numerics;
 using Wol.Engine.Display;
 using Wol.Engine.Imaging;
+using Wol.Engine.World;
 using Xeno.Disc;
+using Xeno.Field;
 
 namespace Xeno.Ui;
 
@@ -19,6 +21,65 @@ public sealed class PortableScreenPicture : IDisposable
     public bool Shown { get; private set; }
 
     public PortableScreenPicture(IScreenOverlay overlay) => _overlay = overlay;
+
+    private enum Stage : byte { Idle, In, Hold, Still, Out, Leaving }
+    private Stage _stage;
+    private int _ticks, _step, _frame;
+    public bool Frozen => _stage == Stage.Still;
+
+    public void EndTick(FieldPictures words, PsxVram vram, IPortableFieldPresentation presentation)
+    {
+        switch (_stage)
+        {
+            case Stage.Idle:
+                if (words.ScreenMode != 0) Arm(words, vram);
+                break;
+            case Stage.In:
+                if (++_frame == 0) presentation.FadeScreen(false, _ticks);
+                UpdateFromVram(vram, Math.Max(0, _frame - 1) * _step >> 16, backdropBlack: false);
+                if (_frame < _ticks - 1) break;
+                if (words.ScreenMode != 3) Arm(words, vram); else { _stage = Stage.Hold; _frame = -1; }
+                break;
+            case Stage.Hold:
+                UpdateFromVram(vram, Math.Max(0, ((++_frame & 1) == 0 ? _ticks - 1 : _ticks - 2)) * _step >> 16, backdropBlack: false);
+                if (words.ScreenMode != 3) Arm(words, vram);
+                break;
+            case Stage.Still:
+                if (++_frame == 0) UpdateFromVram(vram, 0x80, backdropBlack: true);
+                if (_frame >= 3) { _stage = Stage.Out; _frame = -1; }
+                break;
+            case Stage.Out:
+                if (++_frame == 0) presentation.FadeScreen(true, _ticks);
+                UpdateFromVram(vram, Math.Max(0, (_ticks - 1 - _frame)) * _step >> 16, backdropBlack: false);
+                if (_frame < _ticks - 1) break;
+                _stage = Stage.Leaving;
+                break;
+            case Stage.Leaving:
+                Clear();
+                words.ScreenMode = 0;
+                _stage = Stage.Idle;
+                break;
+        }
+    }
+
+    private void Arm(FieldPictures words, PsxVram vram)
+    {
+        _ticks = Math.Max(1, words.ScreenTicks);
+        _step = 0x800000 / _ticks;
+        _frame = -1;
+        if (words.ScreenMode == 3)
+        {
+            var data = vram.Read(PictureX, PictureY, PictureWidth, PictureHeight);
+            for (int i = 0; i < data.Length; i++) data[i] |= 0x8000;
+            vram.Write(PictureX, PictureY, PictureWidth, PictureHeight, data);
+            _stage = Stage.In;
+        }
+        else
+        {
+            _stage = Stage.Still;
+        }
+    }
+
 
     public void UpdateFromVram(PsxVram vram, int brightness, bool backdropBlack = false)
     {

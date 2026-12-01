@@ -312,8 +312,8 @@ public sealed class XenoApp : IGameApp
         if (_host.IsActionPressed("ui_right")) pad |= 0x2000;
         if (_host.IsActionPressed("ui_down")) pad |= 0x4000;
         if (_host.IsActionPressed("ui_left")) pad |= 0x8000;
-        if (_host.IsActionPressed("ui_accept")) pad |= 0x0040;
-        if (_host.IsActionPressed("ui_cancel")) pad |= 0x0020;
+        if (_host.IsActionPressed("ui_accept")) pad |= 0x0020;
+        if (_host.IsActionPressed("ui_cancel")) pad |= 0x0040;
         if (_host.IsActionPressed("field_jump")) pad |= 0x0080;
         if (_host.IsActionPressed("battle_medium")) pad |= 0x0010;
         return pad;
