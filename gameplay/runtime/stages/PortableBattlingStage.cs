@@ -64,7 +64,11 @@ public sealed class PortableBattlingStage : IDisposable
 
         Session = new BattlingSession(_program, _content, _terrain, Vram, (_, _) => 0, text: null, sound: null);
         Session.Start(request, seed);
+        _mount.Field.AddActor("fighter_0", -1, Vector3.Zero);
+        _mount.Field.AddActor("fighter_1", -1, Vector3.Zero);
+        SyncFighters();
         SyncCamera();
+        _overlayPresenter.Present(Session.Overlay.Drawn());
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
     }
@@ -84,11 +88,26 @@ public sealed class PortableBattlingStage : IDisposable
     {
         if (Finished) return;
         Session.Step(pad1, pad2);
+        SyncFighters();
         SyncCamera();
+        _overlayPresenter.Present(Session.Overlay.Drawn());
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
         if (Session.Finished)
             _onFinished(true);
+    }
+
+
+    private void SyncFighters()
+    {
+        if (Session.Match == null) return;
+        for (int i = 0; i < 2; i++)
+        {
+            var f = i == 0 ? Session.Match.First : Session.Match.Second;
+            if (f == null) continue;
+            var pos = new Vector3(f.Position.X / 64f, -f.Position.Y / 64f, f.Position.Z / 64f);
+            _mount.Field.SetActorPosition(i == 0 ? "fighter_0" : "fighter_1", pos);
+        }
     }
 
     private void SyncCamera()

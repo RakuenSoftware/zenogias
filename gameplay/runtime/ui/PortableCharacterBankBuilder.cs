@@ -1,0 +1,122 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.Globalization;
+using System.Numerics;
+using Wol.Engine.Imaging;
+using Wol.Engine.World;
+using Xeno.Disc;
+
+namespace Xeno.Ui;
+
+/// <summary>
+/// Converts a decoded Xenogears <see cref="SpriteBank"/> into a typed, Godot-free
+/// <see cref="PortableCharacterBank"/> + <see cref="RasterImage"/> dictionary ready for
+/// <see cref="IPortableFieldPresentation.SetCharacter"/>.
+/// </summary>
+public static class PortableCharacterBankBuilder
+{
+    public const float DefaultPixelSize = 3f / (4f * 64f);
+
+    public static (PortableCharacterBank Bank, Dictionary<string, RasterImage> Images) FromSpriteBank(
+        SpriteBank bank,
+        SpriteHost host,
+        SpriteSheet? sheet,
+        int variant,
+        string namePrefix,
+        float pixelSize = DefaultPixelSize)
+    {
+        var images = new Dictionary<string, RasterImage>(StringComparer.Ordinal);
+        var frames = new List<PortableCharacterFrame>();
+        var clips = new List<PortableCharacterClip>();
+        var seenFrames = new HashSet<int>();
+
+        int frameCount = bank.FrameCount;
+        for (int f = 0; f < frameCount; f++)
+        {
+            SpriteFrame? decoded;
+            try
+            {
+                decoded = bank.Frame(f, sheet, variant);
+            }
+            catch
+            {
+                continue;
+            }
+            if (decoded == null || decoded.Image.Width <= 0 || decoded.Image.Height <= 0)
+                continue;
+
+            string frameId = f.ToString(CultureInfo.InvariantCulture);
+            string imgName = $"{namePrefix}_f{frameId}";
+            images[imgName] = new RasterImage(decoded.Image.Width, decoded.Image.Height, RasterFormat.Rgba8, decoded.Image.Pixels);
+            frames.Add(new PortableCharacterFrame(
+                Id: frameId,
+                ImageName: imgName,
+                Origin: new Vector2(decoded.Left, decoded.Top),
+                Size: new Vector2(decoded.Image.Width, decoded.Image.Height)));
+            seenFrames.Add(f);
+        }
+
+        var decoder = new SpriteAnimations(bank, host);
+        int animCount = bank.AnimationCount;
+        for (int anim = 0; anim < animCount; anim++)
+        {
+            IReadOnlyList<SpriteClip> decodedClips;
+            try
+            {
+                decodedClips = decoder.Decode(anim);
+            }
+            catch
+            {
+                continue;
+            }
+            if (decodedClips.Count == 0) continue;
+            var primary = decodedClips[0];
+            var clipFrames = new List<string>(primary.Samples.Count);
+            var clipDurations = new List<int>(primary.Samples.Count);
+            foreach (var sample in primary.Samples)
+            {
+                if (!seenFrames.Contains(sample.Frame)) continue;
+                clipFrames.Add(sample.Frame.ToString(CultureInfo.InvariantCulture));
+                clipDurations.Add(Math.Max(1, sample.Ticks));
+            }
+            if (clipFrames.Count == 0) continue;
+            string clipName = anim switch { 0 => "idle", 1 => "walk", _ => $"animation.{anim}" };
+            clips.Add(new PortableCharacterClip(
+                Name: clipName,
+                Frames: clipFrames,
+                Durations: clipDurations,
+                Loop: primary.LoopFrom >= 0,
+                LoopFrom: primary.LoopFrom >= 0 ? Math.Clamp(primary.LoopFrom, 0, Math.Max(0, clipFrames.Count - 1)) : 0,
+                Views: 1,
+                Instant: primary.Instant));
+            if (anim is 0 or 1)
+            {
+                clips.Add(new PortableCharacterClip(
+                    Name: $"animation.{anim}",
+                    Frames: clipFrames,
+                    Durations: clipDurations,
+                    Loop: primary.LoopFrom >= 0,
+                    LoopFrom: primary.LoopFrom >= 0 ? Math.Clamp(primary.LoopFrom, 0, Math.Max(0, clipFrames.Count - 1)) : 0,
+                    Views: 1,
+                    Instant: primary.Instant));
+            }
+        }
+
+        if (clips.Count == 0 && frames.Count > 0)
+        {
+            clips.Add(new PortableCharacterClip("idle", [frames[0].Id], [1]));
+            clips.Add(new PortableCharacterClip("animation.0", [frames[0].Id], [1]));
+        }
+
+        var bankDoc = new PortableCharacterBank(
+            PixelSize: pixelSize,
+            AnimationHz: decoder.MotionHz > 0 ? decoder.MotionHz : 30f,
+            GroundOrigin: true,
+            CameraFacing: true,
+            Frames: frames,
+            Clips: clips);
+
+        return (bankDoc, images);
+    }
+}

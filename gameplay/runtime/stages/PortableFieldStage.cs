@@ -52,6 +52,9 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     private readonly Dictionary<int, FieldActor> _actors = new();
     private readonly Dictionary<int, int> _actorLayers = new();
     private readonly Dictionary<int, int> _tiltAxes = new();
+    private readonly IReadOnlyList<ReadOnlyMemory<byte>> _spriteMembers;
+    private readonly Dictionary<int, SpriteBank> _spriteBanks = new();
+    private readonly Dictionary<(int Member, int ClutX, int ClutY, int Variant), (PortableCharacterBank Bank, Dictionary<string, RasterImage> Images)> _decodedSpriteBanks = new();
     private readonly List<(int X, int Y, int W, int H)> _windowWrites = new();
     private bool _windowWritesOverflow;
     private double _vblankAccum;
@@ -94,6 +97,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
 
         _sceneData = FieldSceneSource.Load(disc, fieldId, FieldSharedResources.For(disc));
         _archive = _sceneData.Archive;
+        _spriteMembers = _archive.SpriteBanks.Length == 0 ? Array.Empty<ReadOnlyMemory<byte>>() : FieldArchive.Members(_archive.SpriteBanks);
         var (doc, textures) = PortableFieldDiscDocument.Build(_sceneData);
         _mount.Field.SetAffineTextures(320, 224);
         if (!_mount.Field.LoadField(doc, textures))

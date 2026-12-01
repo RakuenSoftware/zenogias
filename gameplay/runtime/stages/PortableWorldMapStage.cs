@@ -66,7 +66,8 @@ public sealed class PortableWorldMapStage : IDisposable
         _mount = host.CreateStageMount($"WorldMap_{configuration}", inSubViewport: false, replaceExisting: false);
         _minimap = new PortableWorldMapMinimap(_mount.EffectsOverlay);
         _mount.Field.SetAffineTextures(320, 224);
-        _mount.Field.LoadField(new PortableFieldDocument(), new Dictionary<string, RasterImage>());
+        var (wmDoc, wmTextures) = PortableFieldDiscDocument.BuildWorldMap(_scene);
+        _mount.Field.LoadField(wmDoc, wmTextures);
         _mount.Field.PresentationHz = 30f;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();

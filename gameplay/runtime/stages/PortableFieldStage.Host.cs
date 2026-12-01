@@ -308,4 +308,39 @@ public sealed partial class PortableFieldStage
         base.LoadImage(x, y, width, height, words);
         Vram.Write(x, y, width, height, words);
     }
+
+    public new void ActorSprite(int actor, in FieldSpriteSetup setup)
+    {
+        base.ActorSprite(actor, setup);
+        string id = Id(actor);
+        if (!_mount.Field.HasActor(id)) return;
+        var placement = FieldSpritePlacement.For(_archive, setup);
+        int member = placement.Member;
+        if ((uint)member >= (uint)_spriteMembers.Count) return;
+        if (!_spriteBanks.TryGetValue(member, out var bank))
+            _spriteBanks[member] = bank = new SpriteBank(_spriteMembers[member].ToArray());
+        placement.UploadPalettes(bank, Vram);
+        var key = (member, placement.Clut.X, placement.Clut.Y, placement.Variant);
+        if (!_decodedSpriteBanks.TryGetValue(key, out var built))
+        {
+            built = Xeno.Ui.PortableCharacterBankBuilder.FromSpriteBank(
+                bank,
+                SpriteHost.Field,
+                placement.Sheet(Vram),
+                placement.Variant,
+                $"f{FieldId}_m{member}_v{placement.Variant}");
+            _decodedSpriteBanks[key] = built;
+        }
+        if (built.Bank.Frames.Count > 0)
+            _mount.Field.SetCharacter(id, built.Bank, built.Images);
+    }
+
+    public new void SpriteBlend(int actor, int mode)
+    {
+        base.SpriteBlend(actor, mode);
+        string id = Id(actor);
+        if (!_mount.Field.HasActor(id)) return;
+        string blend = mode switch { 1 => "add", 2 => "subtract", _ => "mix" };
+        _mount.Field.ApplySpriteStyle(id, new PortableSpriteStyle(Blend: blend));
+    }
 }

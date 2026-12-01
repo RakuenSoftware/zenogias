@@ -101,7 +101,9 @@ public sealed class PortableBattleStage : IDisposable
         };
         Vram.Written += OnVramWrittenForHud;
 
+        BindCombatantSprites();
         _sound?.EnterBattle();
+        SyncCombatants();
         SyncCamera();
         PresentHud();
         _mount.Field.AdvancePresentation();
@@ -147,6 +149,7 @@ public sealed class PortableBattleStage : IDisposable
     {
         if (Finished) return;
         Playback.Frame();
+        SyncCombatants();
         SyncCamera();
         _vramPictures.Flush();
         PresentHud();
@@ -157,6 +160,40 @@ public sealed class PortableBattleStage : IDisposable
             Finished = true;
             _sound?.LeaveBattle();
             _onFinished(Encounter.State.Phase);
+        }
+    }
+
+
+    private void BindCombatantSprites()
+    {
+        for (int slot = 0; slot < Playback.Sprites.Length; slot++)
+        {
+            var task = Playback.Sprites[slot];
+            if (task == null) continue;
+            string id = $"slot_{slot}";
+            var pos = new Vector3(task.S32(0) / (64f * 65536f), -task.S32(4) / (64f * 65536f), task.S32(8) / (64f * 65536f));
+            _mount.Field.AddActor(id, -1, pos);
+            if (task.Primary is { } bank)
+            {
+                var sheet = new SpriteSheet(Vram, task.SetOrigin, null, task.SetRecord.Clut);
+                var (charBank, images) = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Battle, sheet, 0, $"b{Formation}_s{slot}");
+                if (charBank.Frames.Count > 0)
+                    _mount.Field.SetCharacter(id, charBank, images);
+            }
+        }
+    }
+
+    private void SyncCombatants()
+    {
+        for (int slot = 0; slot < Playback.Sprites.Length; slot++)
+        {
+            var task = Playback.Sprites[slot];
+            if (task == null) continue;
+            string id = $"slot_{slot}";
+            if (!_mount.Field.HasActor(id)) continue;
+            var pos = new Vector3(task.S32(0) / (64f * 65536f), -task.S32(4) / (64f * 65536f), task.S32(8) / (64f * 65536f));
+            _mount.Field.SetActorPosition(id, pos);
+            _mount.Field.SetActorVisible(id, !task.Released);
         }
     }
 

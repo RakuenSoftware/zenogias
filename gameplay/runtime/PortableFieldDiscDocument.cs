@@ -245,6 +245,48 @@ public static class PortableFieldDiscDocument
         return models;
     }
 
+
+    public static (PortableFieldDocument Document, Dictionary<string, RasterImage> Textures) BuildWorldMap(WorldMapScene scene)
+    {
+        var meshModels = new List<MeshModel>(scene.Terrain.Blocks.Count + scene.Landmarks.Count);
+        var objects = new List<PortableSceneObject>(scene.Terrain.Blocks.Count + scene.Landmarks.Count);
+        for (int chunk = 0; chunk < scene.Terrain.Blocks.Count; chunk++)
+        {
+            meshModels.Add(new MeshModel { Blocks = [scene.Terrain.Blocks[chunk]] });
+            objects.Add(new PortableSceneObject(
+                WorldMapScene.TerrainObject(chunk).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                meshModels.Count - 1,
+                Vector3.Zero,
+                Vector3.Zero,
+                Vector3.One,
+                Visible: true));
+        }
+        foreach (var landmark in scene.Landmarks)
+        {
+            meshModels.Add(new MeshModel { Blocks = [landmark.Block] });
+            var lp = landmark.Source;
+            const float toRad = MathF.Tau / 4096f;
+            objects.Add(new PortableSceneObject(
+                (100 + landmark.Placement).ToString(System.Globalization.CultureInfo.InvariantCulture),
+                meshModels.Count - 1,
+                new Vector3(lp.X / 64f, -lp.Y / 64f, lp.Z / 64f),
+                new Vector3(-lp.RotationX * toRad, lp.RotationY * toRad, -lp.RotationZ * toRad),
+                Vector3.One,
+                Visible: true));
+        }
+        var models = BuildModels(meshModels, null);
+        var textures = new Dictionary<string, RasterImage>(scene.Pictures.Pictures.Count, StringComparer.Ordinal);
+        foreach (var (name, img) in scene.Pictures.Pictures)
+            textures[name] = ToRaster(img);
+        var doc = new PortableFieldDocument
+        {
+            Models = models,
+            Objects = objects,
+            PresentationHz = 30,
+        };
+        return (doc, textures);
+    }
+
     public static RasterImage ToRaster(RgbaImage img) =>
         img.Width > 0 && img.Height > 0 ? new RasterImage(img.Width, img.Height, RasterFormat.Rgba8, img.Pixels) : new RasterImage(1, 1);
 
