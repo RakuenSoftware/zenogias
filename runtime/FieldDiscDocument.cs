@@ -109,8 +109,9 @@ public static class FieldDiscDocument
                     var item = new GDictionary
                     {
                         ["texture"] = group.Texture, ["blend"] = group.Blend, ["opacity"] = group.Opacity, ["cull"] = group.Cull ?? "none",
-                        ["vertices"] = Floats(group.Vertices), ["normals"] = Floats(group.Normals), ["uv"] = Floats(group.Uv), ["colors"] = Floats(group.Colors),
+                        ["vertices"] = Floats(group.Vertices), ["uv"] = Floats(group.Uv), ["colors"] = Floats(group.Colors),
                     };
+                    if (group.Normals.Count > 0 && group.Normals.Count == group.Vertices.Count) item["normals"] = Floats(group.Normals);
                     if (group.Unshaded) item["unshaded"] = true;
                     else if (group.EnvironmentNormals == null && group.LightNormals.Count == group.Vertices.Count) item["light_normals"] = Floats(group.LightNormals);
                     // Column 1's relit records take the field objects' light (XenoFieldHost.ModelLightFrame), not a Gear's.
