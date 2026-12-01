@@ -109,6 +109,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
 
         _vramPictures = new PortableVramPictures(_mount.Field, _sceneData.Textures);
         _walkmesh = new FieldWalkmesh(_archive.Walkmesh);
+        base.Walkmesh = _walkmesh;
         _overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
         _windowPackets = new FieldWindowPackets(_overlay);
         _entrances = FieldSceneSource.Entrances(_archive.Script);

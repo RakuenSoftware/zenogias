@@ -36,6 +36,8 @@ public sealed partial class PortableFieldStage
     public new FieldControl Control => State.Control;
     public new FieldCamera Camera => State.Camera;
     public new FieldScreen Screen => State.Screen;
+    public new FieldPictures Pictures => State.Pictures;
+    public new FieldWalkmesh? Walkmesh => _walkmesh;
     public new FieldMenus Menus => State.Menus;
     public new FieldEncounters Encounters => State.RandomEncounters;
     public new FieldDialogueWindows DialogueWindows => _dialogueWindows;
