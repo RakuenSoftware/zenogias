@@ -1,30 +1,45 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
+using System.Collections.Generic;
 using System.Numerics;
 using Wol.Engine.Host;
+using Wol.Engine.Imaging;
 using Wol.Engine.PS1;
 using Wol.Engine.World;
+using Xeno.Battle;
 using Xeno.Combat;
 using Xeno.Disc;
 using Xeno.Sound;
+using Xeno.Ui;
 
 namespace Xeno.Stages;
 
 /// <summary>
-/// Backend-free 3D battle stage driving <see cref="BattleEncounter"/>, <see cref="BattleArenaSource"/>,
-/// <see cref="Ps1GteLight"/>, and <see cref="IPortableFieldPresentation"/> with zero Godot references.
+/// Backend-free 3D battle stage driving <see cref="BattleEncounter"/>, <see cref="BattlePlayback"/>,
+/// <see cref="BattleArenaSource"/>, <see cref="BattleHudFrame"/>, <see cref="PortableMenuFramePresenter"/>,
+/// <see cref="PortableVramPictures"/>, <see cref="Ps1GteLight"/>, and <see cref="IPortableFieldPresentation"/>
+/// with zero Godot references.
 /// </summary>
 public sealed class PortableBattleStage : IDisposable
 {
     private readonly IGameHost _host;
     private readonly PortableStageMount _mount;
+    private readonly XenoWorld _world;
+    private readonly XenoSound? _sound;
     private readonly BattleArenaData _arena;
+    private readonly PortableVramPictures _vramPictures;
+    private readonly BattleHudFrame _hud;
+    private readonly PortableMenuFramePresenter _hudPresenter;
     private readonly Action<BattlePhase> _onFinished;
+    private readonly List<(int X, int Y, int W, int H)> _hudWrites = new();
+    private bool _hudWritesOverflow;
     private double _accum;
+    private bool _disposed;
 
     public int Formation { get; }
     public PsxVram Vram { get; } = new();
     public BattleEncounter Encounter { get; }
+    public BattlePlayback Playback { get; }
     public IPortableFieldPresentation Presentation => _mount.Field;
     public bool Finished { get; private set; }
 
@@ -39,6 +54,8 @@ public sealed class PortableBattleStage : IDisposable
         Action<BattlePhase> onFinished)
     {
         _host = host;
+        _world = world;
+        _sound = sound;
         Formation = formation;
         _onFinished = onFinished;
         _mount = host.CreateStageMount($"Battle_{field}_{formation}", inSubViewport: false, replaceExisting: false);
@@ -46,11 +63,15 @@ public sealed class PortableBattleStage : IDisposable
         byte[] row = BattleArenaSource.Formation(encounters, formation);
         _arena = BattleArenaSource.Load(disc, row, Vram);
         var (doc, textures) = PortableFieldDiscDocument.BuildArena(_arena);
+        _mount.Field.SetAffineTextures(320, 224);
         if (!_mount.Field.LoadField(doc, textures))
             throw new InvalidOperationException($"Failed to load portable battle arena for {field}.{formation}.");
         _mount.Field.PresentationHz = 30f;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.CameraScriptMode = true;
+
+        _vramPictures = new PortableVramPictures(_mount.Field, _arena.Textures);
 
         var light = Ps1GteLight.Convert((0.45, 0.45, 0.45), (0.55, 0.55, 0.55), new Vector3(504, 4033, -504));
         _mount.Field.PrepareDirectionalLight("gte0");
@@ -65,6 +86,50 @@ public sealed class PortableBattleStage : IDisposable
             Ps1GteColourSteps.Limit));
 
         Encounter = BattleEncounter.FromDisc(world, disc, field, encounters, formation);
+        int enemySet = new BattleFormation(row).EnemySet;
+        Playback = new BattlePlayback(Encounter, disc, enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
+        Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
+        Playback.Fader += OnBattleFade;
+
+        Span<int> partyIds = stackalloc int[3];
+        for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
+        var hudSource = BattleHudSource.Load(disc, Vram, partyIds);
+        _hud = new BattleHudFrame(hudSource);
+        _hudPresenter = new PortableMenuFramePresenter(_mount.EffectsOverlay, $"battle_hud_{field}_{formation}", order: 25)
+        {
+            Vram = Vram,
+        };
+        Vram.Written += OnVramWrittenForHud;
+
+        _sound?.EnterBattle();
+        SyncCamera();
+        PresentHud();
+        _mount.Field.AdvancePresentation();
+        _mount.Field.CommitPresentationFrame();
+    }
+
+    private void OnVramWrittenForHud(int x, int y, int width, int height)
+    {
+        if (_hudWrites.Count < 64) _hudWrites.Add((x, y, width, height));
+        else _hudWritesOverflow = true;
+    }
+
+    private void OnBattleFade(int mode, int red, int green, int blue, int duration)
+    {
+        var (blend, gain, alpha) = mode switch
+        {
+            0 => (PortableScreenBlend.Mix, 1f, 0.5f),
+            1 => (PortableScreenBlend.Add, 1f, 1f),
+            2 => (PortableScreenBlend.Subtract, 1f, 1f),
+            3 => (PortableScreenBlend.Add, 0.25f, 1f),
+            _ => (PortableScreenBlend.Mix, 1f, 1f),
+        };
+        var color = new Rgba32(
+            (byte)Math.Clamp(red, 0, 255),
+            (byte)Math.Clamp(green, 0, 255),
+            (byte)Math.Clamp(blue, 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255));
+        _mount.Field.SetScreenColorEffect(color, Math.Max(1, duration), blend, false, gain, releaseWhenZero: true);
     }
 
     public void Process(double delta)
@@ -74,15 +139,77 @@ public sealed class PortableBattleStage : IDisposable
         while (_accum >= 1.0 - 1e-6 && !Finished)
         {
             _accum -= 1.0;
-            _mount.Field.AdvancePresentation();
-            _mount.Field.CommitPresentationFrame();
-            if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped)
-            {
-                Finished = true;
-                _onFinished(Encounter.State.Phase);
-            }
+            StepFrame();
         }
     }
 
-    public void Dispose() => _mount.Dispose();
+    public void StepFrame()
+    {
+        if (Finished) return;
+        Playback.Frame();
+        SyncCamera();
+        _vramPictures.Flush();
+        PresentHud();
+        _mount.Field.AdvancePresentation();
+        _mount.Field.CommitPresentationFrame();
+        if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped)
+        {
+            Finished = true;
+            _sound?.LeaveBattle();
+            _onFinished(Encounter.State.Phase);
+        }
+    }
+
+    private void SyncCamera()
+    {
+        var cam = Playback.Camera;
+        var eye = new Vector3(cam.Eye.X / 64f, -cam.Eye.Y / 64f, cam.Eye.Z / 64f);
+        var target = new Vector3(cam.Target.X / 64f, -cam.Target.Y / 64f, cam.Target.Z / 64f);
+        if (Vector3.DistanceSquared(eye, target) > 1e-4f)
+            _mount.Field.SetCameraView(eye, target);
+    }
+
+    private void PresentHud()
+    {
+        Span<BattleHudMember> members = stackalloc BattleHudMember[3];
+        int count = 0;
+        for (int i = 0; i < 3; i++)
+        {
+            int cid = _world.PartyIdentity(i);
+            var rec = _world.PartyRecord(i);
+            if (cid is < 0 or >= 11 || rec == null)
+            {
+                members[count++] = default;
+                continue;
+            }
+            members[count++] = new BattleHudMember(
+                Filled: true,
+                Character: cid,
+                Mounted: rec.Mounted,
+                Selector: 0,
+                Hp: rec.Mounted ? rec.Gear.Hp : rec.Hp,
+                MaxHp: rec.Mounted ? rec.Gear.MaxHp : rec.MaxHp,
+                ApStock: rec.ApStock,
+                Fuel: rec.Gear.Fuel,
+                MaxFuel: rec.Gear.MaxFuel,
+                Readiness: 0,
+                SavedReadiness: 0);
+        }
+        if (_hudWritesOverflow) _hudPresenter.Invalidate();
+        else foreach (var (x, y, w, h) in _hudWrites) _hudPresenter.Invalidate(x, y, w, h);
+        _hudWrites.Clear();
+        _hudWritesOverflow = false;
+        var ot = _hud.Draw(members[..count], mode: 0, hidden: false);
+        _hudPresenter.Present(ot.Drawn());
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        Vram.Written -= OnVramWrittenForHud;
+        _hudPresenter.Dispose();
+        _vramPictures.Dispose();
+        _mount.Dispose();
+    }
 }

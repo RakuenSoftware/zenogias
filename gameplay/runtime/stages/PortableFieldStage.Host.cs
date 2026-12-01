@@ -1,0 +1,311 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Buffers.Binary;
+using System.Collections.Generic;
+using System.Numerics;
+using Wol.Engine.Imaging;
+using Wol.Engine.World;
+using Xeno.Disc;
+using Xeno.Field;
+
+namespace Xeno.Stages;
+
+public sealed partial class PortableFieldStage
+{
+    public int TransitionTicks { get; private set; } = 8;
+
+    public new bool FirstActorOnly => State.ScriptMovie.State == 1;
+    public new FieldMovie Movie => State.ScriptMovie;
+    public new bool PartyActorsSuspended { get => State.PartyActorsSuspended; set => State.PartyActorsSuspended = value; }
+    public new int PartyPlacing { get => State.PartyMoveInstant; set => State.PartyMoveInstant = value; }
+    public new int PartyActor(int slot) => (uint)slot < (uint)State.PartyActors.Length ? State.PartyActors[slot] : 0xff;
+    public new void SetPartyActor(int slot, int actor) { if ((uint)slot < (uint)State.PartyActors.Length) State.PartyActors[slot] = actor; }
+    public new int PartyCharacter(int slot) => _world.PartyIdentity(slot);
+    public new bool PartySlotInGear(int slot) => _world.PartyRecord(slot) is { Mounted: true };
+    public new bool PartyGearGraphics { get => State.GearGraphics; set => State.GearGraphics = value; }
+    public new int PartyGearMode { get => State.GearGraphicsMode; set => State.GearGraphicsMode = value; }
+    public new int CharacterGear(int character) => _world.Roster.TryGet(character, out var ch) ? ch.Gear.FrameId : -1;
+
+    public new int Buttons => State.Input.Buttons & State.Input.FrameMask;
+    public new int AccumulatedButtons { get => State.Input.Accumulated; set => State.Input.Accumulated = value; }
+    public new int PressedButtons => State.Input.FramePressed;
+    public new int MoveMask { get => State.Input.MoveMask; set => State.Input.MoveMask = value & 0xffff; }
+    public new bool FieldRunning => State.Control.Running != 0;
+    public new bool FieldLoopRunning => _fieldLoopRunning;
+    public new int CurrentField => FieldId;
+    public new FieldControl Control => State.Control;
+    public new FieldCamera Camera => State.Camera;
+    public new FieldScreen Screen => State.Screen;
+    public new FieldMenus Menus => State.Menus;
+    public new FieldEncounters Encounters => State.RandomEncounters;
+    public new FieldDialogueWindows DialogueWindows => _dialogueWindows;
+    public new byte[] DialogueBlock => _archive.Dialogue;
+    public new byte[] TriggerBlock => _archive.Triggers;
+    public new IFieldSound Sound => _sound ?? base.Sound;
+    public new bool PlayerControlTicked { get => State.PlayerControlTick; set => State.PlayerControlTick = value; }
+    public new int LaunchEnabled => State.Launch.Enabled;
+    public new int LaunchAnimation => State.Launch.Animation;
+    public new int LaunchTicks => State.Launch.Ticks;
+    public new int LaunchCounter { get => State.Launch.Counter; set => State.Launch.Counter = (short)value; }
+    public new int SurfacePushScale { get => State.SurfacePushScale; set => State.SurfacePushScale = value; }
+    public new int SurfacePushHeading { get => State.SurfacePushHeading; set => State.SurfacePushHeading = value; }
+
+    public new int ControlledActor
+    {
+        get => State.ControlledEntity;
+        set
+        {
+            State.ControlledEntity = value;
+            string id = Id(value);
+            if (_mount.Field.HasActor(id) && _mount.Field.PlayerId != id && _mount.Field.WalkmeshLayerCount > 0)
+                _mount.Field.AttachPlayer(id, ActorLayer(value), requireSurface: false);
+        }
+    }
+
+    public new FieldActor Actor(int actor) =>
+        _actors.TryGetValue(actor, out var found) ? found : _actors[actor] = new FieldActor();
+
+    public new int ActorLayer(int actor) => _actorLayers.GetValueOrDefault(actor);
+    public new void SetActorLayer(int actor, int layer) => _actorLayers[actor] = layer;
+    public new int ActorWalkHeight(int actor) => Actor(actor).WalkHeight;
+    public new int WalkLayers => Math.Max(0, _walkmesh.Layers.Length - 1);
+
+    public new int SurfaceAt(int layer, int x, int z, out int height)
+    {
+        height = 0;
+        if ((uint)layer >= (uint)_walkmesh.Layers.Length) return -1;
+        return _walkmesh.Layers[layer].Surface(x, z, out height);
+    }
+
+    public new int SurfaceMaterial(int actor) => Actor(actor).Material;
+    public new int SurfaceMaterialIndex(int actor) => Actor(actor).Material;
+    public new int Ratan2(int a, int b) => _arctangent.Atan2(a, b);
+
+    public new int OverlayHalf(int address)
+    {
+        long offset = (uint)address - FieldVram.OverlayBase;
+        if (offset < 0 || offset + 2 > _overlay.Length) return 0;
+        return BinaryPrimitives.ReadUInt16LittleEndian(_overlay.AsSpan((int)offset));
+    }
+
+    public new void PlaceActor(int actor, int x, int z)
+    {
+        int layer = ActorLayer(actor);
+        int height = 0;
+        if ((uint)layer < (uint)_walkmesh.Layers.Length - 1 && _walkmesh.Layers[layer].Surface(x, z, out int found) >= 0)
+            height = found;
+        MoveActorTo(actor, new Fixed3(x << 16, height << 16, z << 16));
+        Actor(actor).Located = null;
+        _interpreter.LocateSurface(actor);
+    }
+
+    public new void SetActorHeight(int actor, int y)
+    {
+        if (Positions.TryGetValue(actor, out var pos))
+            Positions[actor] = new Fixed3(pos.X, y << 16, pos.Z);
+        string id = Id(actor);
+        if (_mount.Field.HasActor(id))
+        {
+            var at = _mount.Field.ActorPosition(id);
+            _mount.Field.SetActorPosition(id, new Vector3(at.X, -y / 64f, at.Z));
+        }
+    }
+
+    public new void MoveActorTo(int actor, Fixed3 position)
+    {
+        Positions[actor] = position;
+        string id = Id(actor);
+        if (_mount.Field.HasActor(id))
+            _mount.Field.SetActorPosition(id, ToScene(position));
+    }
+
+    public new void ActorVisible(int actor, bool visible)
+    {
+        base.ActorVisible(actor, visible);
+        string id = Id(actor);
+        if (_mount.Field.HasActor(id))
+            _mount.Field.SetActorVisible(id, visible);
+    }
+
+    public new void ActorChanged(int actor, ActorChange change)
+    {
+        string id = Id(actor);
+        if (!_mount.Field.HasActor(id)) return;
+        var w = Actor(actor);
+        switch (change)
+        {
+            case ActorChange.Animation:
+                _mount.Field.SetActorAnimation(id, "animation." + ((short)w.Animation).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                break;
+            case ActorChange.Scale:
+                static float Factor(short s) => s == 0 ? 1e-4f : s / 4096f;
+                _mount.Field.SetActorScale(id, new Vector3(Factor(w.ScaleX), Factor(w.ScaleY), Factor(w.ScaleZ)));
+                break;
+            case ActorChange.Rotation:
+            {
+                const float toRad = MathF.Tau / 4096f;
+                float rx = -(short)w.RotationX * toRad;
+                float ry = (short)w.RotationY * toRad;
+                float rz = -(short)w.RotationZ * toRad;
+                var rot = Matrix4x4.CreateRotationZ(rz) * Matrix4x4.CreateRotationX(rx) * Matrix4x4.CreateRotationY(ry);
+                if (_tiltAxes.TryGetValue(actor, out int axis) && axis != 0)
+                {
+                    float angle = (short)w.Tilt * toRad;
+                    var turn = axis switch
+                    {
+                        1 => Matrix4x4.CreateRotationX(-angle),
+                        2 => Matrix4x4.CreateRotationY(angle),
+                        _ => Matrix4x4.CreateRotationZ(-angle),
+                    };
+                    rot = turn * rot;
+                }
+                _mount.Field.SetActorBasisTransform(id, _mount.Field.ActorPosition(id), rot);
+                break;
+            }
+        }
+    }
+
+    public new void ActorTilt(int actor, int axis, int angle)
+    {
+        Actor(actor).Tilt = (ushort)angle;
+        _tiltAxes[actor] = axis;
+        ActorChanged(actor, ActorChange.Rotation);
+    }
+
+    public new void SetLaunch(int enabled, int animation, int ticks)
+    {
+        State.Launch.Enabled = (short)enabled;
+        State.Launch.Animation = (ushort)animation;
+        State.Launch.Ticks = (ushort)ticks;
+    }
+
+    public new void OpenDialogueWindow(in FieldDialogueRequest request)
+    {
+        var owner = _interpreter.Entities[request.Owner];
+        var numbers = new int[4];
+        for (int i = 0; i < 4; i++) numbers[i] = _interpreter.Get(0x16 + 2 * i);
+        int anchor = request.Anchor;
+        _dialogueWindows.Open(
+            request,
+            owner,
+            _interpreter.Entities[anchor].Flags4,
+            () => ActorScreenPoint(anchor, -0x40),
+            TransitionTicks,
+            numbers,
+            DialogueBlock,
+            _windowPackets);
+    }
+
+    public new (int X, int Y) ActorScreenPoint(int actor, int yOffset)
+    {
+        if (!Positions.TryGetValue(actor, out var p)) return (160, 112);
+        var world = ToScene(new Fixed3(p.X, p.Y + (yOffset << 16), p.Z));
+        if (_mount.Field.IsBehindCamera(world)) return (160, 112);
+        var screen = _mount.Field.ProjectToScreen(world);
+        return ((int)MathF.Round(screen.X), (int)MathF.Round(screen.Y));
+    }
+
+    public new void DialogueTransition(int mode, int ticks)
+    {
+        TransitionTicks = ticks;
+    }
+
+    public new void UploadPortrait(int slot, int portrait, int file, int second)
+    {
+        FieldPortraits.Upload(Vram, _overlay, slot, DialoguePortraitPictures.File(_disc, file), DialoguePortraitPictures.File(_disc, second));
+    }
+
+    public new void CameraChanged(CameraChange change)
+    {
+        if (change == CameraChange.Geometry && State.Camera.Projection > 0)
+        {
+            _projectionApplied = State.Camera.Projection;
+            float vFovDeg = 2f * MathF.Atan(112f / State.Camera.Projection) * (180f / MathF.PI);
+            _mount.Field.SetCameraPerspective(Math.Clamp(vFovDeg, 5f, 120f), 0.1f, 4096f);
+        }
+    }
+
+    public new void ScreenChanged(int layer)
+    {
+        var effect = State.Screen.Effects[layer];
+        if (layer == 0)
+        {
+            if (effect.Active == 0)
+            {
+                _mount.Field.FadeScreen(fadeIn: true, 1);
+            }
+            else if ((short)effect.Ticks > 0)
+            {
+                float level = effect.Red / 65280f;
+                float end = effect.RedStep < 0 ? 0f : 1f;
+                _mount.Field.SetScreenFade(ScreenFadeMode.Mix, level, (end - level) / effect.Ticks);
+            }
+            else
+            {
+                _mount.Field.FadeScreen(fadeIn: effect.Red == 0, 1);
+            }
+            return;
+        }
+        float Channel(int value, int step) => Math.Clamp((value + (long)step * effect.Ticks) / 65280f, 0f, 1f);
+        var (blend, gain, alpha) = effect.Mode switch
+        {
+            0 => (PortableScreenBlend.Mix, 1f, 0.5f),
+            1 => (PortableScreenBlend.Add, 1f, 1f),
+            2 => (PortableScreenBlend.Subtract, 1f, 1f),
+            3 => (PortableScreenBlend.Add, 0.25f, 1f),
+            _ => (PortableScreenBlend.Mix, 1f, 1f),
+        };
+        var color = new Rgba32(
+            (byte)Math.Clamp((int)MathF.Round(Channel(effect.Red, effect.RedStep) * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(Channel(effect.Green, effect.GreenStep) * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(Channel(effect.Blue, effect.BlueStep) * 255f), 0, 255),
+            (byte)Math.Clamp((int)MathF.Round(alpha * 255f), 0, 255));
+        _mount.Field.SetScreenColorEffect(color, Math.Max(1, (int)effect.Ticks), blend, false, gain, releaseWhenZero: true);
+    }
+
+    public new void FieldChangeRequested()
+    {
+        base.FieldChangeRequested();
+        int nextField = Control.Field & 0x3fff;
+        if (nextField == 1024)
+            _onWorldMap(Control.Field);
+        else
+            _onFieldChange(Control.Field, 0);
+    }
+
+    public new void RequestBattle(int formation, FieldBattleReturn? destination)
+    {
+        base.RequestBattle(formation, destination);
+        _onBattle(formation, destination);
+    }
+
+    public new void StartEncounter(int formation)
+    {
+        base.StartEncounter(formation);
+        _onBattle(formation, null);
+    }
+
+    public new void MoveImage(int x, int y, int width, int height, int dx, int dy)
+    {
+        base.MoveImage(x, y, width, height, dx, dy);
+        Vram.Move(x, y, width, height, dx, dy);
+    }
+
+    public new void ClearImage(int x, int y, int width, int height, int red, int green, int blue)
+    {
+        base.ClearImage(x, y, width, height, red, green, blue);
+        Vram.Fill(x, y, width, height, red, green, blue);
+    }
+
+    public new ushort[] StoreImage(int x, int y, int width, int height)
+    {
+        base.StoreImage(x, y, width, height);
+        return Vram.Read(x, y, width, height);
+    }
+
+    public new void LoadImage(int x, int y, int width, int height, ushort[] words)
+    {
+        base.LoadImage(x, y, width, height, words);
+        Vram.Write(x, y, width, height, words);
+    }
+}

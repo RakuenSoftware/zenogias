@@ -10,6 +10,7 @@ using Xeno.Disc;
 using Xeno.Field;
 using Xeno.Media;
 using Xeno.Sound;
+using Xeno.Battling;
 using Xeno.Stages;
 using Xeno.Ui;
 
@@ -56,6 +57,7 @@ public sealed class XenoApp : IGameApp
     private PortableFieldStage? _fieldStage;
     private PortableBattleStage? _battleStage;
     private PortableWorldMapStage? _worldMapStage;
+    private PortableBattlingStage? _battlingStage;
     private int _discNumber = 1;
     private bool _disposed;
 
@@ -66,6 +68,7 @@ public sealed class XenoApp : IGameApp
     public PortableFieldStage? FieldStage => _fieldStage;
     public PortableBattleStage? BattleStage => _battleStage;
     public PortableWorldMapStage? WorldMapStage => _worldMapStage;
+    public PortableBattlingStage? BattlingStage => _battlingStage;
     public PortableTitleMenu? TitleMenu => _titleMenu;
     public PortableMainMenu? MainMenu => _mainMenu;
     public PortableShopMenu? ShopMenu => _shopMenu;
@@ -178,7 +181,9 @@ public sealed class XenoApp : IGameApp
     public void EnterField(int fieldWord, int entry)
     {
         _battleStage?.Dispose(); _battleStage = null;
+        _battlingStage?.Dispose();
         _worldMapStage?.Dispose(); _worldMapStage = null;
+        _battlingStage?.Dispose(); _battlingStage = null;
         _fieldStage?.Dispose(); _fieldStage = null;
         _world ??= XenoNewGame.Create(ActiveDisc);
         _host.ClearMoviePicture();
@@ -210,11 +215,27 @@ public sealed class XenoApp : IGameApp
     public void EnterWorldMap(int config)
     {
         _fieldStage?.Dispose(); _fieldStage = null;
+        _battlingStage?.Dispose();
         _worldMapStage?.Dispose();
         _world ??= XenoNewGame.Create(ActiveDisc);
         _worldMapStage = new PortableWorldMapStage(_host, ActiveDisc, _world, _sound, config,
             onExitToField: (f, e) => EnterField(f, e),
             onBattle: formation => EnterBattle(0, formation));
+    }
+
+    public void EnterBattling(in BattlingRequest request, uint seed = 1)
+    {
+        if (_world == null || _discs == null) return;
+        _fieldStage?.SetVisible(false);
+        if (_fieldStage != null) _fieldStage.Paused = true;
+        _battlingStage?.Dispose();
+        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
+        _battlingStage = new PortableBattlingStage(_host, ActiveDisc, _sound, request, seed, _ =>
+        {
+            _battlingStage?.Dispose();
+            _battlingStage = null;
+            if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
+        });
     }
 
     public void OpenMainMenu(int mode)
@@ -244,6 +265,7 @@ public sealed class XenoApp : IGameApp
         if (_shopMenu is { IsOpen: true }) { _shopMenu.PhysicsProcess(delta); return; }
         if (_gearShopMenu is { IsOpen: true }) { _gearShopMenu.PhysicsProcess(delta); return; }
         if (_battleStage != null) { _battleStage.Process(delta); return; }
+        if (_battlingStage != null) { _battlingStage.Process(delta, (ushort)PollPadWord()); return; }
         if (_worldMapStage != null) { _worldMapStage.Process(delta); return; }
         if (_fieldStage != null) { _fieldStage.Process(delta, PollPadWord()); return; }
     }
@@ -291,6 +313,7 @@ public sealed class XenoApp : IGameApp
         if (_disposed) return;
         _disposed = true;
         _battleStage?.Dispose();
+        _battlingStage?.Dispose();
         _worldMapStage?.Dispose();
         _fieldStage?.Dispose();
         _nameEntryMenu?.Dispose();

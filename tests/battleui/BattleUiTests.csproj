@@ -15,17 +15,13 @@
   <ItemGroup>
     <Compile Include="../decode3d/Png.cs" />
     <Compile Include="*.cs" />
-    <Compile Include="../../runtime/menu/MenuGlyphTable.cs" />
-    <Compile Include="../../runtime/combat/BattleHudFrame.cs" />
-    <Compile Include="../../runtime/combat/BattleCommandRing.cs" />
-    <Compile Include="../../runtime/combat/BattleCockpitFrame.cs" />
-    <Compile Include="../../runtime/combat/BattleHudLabels.cs" />
-    <Compile Include="../../runtime/combat/BattleHudWindows.cs" />
-    <Compile Include="../../runtime/combat/BattleHudLists.cs" />
-    <Compile Include="../../runtime/combat/BattleHudLists.Combo.cs" />
-    <Compile Include="../../runtime/combat/BattleHudArrows.cs" />
-    <Compile Include="../../runtime/combat/BattleDeathblowDisplay.cs" />
-    <Compile Include="../../runtime/combat/BattleDeathblowDisplay.Gear.cs" />
-    <Compile Include="../../runtime/combat/BattleHitDrawing.cs" />
   </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="../../gameplay/Xeno.Gameplay.csproj" />
+  </ItemGroup>
+  <Import Project="$(WolEngineCoreRoot)/WolEngine.Core.props" />
+  <Import Project="$(WolEngineCoreRoot)/WolEngine.PS1.props" />
 </Project>
+
+
+

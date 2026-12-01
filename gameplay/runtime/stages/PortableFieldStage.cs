@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-only
 using System;
 using System.Collections.Generic;
+using System.Globalization;
 using System.Numerics;
 using Wol.Engine.Host;
+using Wol.Engine.Imaging;
 using Wol.Engine.World;
+using Xeno.Battling;
 using Xeno.Disc;
 using Xeno.Field;
 using Xeno.Sound;
@@ -13,9 +16,10 @@ namespace Xeno.Stages;
 
 /// <summary>
 /// Backend-free 3D field stage driving <see cref="FieldInterpreter"/>, <see cref="XenoFieldState"/>,
-/// <see cref="PsxVram"/>, and <see cref="IPortableFieldPresentation"/> with zero Godot references.
+/// <see cref="PortableVramPictures"/>, <see cref="PortableMenuFramePresenter"/> (for PS1 field dialogue windows),
+/// and <see cref="IPortableFieldPresentation"/> with zero Godot references.
 /// </summary>
-public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
+public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, IDisposable
 {
     public const int FieldHz = 30;
     public const int VblankHz = 60;
@@ -25,21 +29,43 @@ public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
     private readonly XenoDisc _disc;
     private readonly XenoWorld _world;
     private readonly XenoSound? _sound;
+    private readonly PortableVramPictures _vramPictures;
     private readonly PortableScreenPicture _screenPicture;
+    private readonly PortableMenuFramePresenter _windowPresenter;
+    private readonly FieldDialogueWindows _dialogueWindows = new();
+    private readonly FieldWindowPackets _windowPackets;
+    private readonly FieldWindowFrame _windowFrame = new();
     private readonly FieldSceneData _sceneData;
+    private readonly FieldArchive _archive;
+    private readonly FieldWalkmesh _walkmesh;
+    private readonly FieldTextSource _textSource;
+    private readonly BattlingArctangent _arctangent;
+    private readonly string[] _kernelNames;
+    private readonly byte[] _overlay;
+    private readonly IReadOnlyList<FieldEntrance> _entrances;
     private readonly FieldInterpreter _interpreter;
     private readonly Action<int, int> _onFieldChange;
     private readonly Action<int, FieldBattleReturn?> _onBattle;
     private readonly Action<int> _onMenu;
     private readonly Action<int> _onWorldMap;
     private readonly Dictionary<int, string> _actorIds = new();
+    private readonly Dictionary<int, FieldActor> _actors = new();
+    private readonly Dictionary<int, int> _actorLayers = new();
+    private readonly Dictionary<int, int> _tiltAxes = new();
+    private readonly List<(int X, int Y, int W, int H)> _windowWrites = new();
+    private bool _windowWritesOverflow;
     private double _vblankAccum;
     private int _vblanks;
+    private int _drawBuffer;
+    private int _projectionApplied;
+    private bool _fieldLoopRunning;
+    private bool _disposed;
 
     public int FieldId => _sceneData.Field;
     public XenoFieldState State { get; }
     public PsxVram Vram => _sceneData.Vram;
     public IPortableFieldPresentation Presentation => _mount.Field;
+    public FieldInterpreter Interpreter => _interpreter;
     public bool Paused { get; set; }
 
     public PortableFieldStage(
@@ -66,20 +92,34 @@ public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
         _mount = host.CreateStageMount($"Field_{fieldId}", inSubViewport: false, replaceExisting: false);
         _screenPicture = new PortableScreenPicture(_mount.EffectsOverlay);
 
-        var archive = FieldArchive.Load(disc, fieldId);
         _sceneData = FieldSceneSource.Load(disc, fieldId, FieldSharedResources.For(disc));
+        _archive = _sceneData.Archive;
         var (doc, textures) = PortableFieldDiscDocument.Build(_sceneData);
+        _mount.Field.SetAffineTextures(320, 224);
         if (!_mount.Field.LoadField(doc, textures))
             throw new InvalidOperationException($"Failed to load portable field {fieldId}.");
         _mount.Field.PresentationHz = FieldHz;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
+
+        _vramPictures = new PortableVramPictures(_mount.Field, _sceneData.Textures);
+        _walkmesh = new FieldWalkmesh(_archive.Walkmesh);
+        _overlay = XenoDisc.Unpack(disc.DirectoryFile(FieldVram.OverlayDirectory, FieldVram.OverlayFile));
+        _windowPackets = new FieldWindowPackets(_overlay);
+        _entrances = FieldSceneSource.Entrances(_archive.Script);
+        _kernelNames = XenoNames.Load(disc);
+        _arctangent = BattlingArctangent.FromExecutable(disc.Executable());
 
         State = new XenoFieldState(fieldId, entry, DiscMenuCatalogs.For(disc));
         State.Control.Field = fieldId;
+        State.ControlledEntity = 0;
+        State.RandomEncounters = FieldEncounters.ForSection(_archive.Encounters);
+        State.Menus.Resume = world.Resume;
+
         foreach (var obj in _sceneData.Objects)
         {
-            string id = obj.Id.ToString();
+            string id = obj.Id.ToString(CultureInfo.InvariantCulture);
             _actorIds[obj.Id] = id;
             Positions[obj.Id] = new Fixed3(
                 (int)Math.Round(obj.Position[0] * 64.0 * 65536.0),
@@ -87,8 +127,53 @@ public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
                 (int)Math.Round(obj.Position[2] * 64.0 * 65536.0));
         }
 
-        var variables = new FieldVariableBank(world.Variables, State.Variables);
-        _interpreter = FieldInterpreter.ForArchive(archive, variables, this);
+        _textSource = new FieldTextSource(
+            XenoFont.Load(disc),
+            XenoDisc.Unpack(disc.DirectoryFile(1, 5)),
+            slot => XenoText.Encode(ResolveCharacterName(slot)),
+            world.PartyIdentity,
+            FieldTextSource.ButtonMap(disc.Executable()),
+            LabelRaster.Fallback(disc));
+        FieldWindowPackets.UploadTextPalette(Vram, disc.Executable());
+        _windowPresenter = new PortableMenuFramePresenter(_mount.EffectsOverlay, $"field_win_{fieldId}", order: 20)
+        {
+            Vram = Vram,
+        };
+        Vram.Written += OnVramWrittenForWindows;
+
+        _sound?.EnterField();
+
+        var variables = new FieldVariableBank(new ScriptVariables(0, FieldVariableBank.Split), State.Variables);
+        _interpreter = FieldInterpreter.ForArchive(_archive, variables, this);
+
+        world.Variables.Write(2, entry);
+        _interpreter.Variables.Load(world.Variables);
+        _interpreter.Start();
+        _fieldLoopRunning = true;
+
+        if (_sound is { PendingMusic: -1 })
+            _sound.RequestMusic(_sound.RequestedMusic);
+
+        _interpreter.RecordFrame();
+        SyncActors();
+        CameraFrame();
+        _mount.Field.AdvancePresentation();
+        _mount.Field.CommitPresentationFrame();
+    }
+
+    private string ResolveCharacterName(int slot)
+    {
+        if ((uint)slot < NameTable.Slots && _world.Names.Entered(slot) is { Length: > 0 } entered)
+            return entered;
+        if ((uint)slot < (uint)_kernelNames.Length && !string.IsNullOrEmpty(_kernelNames[slot]))
+            return _kernelNames[slot];
+        return $"CHAR{slot}";
+    }
+
+    private void OnVramWrittenForWindows(int x, int y, int width, int height)
+    {
+        if (_windowWrites.Count < 64) _windowWrites.Add((x, y, width, height));
+        else _windowWritesOverflow = true;
     }
 
     public void SetVisible(bool visible) => _mount.SetVisible(visible);
@@ -96,13 +181,10 @@ public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
     public void StepVblank(int padWord)
     {
         if (Paused) return;
+        State.Input.Poll(padWord);
         _vblanks++;
         if ((_vblanks & 1) != 0) return;
-        State.Input.SetButtons(padWord);
-        _interpreter.Step();
-        SyncActors();
-        _mount.Field.AdvancePresentation();
-        _mount.Field.CommitPresentationFrame();
+        FieldFrame();
     }
 
     public void Process(double delta, int padWord)
@@ -116,58 +198,115 @@ public sealed class PortableFieldStage : UnboundFieldHost, IDisposable
         }
     }
 
+    private void FieldFrame()
+    {
+        State.Input.BeginFrame();
+        _drawBuffer ^= 1;
+        State.Pictures.BeginFrame();
+        _interpreter.RecordFrame();
+        _interpreter.Frame();
+        _interpreter.ActorFrame();
+        CameraFrame();
+        _interpreter.FacingPass();
+        DialogueFrame();
+        SyncActors();
+        _interpreter.DrawPass();
+        State.Pictures.Frame(this);
+        _vramPictures.Flush();
+        _interpreter.SoundSources.Frame(_interpreter);
+        MenuFrame();
+        _world.NextRandom();
+        _sound?.FieldFrame();
+        State.Control.CountStartFrame();
+        State.Screen.Warp.Frame();
+        _mount.Field.AdvancePresentation();
+        _mount.Field.CommitPresentationFrame();
+        State.Control.CountParticleResume();
+        State.Input.Pressed = 0;
+    }
+
+    private void MenuFrame()
+    {
+        var menus = State.Menus;
+        int controlled = ControlledActor;
+        uint body = (uint)controlled < (uint)_interpreter.Entities.Length ? _interpreter.Entities[controlled].Flags0 : 0;
+        if ((uint)controlled < (uint)_interpreter.Entities.Length &&
+            menus.GearButton(ref _world.GearBodyByte, State.Control, (_sound?.PendingMusic ?? 0) != 0, Buttons, PlayerControlTicked, PartyGearGraphics, body, Actor(controlled).Material))
+        {
+            _interpreter.GearToggle();
+        }
+        if (menus.Dispatchable(_drawBuffer, body))
+        {
+            int menuRequest = menus.Pending;
+            menus.Pending = 0;
+            _onMenu(menuRequest);
+            return;
+        }
+        menus.Button(State.Input.FrameRepeat, State.MenuDisabled, PlayerControlTicked);
+    }
+
+    private void DialogueFrame()
+    {
+        _windowFrame.Clear();
+        _dialogueWindows.Frame(
+            State.Input.FramePressed,
+            State.Input.FrameRepeat,
+            _textSource,
+            (owner, choice) => _interpreter.Entities[owner].DialogueChoice = choice,
+            TransitionTicks,
+            _windowPackets,
+            _windowFrame);
+        foreach (var (x, y, width, height, words) in _windowFrame.Uploads)
+            Vram.Write(x, y, width, height, words);
+
+        if (_windowWritesOverflow)
+            _windowPresenter.Invalidate();
+        else
+            foreach (var (x, y, w, h) in _windowWrites)
+                _windowPresenter.Invalidate(x, y, w, h);
+        _windowWrites.Clear();
+        _windowWritesOverflow = false;
+        _windowPresenter.Present(_windowFrame.Drawn());
+    }
+
+    private void CameraFrame()
+    {
+        var cam = State.Camera;
+        cam.ViewHeading = (short)(_arctangent.Atan2(cam.TargetGoal.Z - cam.EyeGoal.Z, cam.TargetGoal.X - cam.EyeGoal.X) - 0x400);
+        cam.Frame(this);
+        if (State.Screen.Loop == 2)
+            for (int layer = 0; layer < FieldScreen.Layers; layer++)
+                State.Screen.Frame(layer, hold: State.Screen.Hold == 1);
+        State.Control.TurnFrame();
+        _mount.Field.CameraScriptMode = true;
+        if (cam.Distance > 0 && cam.Distance != _projectionApplied)
+        {
+            cam.Projection = cam.Distance;
+            CameraChanged(CameraChange.Geometry);
+        }
+        cam.TakeView(State.Control.StartFrames);
+        _mount.Field.SetCameraView(ToScene(cam.ViewEye), ToScene(cam.ViewTarget));
+    }
+
     private void SyncActors()
     {
         foreach (var (actor, pos) in Positions)
         {
             if (!_actorIds.TryGetValue(actor, out var id)) continue;
-            var worldPos = new Vector3(pos.X / (64f * 65536f), -pos.Y / (64f * 65536f), pos.Z / (64f * 65536f));
-            _mount.Field.SetActorPosition(id, worldPos);
+            _mount.Field.SetActorPosition(id, ToScene(pos));
         }
     }
 
-    public override void FieldChangeRequested()
-    {
-        base.FieldChangeRequested();
-        int nextField = Control.Field & 0x3fff;
-        if (nextField == 1024)
-            _onWorldMap(Control.Field);
-        else
-            _onFieldChange(Control.Field, 0);
-    }
-
-    public override void RequestBattle(int formation, FieldBattleReturn? destination)
-    {
-        base.RequestBattle(formation, destination);
-        _onBattle(formation, destination);
-    }
-
-    public override void MoveImage(int x, int y, int width, int height, int dx, int dy)
-    {
-        base.MoveImage(x, y, width, height, dx, dy);
-        Vram.Move(x, y, width, height, dx, dy);
-    }
-
-    public override void ClearImage(int x, int y, int width, int height, int red, int green, int blue)
-    {
-        base.ClearImage(x, y, width, height, red, green, blue);
-        Vram.Fill(x, y, width, height, red, green, blue);
-    }
-
-    public override ushort[] StoreImage(int x, int y, int width, int height)
-    {
-        base.StoreImage(x, y, width, height);
-        return Vram.Read(x, y, width, height);
-    }
-
-    public override void LoadImage(int x, int y, int width, int height, ushort[] words)
-    {
-        base.LoadImage(x, y, width, height, words);
-        Vram.Write(x, y, width, height, words);
-    }
+    private static Vector3 ToScene(Fixed3 p) => new(p.X / (64f * 65536f), -p.Y / (64f * 65536f), p.Z / (64f * 65536f));
+    private static string Id(int actor) => actor.ToString(CultureInfo.InvariantCulture);
 
     public void Dispose()
     {
+        if (_disposed) return;
+        _disposed = true;
+        Vram.Written -= OnVramWrittenForWindows;
+        _windowPresenter.Dispose();
+        _vramPictures.Dispose();
         _screenPicture.Dispose();
         _mount.Dispose();
     }
