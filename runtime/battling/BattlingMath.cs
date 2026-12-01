@@ -69,17 +69,37 @@ public static class BattlingMath
     /// <summary>Kernel 8003f8cc: the cosine of the low 12 bits of the angle.</summary>
     public static int Cos(int angle)=>Cosine[angle&0xfff];
 
-    /// <summary>Kernel SquareRoot0 80048c4c. The coprocessor counts the leading zero bits; an even count
-    /// normalizes the operand to a 64..255 mantissa that indexes table 80056a00, and the entry is shifted back by
-    /// half the exponent. The result therefore carries about seven significant bits. 0 and -1 give 0; any other
-    /// negative operand makes the retail routine index kernel data in front of its table and is refused.</summary>
+    /// <summary>Kernel SquareRoot0 80048c4c. The coprocessor counts the leading sign bits (LZCS/LZCR); an even
+    /// count normalizes the operand to a mantissa (64..255 for positive, -256..-65 for negative via arithmetic shift)
+    /// that indexes table 80056a00 (or the static kernel data at 80056780..800568fe immediately preceding it when a
+    /// 32-bit squared distance overflows negative, e.g. Gear VM 0x4a lhu followed by 0x4f), and the entry is shifted
+    /// back by half the exponent. 0 and -1 give 0.</summary>
     public static int SquareRoot0(int value)
     {
         if (value==0 || value==-1) return 0;
-        if (value<0) throw new ArgumentOutOfRangeException(nameof(value),"SquareRoot0 of a negative operand reads outside the kernel table.");
-        int even=BitOperations.LeadingZeroCount((uint)value)&~1, mantissa=even>=24?value<<(even-24):value>>(24-even);
-        return (int)((uint)(Root[mantissa-64]<<((31-even)>>1))>>12);
+        int lzcr=value<0?BitOperations.LeadingZeroCount((uint)~value):BitOperations.LeadingZeroCount((uint)value);
+        int even=lzcr&~1, mantissa=even>=24?value<<(even-24):value>>(24-even);
+        int entry=value<0?RootNegative[mantissa+256]:Root[mantissa-64];
+        return (int)((uint)(entry<<((31-even)>>1))>>12);
     }
+
+    // Static SLUS_006.64 / SLUS_006.69 halfwords at 80056780..800568fe (192 entries, identical on both discs),
+    // read by retail SquareRoot0 80048c4c when a negative 32-bit operand indexes 80056a00 + (mantissa - 64) * 2.
+    static readonly short[] RootNegative=
+    [
+        4128,8064,7168,8064,0,0,26504,-32763,-24048,-32763,25801,-32763,25784,-32763,25796,-32763,
+        -28956,-32767,4120,8064,4336,8064,4272,8064,4276,8064,4280,8064,29520,5378,-31588,64,
+        8192,8224,8224,8224,8224,2056,2056,8200,8224,8224,8224,8224,8224,8224,8224,8224,
+        6176,4112,4112,4112,4112,4112,4112,4112,1040,1028,1028,1028,1028,4100,4112,4112,
+        4112,16705,16705,16705,257,257,257,257,257,257,257,257,257,257,4112,4112,
+        4112,16962,16962,16962,514,514,514,514,514,514,514,514,514,514,4112,4112,
+        32,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+        29520,5383,-30308,64,-28584,-32767,26216,-32764,26252,-32764,24132,-32764,25952,-32764,26012,-32764,
+        26092,-32764,25308,-32764,24736,-32764,26988,-32764,25992,-32764,23900,-32764,26168,-32764,27736,-32764,
+        23876,-32764,28084,-32764,26760,-32763,-26268,-32767,0,0,0,0,0,0,0,0,
+        0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,
+    ];
 
     // SQR on IR: the coprocessor squares the low 16 bits of each word.
     static int Square(int value)=>(short)value*(short)value;

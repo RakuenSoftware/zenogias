@@ -65,7 +65,9 @@ public sealed partial class BattleEncounter
                         }
                         result=Commands.ExecuteImmediate(World,new CombatCommand(CombatOperation.BeginSequence,actor));if (!result.Succeeded) return result;
                         result=Calculate(actor.Slot);if (!result.Succeeded) return result;
-                        bool returnsHome=false;
+                        // 80079778 -> 80079674: every played mounted enemy Turn/EndTurn ends with 0x1b and 0xfe (Return),
+                        // whose Gear animation 4 releases the bundle loaded by 800b8c28's 0x1a (opcode 06) before 800c0314 falls.
+                        bool returnsHome=actor.Slot>=3 && actor.Mounted && queue.Playback.Preparation.Length>0 && queue.ExpectedProgram is BattleProgram.Turn or BattleProgram.EndTurn;
                         foreach(ref var action in queue.Playback.Preparation)
                             returnsHome|=action.Kind is BattleActionKind.Attack or BattleActionKind.Approach or BattleActionKind.Relocate or BattleActionKind.Item;
                         // An item input (8008b908) ends like the ability input: after its f5h record it advances the record

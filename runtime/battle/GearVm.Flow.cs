@@ -117,7 +117,7 @@ public sealed partial class GearVm
         return Root(unchecked(dx * dx + dy * dy + dz * dz));
     }
 
-    private static int Root(int square) => square >= 0 ? Xeno.Battling.BattlingMath.SquareRoot0(square) : throw new GearProgramException($"Gear distance square {square} overflowed (SquareRoot0 80048c4c reads outside its table).");
+    private static int Root(int square) => Xeno.Battling.BattlingMath.SquareRoot0(square);
 
     /// <summary>800ac6a8: the root's distance to the operand point (three s16).</summary>
     private static int PointDistance(GearController c, GearRunFrame f)
