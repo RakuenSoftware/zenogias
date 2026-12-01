@@ -166,9 +166,15 @@ public sealed class XenoApp : IGameApp
             return;
         }
 
-        // Start retail boot sequence (boot movie -> title menu)
-        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
-        _titleMenu.Show(0);
+        // Start retail boot sequence: game mode 6 boot movie -> game mode 1 Title Field (490)
+        var boot = new XenoBootProgram(ActiveDisc);
+        if (boot.Plays && _moviePlayer != null)
+        {
+            _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
+            _moviePlayer.Play(ActiveDisc.Movie(boot.MovieFile));
+            return;
+        }
+        EnterTitleField();
     }
 
     public void StartNewGame()
@@ -240,16 +246,25 @@ public sealed class XenoApp : IGameApp
 
     public void OpenMainMenu(int mode)
     {
+        if (mode == 2 && _titleMenu != null)
+        {
+            if (_fieldStage != null) _fieldStage.Paused = true;
+            _titleMenu.Show(0);
+            return;
+        }
         if (_world == null || _mainMenu == null) return;
         if (_fieldStage != null) _fieldStage.Paused = true;
         _mainMenu.Present(_world, mode, () => { if (_fieldStage != null) _fieldStage.Paused = false; });
     }
 
-    private void OnBootMovieFinished()
+    private void EnterTitleField()
     {
         _host.ClearMoviePicture();
-        _titleMenu?.Show(0);
+        _world = XenoNewGame.Create(ActiveDisc);
+        EnterField(XenoNewGame.InitialField(ActiveDisc), XenoNewGame.InitialEntry(ActiveDisc));
     }
+
+    private void OnBootMovieFinished() => EnterTitleField();
 
     public void Process(double delta)
     {
@@ -272,6 +287,12 @@ public sealed class XenoApp : IGameApp
 
     public bool HandleInputAction(string action)
     {
+        if (_moviePlayer is { Playing: true } && action is "ui_accept" or "ui_cancel")
+        {
+            _moviePlayer.Stop();
+            EnterTitleField();
+            return true;
+        }
         if (_nameEntryMenu is { IsOpen: true }) return _nameEntryMenu.HandleInputAction(action);
         if (_partyMenu is { IsOpen: true }) return _partyMenu.HandleInputAction(action);
         if (_shopMenu is { IsOpen: true }) return _shopMenu.HandleInputAction(action);
