@@ -58,17 +58,19 @@ public sealed class XenoDiscSet : IDisposable
     /// </summary>
     public static void Install(string disc1Image, string disc2Image, string root, Action<XenoDiscProgress>? progress = null)
     {
-        string[] images = [disc1Image, disc2Image];
-        for (int disc = 1; disc <= DiscCount; disc++)
+        string[] chosen = [disc1Image, disc2Image];
+        string?[] images = new string?[DiscCount];
+        for (int i = 0; i < DiscCount; i++)
         {
-            using var image = new XenoDiscImage(images[disc - 1]);
+            using var image = new XenoDiscImage(chosen[i]);
             int actual = XenoDiscImage.DiscNumberOf(image.Identifier);
-            if (actual != disc) throw new InvalidDataException($"The image chosen for Disc {disc} is Disc {actual} ({image.Identifier}).");
+            if (images[actual - 1] != null) throw new InvalidDataException($"Both chosen images are Disc {actual} ({image.Identifier}).");
+            images[actual - 1] = chosen[i];
         }
         Directory.CreateDirectory(root);
         for (int disc = 1; disc <= DiscCount; disc++)
         {
-            using var image = new XenoDiscImage(images[disc - 1]);
+            using var image = new XenoDiscImage(images[disc - 1]!);
             XenoDiscInstall.Copy(image, DiscFolder(root, disc), progress);
         }
         using var installed = Open(root, XenoDiscVerification.Hashes, 0, progress);

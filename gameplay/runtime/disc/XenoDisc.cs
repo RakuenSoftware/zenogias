@@ -115,11 +115,11 @@ public sealed class XenoDiscImage : IXenoDiscSource
     public static string ResolveImage(string path)
     {
         if (!path.EndsWith(".cue", StringComparison.OrdinalIgnoreCase)) return path;
-        var tracks = Regex.Matches(System.IO.File.ReadAllText(path), "^\\s*FILE\\s+\"([^\"\\n]+)\"\\s+BINARY\\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
+        var tracks = Regex.Matches(System.IO.File.ReadAllText(path), "^\\s*FILE\\s+(?:\"([^\"\\r\\n]+)\"|(\\S+))\\s+BINARY\\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
         var modes = Regex.Matches(System.IO.File.ReadAllText(path), "^\\s*TRACK\\s+\\d+\\s+(\\S+)\\s*$", RegexOptions.Multiline | RegexOptions.IgnoreCase);
         if (tracks.Count != 1 || modes.Count != 1) throw new InvalidDataException("Provide a single-track raw BIN/CUE disc image.");
         if (!modes[0].Groups[1].Value.Equals("MODE2/2352", StringComparison.OrdinalIgnoreCase)) throw new InvalidDataException($"The CUE track is {modes[0].Groups[1].Value}; a raw MODE2/2352 track is required.");
-        string bin = tracks[0].Groups[1].Value;
+        string bin = tracks[0].Groups[1].Success ? tracks[0].Groups[1].Value : tracks[0].Groups[2].Value;
         return System.IO.Path.IsPathRooted(bin) ? bin : System.IO.Path.Combine(System.IO.Path.GetDirectoryName(System.IO.Path.GetFullPath(path)) ?? ".", bin);
     }
 
