@@ -68,11 +68,17 @@ public partial class PortableRuntimeContracts : Node
                     throw new InvalidOperationException($"Confirm on Title Field 490 did not open PortableTitleMenu. req={app.FieldStage.Menus.Request} pend={app.FieldStage.Menus.Pending} btns={app.FieldStage.Buttons:x} flags0={app.FieldStage.Interpreter.Entities[0].Flags0:x} pc={app.FieldStage.Interpreter.Entities[0].Slots[0].Pc:x4}");
                 if (!app.HandleInputAction("ui_accept"))
                     throw new InvalidOperationException("Confirm on PortableTitleMenu did not trigger New Game.");
-                if (app.TitleMenu.Visible || app.FieldStage?.FieldId != 60)
-                    throw new InvalidOperationException($"New Game from PortableTitleMenu did not enter Field 60 (field={app.FieldStage?.FieldId}).");
-                GD.Print("XENO_PORTABLE_TITLE_FLOW_OK");
+                if (app.TitleMenu.Visible)
+                    throw new InvalidOperationException("PortableTitleMenu did not close on New Game.");
+                // Skip Opening Movie (file 15) into Field 4 (Continent of Ignas opening)
+                if (!app.HandleInputAction("ui_accept"))
+                    throw new InvalidOperationException("Confirm did not skip Opening Movie into Field 4.");
+                if (app.FieldStage?.FieldId != 4)
+                    throw new InvalidOperationException($"New Game did not enter Field 4 (field={app.FieldStage?.FieldId}).");
+                GD.Print("XENO_PORTABLE_TITLE_FLOW_OK field=4");
 
-                // Already on Lahan Village (field 60)
+                // Load Field 60
+                app.EnterField(60, 0);
                 if (app.FieldStage == null || app.FieldStage.FieldId != 60)
                     throw new InvalidOperationException("PortableFieldStage did not load field 60.");
                 GD.Print($"XENO_PORTABLE_FIELD_OK field={app.FieldStage.FieldId}");

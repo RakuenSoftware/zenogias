@@ -59,6 +59,7 @@ public sealed class XenoApp : IGameApp
     private PortableWorldMapStage? _worldMapStage;
     private PortableBattlingStage? _battlingStage;
     private int _discNumber = 1;
+    private Action? _onMovieFinished;
     private bool _disposed;
 
     public GameAppDescriptor Descriptor => AppDescriptor;
@@ -170,6 +171,7 @@ public sealed class XenoApp : IGameApp
         var boot = new XenoBootProgram(ActiveDisc);
         if (boot.Plays && _moviePlayer != null)
         {
+            _onMovieFinished = EnterTitleField;
             _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
             _moviePlayer.Play(ActiveDisc.Movie(boot.MovieFile));
             return;
@@ -180,8 +182,16 @@ public sealed class XenoApp : IGameApp
     public void StartNewGame()
     {
         _titleMenu?.Hide();
+        _fieldStage?.Dispose(); _fieldStage = null;
         _world = XenoNewGame.Create(ActiveDisc);
-        EnterField(60, 0);
+        if (_moviePlayer != null)
+        {
+            _onMovieFinished = () => EnterField(4, 0);
+            _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
+            _moviePlayer.Play(ActiveDisc.Movie(15));
+            return;
+        }
+        EnterField(4, 0);
     }
 
     public void EnterField(int fieldWord, int entry)
@@ -267,7 +277,12 @@ public sealed class XenoApp : IGameApp
         EnterField(XenoNewGame.InitialField(ActiveDisc), XenoNewGame.InitialEntry(ActiveDisc));
     }
 
-    private void OnBootMovieFinished() => EnterTitleField();
+    private void OnBootMovieFinished()
+    {
+        var next = _onMovieFinished ?? EnterTitleField;
+        _onMovieFinished = null;
+        next();
+    }
 
     public void Process(double delta)
     {
@@ -293,7 +308,7 @@ public sealed class XenoApp : IGameApp
         if (_moviePlayer is { Playing: true } && action is "ui_accept" or "ui_cancel")
         {
             _moviePlayer.Stop();
-            EnterTitleField();
+            OnBootMovieFinished();
             return true;
         }
         if (_nameEntryMenu is { IsOpen: true }) return _nameEntryMenu.HandleInputAction(action);
