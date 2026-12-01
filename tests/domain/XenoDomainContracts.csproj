@@ -8,22 +8,13 @@
     <BaseOutputPath>../../.cache/domain-contracts/bin/</BaseOutputPath>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Include="../../runtime/XenoWorld*.cs" />
-    <Compile Include="../../runtime/ScriptVariables.cs" />
-    <Compile Include="../../runtime/disc/*.cs" />
     <Compile Include="TextReplacementContracts.cs" />
     <Compile Include="TextPackContracts.cs" />
-    <Compile Include="../../runtime/field/*.cs" />
-    <Compile Include="../../runtime/CharacterState.Disc.cs" />
-    <Compile Include="../../runtime/CharacterState.Combat.cs" />
-    <Compile Include="../../runtime/CharacterState.CombatResources.cs" />
     <Compile Include="FootResourceAdmissionContracts.cs" />
     <Compile Include="GearComponentEtherContracts.cs" />
     <Compile Include="EtherRecordContracts.cs" />
     <Compile Include="GearEtherRepairContracts.cs" />
     <Compile Include="LoadoutSevenGearContracts.cs" />
-    <Compile Include="../../runtime/XenoFieldState.cs" />
-    <Compile Include="../../runtime/DiscMenuCatalogs.cs" />
     <Compile Include="DiscMenuContracts.cs" />
     <Compile Include="MerchantStockDump.cs" />
     <Compile Include="DiscBoundaryContracts.cs" />
@@ -72,14 +63,7 @@
     <Compile Include="ResidentPicturesContracts.cs" />
     <Compile Include="../RouteBattlePlayer.Shop.cs" />
     <Compile Include="ShopPlayerContracts.cs" />
-    <Compile Include="../../runtime/menu/*.cs" />
     <Compile Include="MenuDrawContracts.cs" />
-    <Compile Include="../../runtime/FieldLaunchState.cs" />
-    <Compile Include="../../runtime/worldmap/*.cs" />
-    <Compile Include="../../runtime/FieldTransitionState.cs" />
-    <Compile Include="../../runtime/BattleHandoffState.cs" />
-    <Compile Include="../../runtime/BattlingState.cs" />
-    <Compile Include="../../runtime/battling/*.cs" />
     <Compile Include="BattlingContracts.cs" />
     <Compile Include="BattlingMathContracts.cs" />
     <Compile Include="BattlingFighterContracts.cs" />
@@ -90,32 +74,12 @@
     <Compile Include="BattlingMenuContracts.cs" />
     <Compile Include="BattlingDrawContracts.cs" />
     <Compile Include="BattlingScriptContracts.cs" />
-    <Compile Include="../../runtime/BattleCinematicState.cs" />
-    <Compile Include="../../runtime/InventoryState.cs" />
-    <Compile Include="../../runtime/ShopState.cs" />
-    <Compile Include="../../runtime/GearEquipmentCatalog.cs" />
-    <Compile Include="../../runtime/GearShopState.cs" />
-    <Compile Include="../../runtime/FieldMenuStates.cs" />
-    <Compile Include="../../runtime/MainMenuState.cs" />
-    <Compile Include="../../runtime/MainMenuItems.cs" />
-    <Compile Include="../../runtime/MainMenuDebugItems.cs" />
-    <Compile Include="../../runtime/CharacterEquipment.cs" />
-    <Compile Include="../../runtime/MainMenuStatus.cs" />
-    <Compile Include="../../runtime/MainMenuEquip.cs" />
     <Compile Include="EquipContracts.cs" />
-    <Compile Include="../../runtime/MainMenuAbilities.cs" />
     <Compile Include="AbilityMenuContracts.cs" />
-    <Compile Include="../../runtime/DialogueNumberFormat.cs" />
     <Compile Include="DialogueNumberContracts.cs" />
-    <Compile Include="../../runtime/GearEquipmentCatalog.Menu.cs" />
-    <Compile Include="../../runtime/GearEquipmentCatalog.CardLoad.cs" />
-    <Compile Include="../../runtime/MainMenuGear*.cs" />
     <Compile Include="GearMenuContracts.cs" />
     <Compile Include="GearDecorationIsolationContracts.cs" />
-    <Compile Include="../../runtime/MainMenuPanel.cs" />
     <Compile Include="MainMenuPanelContracts.cs" />
-    <Compile Include="../../runtime/MainMenuFile.cs" />
-    <Compile Include="../../runtime/MainMenuFileSave.cs" />
     <Compile Include="MainMenuFileContracts.cs" />
     <Compile Include="DebugItemContracts.cs" />
     <Compile Include="CharacterEquipmentContracts.cs" />
@@ -124,30 +88,7 @@
     <Compile Include="StatusRecordContracts.cs" />
     <Compile Include="StatusEtherContracts.cs" />
     <Compile Include="GearEquipmentContracts.cs" />
-    <Compile Include="../../runtime/combat/BattleState.cs" />
-    <Compile Include="../../runtime/combat/BattleActionRecords*.cs" />
-    <Compile Include="../../runtime/combat/FootDeathblows.cs" />
-    <Compile Include="../../runtime/combat/BattleCombo.cs" />
-    <Compile Include="../../runtime/combat/BattleControls.cs" />
-    <Compile Include="../../runtime/combat/BattleItems.cs" />
-    <Compile Include="../../runtime/combat/BattleDamageDisplays.cs" />
-    <Compile Include="../../runtime/combat/GearPartyWindow.cs" />
-    <Compile Include="../../runtime/combat/GearFuelLine.cs" />
-    <Compile Include="../../runtime/combat/GearSpecialOptions.cs" />
-    <Compile Include="../../runtime/combat/BattlePartyWindow.cs" />
-    <Compile Include="../../runtime/combat/GearCommandPanel.cs" />
-    <Compile Include="../../runtime/combat/GearTurnCells.cs" />
-    <Compile Include="../../runtime/combat/GearCockpitDecoration.cs" />
-    <Compile Include="../../runtime/combat/BattleEncounter*.cs" />
-    <Compile Include="../../runtime/battle/*.cs" />
-    <Compile Include="../../runtime/combat/AttackProfile.Import.cs" />
-    <Compile Include="../../runtime/combat/BattleEntryCapture.cs" />
     <Compile Include="EntryCaptureContracts.cs" />
-    <Compile Include="../../runtime/combat/BattleDecisions.cs" />
-    <Compile Include="../../runtime/combat/ai/*.cs" />
-    <Compile Include="../../runtime/battle/*.cs" />
-    <Compile Include="../../runtime/combat/BattleRewards*.cs" />
-    <Compile Include="../../runtime/combat/XenogearsCombatRules*.cs" />
     <Compile Include="XenoDomainContracts.cs" />
     <Compile Include="ReadinessContracts.cs" />
     <Compile Include="StatusContracts.cs" />
@@ -199,7 +140,6 @@
     <Compile Include="LevelGrowthCases.cs" />
     <Compile Include="../AnalysisLevels.cs" />
     <Compile Include="FootInputEdgeContracts.cs" />
-    <Compile Include="../../runtime/combat/BattlePresentedAction.cs" />
     <Compile Include="FootStatusPolicyContracts.cs" />
     <Compile Include="../RouteFootDamageComparison.cs" />
     <Compile Include="FootDamageComparisonContracts.cs" />
@@ -242,9 +182,10 @@
     <Compile Include="WorldMapTerrainContracts.cs" />
     <Compile Include="WorldMapDiscContracts.cs" />
     <Compile Include="NewGameContracts.cs" />
-    <Compile Include="../../runtime/XenoNewGame.cs" />
-    <Compile Include="../../runtime/XenoSaveRecord.cs" />
-    <Compile Include="../../runtime/XenoMemoryCardSave.cs" />
-  </ItemGroup>
+    </ItemGroup>
   <Import Project="../EngineSdk.props" />
+  <ItemGroup>
+    <ProjectReference Include="../../gameplay/Xeno.Gameplay.csproj" />
+  </ItemGroup>
 </Project>
+

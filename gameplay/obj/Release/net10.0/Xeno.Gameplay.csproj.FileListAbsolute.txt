@@ -1,0 +1,13 @@
+/home/virant/dev/wol/xeno/gameplay/bin/Release/net10.0/Xeno.Gameplay.deps.json
+/home/virant/dev/wol/xeno/gameplay/bin/Release/net10.0/Xeno.Gameplay.dll
+/home/virant/dev/wol/xeno/gameplay/bin/Release/net10.0/WolEngine.Core.dll
+/home/virant/dev/wol/xeno/gameplay/bin/Release/net10.0/WolEngine.PS1.dll
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.csproj.AssemblyReference.cache
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.GeneratedMSBuildEditorConfig.editorconfig
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.AssemblyInfoInputs.cache
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.AssemblyInfo.cs
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.csproj.CoreCompileInputs.cache
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gam.80BA9F66.Up2Date
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/Xeno.Gameplay.dll
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/refint/Xeno.Gameplay.dll
+/home/virant/dev/wol/xeno/gameplay/obj/Release/net10.0/ref/Xeno.Gameplay.dll

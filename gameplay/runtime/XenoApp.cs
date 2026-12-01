@@ -1,0 +1,307 @@
+// SPDX-License-Identifier: AGPL-3.0-only
+using System;
+using System.Collections.Generic;
+using System.IO;
+using Wol.Engine.Display;
+using Wol.Engine.Host;
+using Wol.Engine.Install;
+using Xeno.Combat;
+using Xeno.Disc;
+using Xeno.Field;
+using Xeno.Media;
+using Xeno.Sound;
+using Xeno.Stages;
+using Xeno.Ui;
+
+namespace Xeno;
+
+/// <summary>
+/// 100% Godot-free application entry point for Xenogears.
+/// Discovered by any backend implementing <see cref="IGameHost"/> via <see cref="WolGameAppAttribute"/>.
+/// </summary>
+public sealed class XenoApp : IGameApp
+{
+    public static readonly GameAppDescriptor AppDescriptor = new(
+        Title: "Xenogears",
+        LegacyAppDataName: "Xeno",
+        DefaultInstallSubdir: "xenogears",
+        InstallPrompt: "This game runs only from your own copy of Xenogears (US, SLUS-00664 / SLUS-00669).\n"
+            + "Choose both disc images. Their files are copied and SHA-256 verified on this computer. Nothing from the discs is included with this game.",
+        FileFilter: "*.bin, *.img, *.cue ; Disc images",
+        FileDialogTitle: "Choose your Xenogears disc image",
+        SettingsOriginalFrameRate: 30,
+        SettingsFooterNote: "Fullscreen uses the display's native resolution. The title and movies keep their 4:3.",
+        ControlActions: new[] { "ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel", "field_jump", "battle_medium" },
+        ControlLabels: new[] { "Up", "Down", "Left", "Right", "Confirm", "Cancel", "Jump", "Menu / Medium" },
+        RequiredNativeClass: "NativePs1AudioSandbox",
+        VirtualWidth: 320,
+        VirtualHeight: 224,
+        DiscCount: 2,
+        DiscLabels: new[] { "Disc 1", "Disc 2" });
+
+    private IGameHost _host = null!;
+    private XenoDiscSet? _discs;
+    private XenoSound? _sound;
+    private PortableSoundPlayer? _soundPlayer;
+    private PortableMoviePlayer? _moviePlayer;
+    private IScreenOverlay? _menuOverlay;
+    private PortableTitleMenu? _titleMenu;
+    private PortableMainMenu? _mainMenu;
+    private PortableShopMenu? _shopMenu;
+    private PortableGearShopMenu? _gearShopMenu;
+    private PortablePartyMenu? _partyMenu;
+    private PortableNameEntryMenu? _nameEntryMenu;
+
+    private XenoWorld? _world;
+    private PortableFieldStage? _fieldStage;
+    private PortableBattleStage? _battleStage;
+    private PortableWorldMapStage? _worldMapStage;
+    private int _discNumber = 1;
+    private bool _disposed;
+
+    public GameAppDescriptor Descriptor => AppDescriptor;
+    public XenoDiscSet? Discs => _discs;
+    public XenoDisc ActiveDisc => (_discs ?? throw new InvalidOperationException("Discs are not open.")).Disc(_discNumber);
+    public XenoWorld? World => _world;
+    public PortableFieldStage? FieldStage => _fieldStage;
+    public PortableBattleStage? BattleStage => _battleStage;
+    public PortableWorldMapStage? WorldMapStage => _worldMapStage;
+    public PortableTitleMenu? TitleMenu => _titleMenu;
+    public PortableMainMenu? MainMenu => _mainMenu;
+    public PortableShopMenu? ShopMenu => _shopMenu;
+    public PortableGearShopMenu? GearShopMenu => _gearShopMenu;
+    public PortablePartyMenu? PartyMenu => _partyMenu;
+    public PortableNameEntryMenu? NameEntryMenu => _nameEntryMenu;
+
+    public bool IsInstalled(string installRoot, string cliDiscPath, out string failure)
+    {
+        string root = ResolveDiscRoot(installRoot);
+        try
+        {
+            using var discs = XenoDiscSet.Open(root);
+            failure = "";
+            return true;
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            failure = error.Message;
+            return false;
+        }
+    }
+
+    public string InstallFromDisc(string installRoot, string discPath, IInstallHost host, Action<string> progress) =>
+        "Xenogears requires both Disc 1 and Disc 2 images.";
+
+    public string InstallFromDiscs(string installRoot, IReadOnlyList<string> discPaths, IInstallHost host, Action<string> progress)
+    {
+        if (discPaths.Count < 2 || string.IsNullOrWhiteSpace(discPaths[0]) || string.IsNullOrWhiteSpace(discPaths[1]))
+            return "Choose both Xenogears Disc 1 and Disc 2 images.";
+        try
+        {
+            XenoDiscSet.Install(discPaths[0], discPaths[1], installRoot, p =>
+            {
+                string msg = p.Total == 0
+                    ? "Reading your discs..."
+                    : $"{(p.Phase == "verify" ? "Verifying" : "Copying")} Disc {p.Disc}... {p.Done >> 20} / {p.Total >> 20} MiB";
+                progress(msg);
+            });
+            return "";
+        }
+        catch (Exception error) when (error is IOException or InvalidDataException or UnauthorizedAccessException or System.Text.Json.JsonException)
+        {
+            return error.Message;
+        }
+    }
+
+    public void Start(IGameHost host, string installRoot, string cliDiscPath)
+    {
+        _host = host;
+        LoadTimings.Log = host.Log;
+        XenoSoundDriver.DefaultSandboxFactory = host.Audio.CreatePs1AudioSandbox;
+
+        string root = ResolveDiscRoot(installRoot, host.CommandLineArgs);
+        _discs = XenoDiscSet.Open(root);
+
+        try
+        {
+            _sound = XenoSound.Open(ActiveDisc);
+            _soundPlayer = new PortableSoundPlayer { Sound = _sound };
+            _soundPlayer.Start(host.Audio);
+        }
+        catch (Exception error)
+        {
+            host.Log($"XENO_SOUND_FALLBACK: {error.Message}");
+        }
+
+        _moviePlayer = new PortableMoviePlayer(host.Audio);
+        _moviePlayer.FramePresented += (w, h, _) => _host.ShowMovieFrame(_moviePlayer.CurrentPicture(w, h));
+        _moviePlayer.Finished += OnBootMovieFinished;
+
+        _menuOverlay = host.CreateScreenOverlay("Menus", 60);
+        _titleMenu = new PortableTitleMenu(_menuOverlay);
+        _titleMenu.Prepare(ActiveDisc);
+        _titleMenu.NewGameRequested += StartNewGame;
+        _titleMenu.SettingsRequested += host.OpenSettings;
+        _mainMenu = new PortableMainMenu(_menuOverlay);
+        _mainMenu.Prepare(DiscMenuCatalogs.For(ActiveDisc).MainMenu, ActiveDisc);
+        _shopMenu = new PortableShopMenu(_menuOverlay, () => ActiveDisc, msg => host.LogError(msg));
+        _gearShopMenu = new PortableGearShopMenu(_menuOverlay, () => ActiveDisc);
+        _partyMenu = new PortablePartyMenu(_menuOverlay, () => ActiveDisc);
+        _nameEntryMenu = new PortableNameEntryMenu(_menuOverlay);
+
+        // Optional direct CLI launch (e.g. --field=60) for automated checks
+        int? cliField = null;
+        foreach (string arg in host.CommandLineArgs)
+        {
+            if (arg.StartsWith("--field=", StringComparison.Ordinal) && int.TryParse(arg["--field=".Length..], out int f))
+                cliField = f;
+        }
+        if (cliField is { } startField)
+        {
+            _world = XenoNewGame.Create(ActiveDisc);
+            EnterField(startField, 0);
+            return;
+        }
+
+        // Start retail boot sequence (boot movie -> title menu)
+        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
+        _titleMenu.Show(0);
+    }
+
+    public void StartNewGame()
+    {
+        _titleMenu?.Hide();
+        _world = XenoNewGame.Create(ActiveDisc);
+        EnterField(60, 0);
+    }
+
+    public void EnterField(int fieldWord, int entry)
+    {
+        _battleStage?.Dispose(); _battleStage = null;
+        _worldMapStage?.Dispose(); _worldMapStage = null;
+        _fieldStage?.Dispose(); _fieldStage = null;
+        _world ??= XenoNewGame.Create(ActiveDisc);
+        _host.ClearMoviePicture();
+        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
+        _fieldStage = new PortableFieldStage(
+            _host, ActiveDisc, _world, _sound, fieldWord & 0x3fff, entry,
+            onFieldChange: (nextField, nextEntry) => EnterField(nextField, nextEntry),
+            onBattle: (formation, _) => EnterBattle(fieldWord & 0x3fff, formation),
+            onMenu: mode => OpenMainMenu(mode),
+            onWorldMap: cfg => EnterWorldMap(cfg));
+    }
+
+    public void EnterBattle(int fieldId, int formation)
+    {
+        _world ??= XenoNewGame.Create(ActiveDisc);
+        _fieldStage?.SetVisible(false);
+        if (_fieldStage != null) _fieldStage.Paused = true;
+        _battleStage?.Dispose();
+        var archive = FieldArchive.Load(ActiveDisc, fieldId);
+        byte[] encounters = archive.Encounters;
+        _battleStage = new PortableBattleStage(_host, ActiveDisc, _world, _sound, fieldId, encounters, formation, outcome =>
+        {
+            _battleStage?.Dispose();
+            _battleStage = null;
+            if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
+        });
+    }
+
+    public void EnterWorldMap(int config)
+    {
+        _fieldStage?.Dispose(); _fieldStage = null;
+        _worldMapStage?.Dispose();
+        _world ??= XenoNewGame.Create(ActiveDisc);
+        _worldMapStage = new PortableWorldMapStage(_host, ActiveDisc, _world, _sound, config,
+            onExitToField: (f, e) => EnterField(f, e),
+            onBattle: formation => EnterBattle(0, formation));
+    }
+
+    public void OpenMainMenu(int mode)
+    {
+        if (_world == null || _mainMenu == null) return;
+        if (_fieldStage != null) _fieldStage.Paused = true;
+        _mainMenu.Present(_world, mode, () => { if (_fieldStage != null) _fieldStage.Paused = false; });
+    }
+
+    private void OnBootMovieFinished()
+    {
+        _host.ClearMoviePicture();
+        _titleMenu?.Show(0);
+    }
+
+    public void Process(double delta)
+    {
+        if (_disposed) return;
+        _soundPlayer?.Fill();
+        _moviePlayer?.Process(delta);
+    }
+
+    public void PhysicsProcess(double delta)
+    {
+        if (_disposed) return;
+        if (_mainMenu is { IsOpen: true }) { _mainMenu.PhysicsProcess(delta); return; }
+        if (_shopMenu is { IsOpen: true }) { _shopMenu.PhysicsProcess(delta); return; }
+        if (_gearShopMenu is { IsOpen: true }) { _gearShopMenu.PhysicsProcess(delta); return; }
+        if (_battleStage != null) { _battleStage.Process(delta); return; }
+        if (_worldMapStage != null) { _worldMapStage.Process(delta); return; }
+        if (_fieldStage != null) { _fieldStage.Process(delta, PollPadWord()); return; }
+    }
+
+    public bool HandleInputAction(string action)
+    {
+        if (_nameEntryMenu is { IsOpen: true }) return _nameEntryMenu.HandleInputAction(action);
+        if (_partyMenu is { IsOpen: true }) return _partyMenu.HandleInputAction(action);
+        if (_shopMenu is { IsOpen: true }) return _shopMenu.HandleInputAction(action);
+        if (_gearShopMenu is { IsOpen: true }) return _gearShopMenu.HandleInputAction(action);
+        if (_mainMenu is { IsOpen: true }) return _mainMenu.HandleInputAction(action);
+        if (_titleMenu is { Visible: true }) return _titleMenu.HandleInputAction(action);
+        return false;
+    }
+
+    public bool HandleRawKey(int key) => false;
+
+    private int PollPadWord()
+    {
+        int pad = 0;
+        if (_host.IsActionPressed("ui_up")) pad |= 0x1000;
+        if (_host.IsActionPressed("ui_right")) pad |= 0x2000;
+        if (_host.IsActionPressed("ui_down")) pad |= 0x4000;
+        if (_host.IsActionPressed("ui_left")) pad |= 0x8000;
+        if (_host.IsActionPressed("ui_accept")) pad |= 0x0040;
+        if (_host.IsActionPressed("ui_cancel")) pad |= 0x0020;
+        if (_host.IsActionPressed("field_jump")) pad |= 0x0080;
+        if (_host.IsActionPressed("battle_medium")) pad |= 0x0010;
+        return pad;
+    }
+
+    private static string ResolveDiscRoot(string installRoot, string[]? args = null)
+    {
+        if (args != null)
+        {
+            foreach (string arg in args)
+                if (arg.StartsWith("--disc-root=", StringComparison.Ordinal))
+                    return arg["--disc-root=".Length..];
+        }
+        return installRoot;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed) return;
+        _disposed = true;
+        _battleStage?.Dispose();
+        _worldMapStage?.Dispose();
+        _fieldStage?.Dispose();
+        _nameEntryMenu?.Dispose();
+        _partyMenu?.Dispose();
+        _gearShopMenu?.Dispose();
+        _shopMenu?.Dispose();
+        _mainMenu?.Dispose();
+        _titleMenu?.Dispose();
+        _moviePlayer?.Dispose();
+        _soundPlayer?.Dispose();
+        _sound?.Driver.Dispose();
+        _discs?.Dispose();
+    }
+}
