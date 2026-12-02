@@ -132,6 +132,8 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         {
             string id = obj.Id.ToString(CultureInfo.InvariantCulture);
             _actorIds[obj.Id] = id;
+            if ((obj.Flags & 0x20) != 0 && !obj.Sprite && _mount.Field.HasActor(id))
+                _mount.Field.SetActorVisible(id, false);
             Positions[obj.Id] = new Fixed3(
                 (int)Math.Round(obj.Position[0] * 64.0 * 65536.0),
                 (int)Math.Round(-obj.Position[1] * 64.0 * 65536.0),

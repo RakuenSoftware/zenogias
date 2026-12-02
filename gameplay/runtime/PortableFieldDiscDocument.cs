@@ -30,7 +30,7 @@ public static class PortableFieldDiscDocument
                 Vec3(row.Position),
                 Vec3(row.RotationRadians),
                 Vector3.One,
-                Visible: (row.Flags & 0x60) == 0,
+                Visible: (row.Flags & 0x20) == 0 || row.Sprite,
                 Flags: row.Flags,
                 Sprite: row.Sprite,
                 Grounded: row.Grounded,

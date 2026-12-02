@@ -77,7 +77,10 @@ public sealed class PortableWorldMapStage : IDisposable
         _mount.Field.SetCameraPerspective(45f, 0.5f, 8192f);
         _vramPictures = new PortableVramPictures(_mount.Field, _scene.Pictures);
 
-        int entry = _world.Variables.Read(2, false); if (entry <= 0) entry = 1;
+        int entry = _world.Variables.Read(2, false);
+        bool entryValid = false;
+        foreach (var e in _package.Entries) { if (e.Id == entry) { entryValid = true; break; } }
+        if (!entryValid && _package.Entries.Length > 0) entry = _package.Entries[0].Id;
         var arrival = WorldMapArrivalRoutine.Resolve(_world.WorldMap, _package, entry, 0, battleReturn: false, travelMode: 1);
         _encounters.BeginFoot(_world, arrival);
         _encounters.StartCamera(_encounters.TravelMode, arrival.Heading);
@@ -110,7 +113,10 @@ public sealed class PortableWorldMapStage : IDisposable
         _encounters.CameraFrame(padWord, heading);
         if (_encounters.Leader != null)
         {
-            _encounters.AdvanceFoot(_world, padWord, pressed, camYaw, busy: false);
+            int prevX = _encounters.Leader.X, prevZ = _encounters.Leader.Z;
+            _encounters.AdvanceFoot(_world, padWord, pressed, (camYaw + 0x800) & 0xfff, busy: false);
+            if (_mount.Field.HasActor("player"))
+                _mount.Field.SetActorAnimation("player", (_encounters.Leader.X != prevX || _encounters.Leader.Z != prevZ) ? "walk" : "idle");
             if (_encounters.Leader.Confirmed && _encounters.Leader.Record >= 0)
             {
                 int idx = 0;
@@ -151,15 +157,18 @@ public sealed class PortableWorldMapStage : IDisposable
         int lx = _encounters.Leader != null ? _encounters.Leader.X : cam.Target[0];
         int lz = _encounters.Leader != null ? _encounters.Leader.Z : cam.Target[2];
         float tx = (lx / 4096f) / 64f;
-        float ty = -(_package.GroundHeight(lx, lz) / 4096f) / 8f;
+        float ty = -(_package.GroundHeight(lx, lz) / 4096f) / 64f;
         float tz = -(lz / 4096f) / 64f;
         float yaw = cam.Yaw * (MathF.PI * 2f / 4096f);
         float dist = 16f;
         var target = new Vector3(tx, ty, tz);
         if (_mount.Field.HasActor("player"))
             _mount.Field.SetActorPosition("player", target + new Vector3(0f, 0.25f, 0f));
-        float mx = ((lx / 4096f) / Math.Max(1, _package.Width * 2048)) * 64f;
-        float my = ((lz / 4096f) / Math.Max(1, _package.Depth * 2048)) * 64f;
+        var rec = _program.MapRecords[Configuration];
+        float worldW = Math.Max(1f, rec.ChunksX * 2048f);
+        float worldD = Math.Max(1f, rec.ChunksZ * 2048f);
+        float mx = ((lx / 4096f) / worldW) * 64f;
+        float my = ((lz / 4096f) / worldD) * 64f;
         _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
         var eye = target + new Vector3(MathF.Sin(yaw) * dist, dist * 0.85f, MathF.Cos(yaw) * dist);
         _mount.Field.SetCameraView(eye, target);
