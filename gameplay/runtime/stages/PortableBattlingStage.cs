@@ -54,6 +54,7 @@ public sealed class PortableBattlingStage : IDisposable
         _mount.Field.PresentationHz = 60f;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.MirrorView = XenoHandedness.MirrorView;
         _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
         _mount.Field.CameraScriptMode = true;
 

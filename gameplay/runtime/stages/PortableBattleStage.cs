@@ -90,6 +90,7 @@ public sealed partial class PortableBattleStage : IDisposable
         _mount.Field.PresentationHz = 30f;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.MirrorView = XenoHandedness.MirrorView;
         _mount.Field.CameraScriptMode = true;
 
         _vramPictures = new PortableVramPictures(_mount.Field, _arena.Textures);

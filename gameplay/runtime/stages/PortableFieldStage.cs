@@ -111,6 +111,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _mount.Field.PresentationHz = FieldHz;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.MirrorView = XenoHandedness.MirrorView;
         _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
 
         _vramPictures = new PortableVramPictures(_mount.Field, _sceneData.Textures);

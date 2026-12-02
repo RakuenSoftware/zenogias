@@ -90,6 +90,7 @@ public sealed class PortableWorldMapStage : IDisposable
         _mount.Field.PresentationHz = 30f;
         _mount.Field.SetColourDepth(5);
         _mount.Field.PrepareEnvironment();
+        _mount.Field.MirrorView = XenoHandedness.MirrorView;
         _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
         _mount.Field.CameraScriptMode = true;
         _mount.Field.SetCameraPerspective(45f, 0.5f, 8192f);
