@@ -34,6 +34,7 @@ public sealed partial class PortableBattleStage : IDisposable
     private readonly Action<BattlePhase> _onFinished;
     private readonly List<(int X, int Y, int W, int H)> _hudWrites = new();
     private bool _hudWritesOverflow;
+    private int _hudPage = -1;
     private double _accum;
     private bool _disposed;
 
@@ -256,24 +257,45 @@ public sealed partial class PortableBattleStage : IDisposable
                 members[count++] = default;
                 continue;
             }
+            var slot = Encounter.State[i];
+            bool activeTurn = Encounter.State.Cycle.Slot == i && Encounter.PlayerCanAct;
             members[count++] = new BattleHudMember(
                 Filled: true,
                 Character: cid,
                 Mounted: rec.Mounted,
-                Selector: 0,
+                Selector: rec.Mounted ? 2 : 1,
                 Hp: rec.Mounted ? rec.Gear.Hp : rec.Hp,
                 MaxHp: rec.Mounted ? rec.Gear.MaxHp : rec.MaxHp,
                 ApStock: rec.ApStock,
                 Fuel: rec.Gear.Fuel,
                 MaxFuel: rec.Gear.MaxFuel,
-                Readiness: 0,
-                SavedReadiness: 0);
+                Readiness: slot.Filled ? slot.Readiness : 0,
+                SavedReadiness: slot.Filled ? slot.ReadinessSaved : 0,
+                State: activeTurn ? 1 : 0,
+                Commanding: activeTurn);
         }
         if (_hudWritesOverflow) _hudPresenter.Invalidate();
         else foreach (var (x, y, w, h) in _hudWrites) _hudPresenter.Invalidate(x, y, w, h);
         _hudWrites.Clear();
         _hudWritesOverflow = false;
-        var ot = _hud.Draw(members[..count], mode: 0, hidden: false);
+        var state = Encounter.State;
+        BattleCommandArea? area = null;
+        int slotTurn = state.Cycle.Slot;
+        if ((uint)slotTurn < (uint)count && members[slotTurn].State != 0)
+        {
+            var actor = state[slotTurn];
+            var controls = state.Controls;
+            int turnAp = actor.Character.ApPerTurn;
+            bool fading = controls.AttackPage && state.RemainingAp != turnAp;
+            bool counter = !actor.Mounted && controls.Menu == 5 && _hudPage == 5;
+            area = new BattleCommandArea(controls.Menu, Encounter.CommandMapping.ToArray(), actor.CommandTable, fading, state.RemainingAp, turnAp, counter, Ring: true);
+            _hudPage = controls.Menu;
+        }
+        else _hudPage = -1;
+        _hud.Command(area);
+        int hudMode = state.Script is { CombatActive: false } ? 0 : 1;
+        if (hudMode != 0) { _hud.Tick(); _hud.Tick(); }
+        var ot = _hud.Draw(members[..count], mode: hudMode, hidden: false);
         _hudPresenter.Present(ot.Drawn());
     }
 

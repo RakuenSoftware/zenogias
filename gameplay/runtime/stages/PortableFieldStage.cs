@@ -205,13 +205,34 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         State.Input.Poll(padWord);
         _vblanks++;
         if ((_vblanks & 1) != 0) return;
+        if (_movies is { Running: true })
+        {
+            switch (_movies.FieldWork)
+            {
+                case FieldMovieFrame.Scripts:
+                    State.Input.BeginFrame();
+                    _drawBuffer ^= 1;
+                    State.Pictures.BeginFrame();
+                    _interpreter.Frame();
+                    DialogueFrame();
+                    break;
+                case FieldMovieFrame.Field:
+                    FieldFrame();
+                    break;
+            }
+            State.Input.Pressed = 0;
+            _movies.Frame(() => { State.Input.BeginFrame(); return State.Input.FrameRepeat; });
+            return;
+        }
         if (_screenPicture.Frozen) { _screenPicture.EndTick(State.Pictures, Vram, _mount.Field); return; }
         FieldFrame();
+        if (!_disposed && !Paused) Movies.Begin(_drawBuffer);
     }
 
     public void Process(double delta, int padWord)
     {
         if (_disposed || Paused) return;
+        _movieScreen?.Tick(delta);
         _vblankAccum += delta * VblankHz;
         while (!_disposed && !Paused && _vblankAccum >= 1.0 - 1e-6)
         {
@@ -349,6 +370,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     {
         if (_disposed) return;
         _disposed = true;
+        _movieScreen?.Stop();
         Vram.Written -= OnVramWrittenForWindows;
         _windowPresenter.Dispose();
         _vramPictures.Dispose();

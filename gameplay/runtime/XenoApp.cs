@@ -158,12 +158,26 @@ public sealed class XenoApp : IGameApp
         // Optional direct CLI launch (e.g. --field=60) for automated checks
         int? cliField = null;
         int? cliWorldMap = null;
+        (int Field, int Formation)? cliBattle = null;
         foreach (string arg in host.CommandLineArgs)
         {
             if (arg.StartsWith("--field=", StringComparison.Ordinal) && int.TryParse(arg["--field=".Length..], out int f))
                 cliField = f;
             else if (arg.StartsWith("--worldmap=", StringComparison.Ordinal) && int.TryParse(arg["--worldmap=".Length..], out int w))
                 cliWorldMap = w;
+            else if (arg.StartsWith("--battle=", StringComparison.Ordinal))
+            {
+                var parts = arg["--battle=".Length..].Split(',');
+                if (parts.Length == 2 && int.TryParse(parts[0], out int bf) && int.TryParse(parts[1], out int bm))
+                    cliBattle = (bf, bm);
+            }
+        }
+        if (cliBattle is { } startBattle)
+        {
+            _world = XenoNewGame.Create(ActiveDisc);
+            _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
+            EnterBattle(startBattle.Field, startBattle.Formation);
+            return;
         }
         if (cliWorldMap is { } startMap)
         {
