@@ -43,6 +43,7 @@ public sealed class PortableWorldMapStage : IDisposable
     private readonly Action<int>? _onMenu;
     private double _accum;
     private int _heldPad;
+    private bool _minimapVisible = true;
     private bool _disposed;
 
     public int Configuration { get; }
@@ -153,6 +154,11 @@ public sealed class PortableWorldMapStage : IDisposable
         }
         else if (_encounters.Ship != null || _encounters.Gear != null)
             _encounters.AdvanceControl(_world, padWord, pressed, camYaw, busy: false);
+        if ((pressed & 0x0100) != 0)
+        {
+            _minimapVisible = !_minimapVisible;
+            if (!_minimapVisible) _minimap.Clear();
+        }
         if ((pressed & 0x0010) != 0 && _onMenu != null)
         {
             Paused = true;
@@ -199,7 +205,8 @@ public sealed class PortableWorldMapStage : IDisposable
         float worldD = Math.Max(1f, rec.ChunksZ * 2048f);
         float mx = ((lx / 4096f) / worldW) * 64f;
         float my = ((lz / 4096f) / worldD) * 64f;
-        _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
+        if (_minimapVisible)
+            _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
         SyncLocationBanner();
         var eye = target + new Vector3(-MathF.Sin(yaw) * dist, dist * 0.85f, -MathF.Cos(yaw) * dist);
         _mount.Field.SetCameraView(eye, target);

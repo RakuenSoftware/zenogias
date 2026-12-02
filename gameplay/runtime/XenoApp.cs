@@ -33,7 +33,7 @@ public sealed class XenoApp : IGameApp
         FileDialogTitle: "Choose your Xenogears disc image",
         SettingsOriginalFrameRate: 30,
         SettingsFooterNote: "Fullscreen uses the display's native resolution. The title and movies keep their 4:3.",
-        ControlActions: new[] { "ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel", "field_jump", "battle_medium" },
+        ControlActions: new[] { "ui_up", "ui_down", "ui_left", "ui_right", "ui_accept", "ui_cancel", "field_jump", "battle_medium", "field_camera_left", "field_camera_right", "field_l2", "field_r2", "field_select", "field_start" },
         ControlLabels: new[] { "Up", "Down", "Left", "Right", "Confirm", "Cancel", "Jump", "Menu / Medium" },
         RequiredNativeClass: "NativePs1AudioSandbox",
         VirtualWidth: 320,
@@ -441,6 +441,12 @@ public sealed class XenoApp : IGameApp
         if (_host.IsActionPressed("ui_cancel")) pad |= 0x0040;
         if (_host.IsActionPressed("field_jump")) pad |= 0x0080;
         if (_host.IsActionPressed("battle_medium")) pad |= 0x0010;
+        if (_host.IsActionPressed("field_l2")) pad |= 0x0001;
+        if (_host.IsActionPressed("field_r2")) pad |= 0x0002;
+        if (_host.IsActionPressed("field_camera_left")) pad |= 0x0004;
+        if (_host.IsActionPressed("field_camera_right")) pad |= 0x0008;
+        if (_host.IsActionPressed("field_select")) pad |= 0x0100;
+        if (_host.IsActionPressed("field_start")) pad |= 0x0800;
         return pad;
     }
 
