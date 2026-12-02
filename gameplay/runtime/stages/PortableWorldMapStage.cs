@@ -167,20 +167,21 @@ public sealed class PortableWorldMapStage : IDisposable
 
     private void BindPlayerSprite(XenoDisc disc)
     {
-        if (!_mount.Field.HasActor("player")) return;
+        if (!_mount.Field.HasActor("player")) _mount.Field.AddActor("player", -1, Vector3.Zero);
         int leaderId = _world.PartyIdentity(0);
         if (leaderId < 0 || leaderId >= 11) leaderId = 0;
-        var bank = new SpriteBank(XenoDisc.Unpack(disc.DirectoryFile(11, leaderId + 5)));
+        var bank = new SpriteBank(XenoDisc.Unpack(disc.DirectoryFile(XenoDisc.FileTableDirectory, leaderId + 3)));
         var sprVram = new PsxVram();
         var words = bank.PaletteWords(0);
         if (words.Length > 0) sprVram.Write(0, 0x1e0, words.Length, 1, words);
         var sheet = new SpriteSheet(sprVram, (0x300, 0), null, (0, 0x1e0));
-        var built = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Field, sheet, 0, $"wm_p{leaderId}", pixelSize: 0.08f);
+        var built = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Field, sheet, 0, $"wm_p{leaderId}", pixelSize: 0.03f);
         if (built.Bank.Frames.Count > 0)
         {
             _mount.Field.SetCharacter("player", built.Bank, built.Images);
+            _mount.Field.SetActorVisible("player", true);
             _mount.Field.SetCharacterVisibility("player", true);
-            _mount.Field.SetActorAnimation("player", "frame.1");
+            _mount.Field.SetActorAnimation("player", "idle");
         }
     }
 

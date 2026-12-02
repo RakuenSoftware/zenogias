@@ -32,7 +32,7 @@ public static class PortableCharacterBankBuilder
         var seenFrames = new HashSet<int>();
 
         int frameCount = bank.FrameCount;
-        for (int f = 0; f < frameCount; f++)
+        for (int f = 1; f <= frameCount; f++)
         {
             SpriteFrame? decoded;
             try
@@ -61,9 +61,8 @@ public static class PortableCharacterBankBuilder
                 Origin: new Vector2(decoded.Left, decoded.Top),
                 Size: new Vector2(decoded.Image.Width, decoded.Image.Height),
                 FlipH: true));
-            int oneBased = f + 1;
-            clips.Add(new PortableCharacterClip($"frame.{oneBased}", [frameId], [1], Loop: false));
-            clips.Add(new PortableCharacterClip($"frame.{oneBased}.m", [mirrorId], [1], Loop: false));
+            clips.Add(new PortableCharacterClip($"frame.{f}", [frameId], [1], Loop: false));
+            clips.Add(new PortableCharacterClip($"frame.{f}.m", [mirrorId], [1], Loop: false));
             seenFrames.Add(f);
         }
 
@@ -113,7 +112,9 @@ public static class PortableCharacterBankBuilder
             }
         }
 
-        if (clips.Count == 0 && frames.Count > 0)
+        bool hasIdle = false;
+        for (int i = 0; i < clips.Count; i++) if (clips[i].Name == "idle") { hasIdle = true; break; }
+        if (!hasIdle && frames.Count > 0)
         {
             clips.Add(new PortableCharacterClip("idle", [frames[0].Id], [1]));
             clips.Add(new PortableCharacterClip("animation.0", [frames[0].Id], [1]));

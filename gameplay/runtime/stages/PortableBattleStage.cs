@@ -29,6 +29,7 @@ public sealed partial class PortableBattleStage : IDisposable
     private readonly XenoWorld _world;
     private readonly XenoSound? _sound;
     private readonly BattleArenaData _arena;
+    private readonly int _enemySet;
     private readonly PortableVramPictures _vramPictures;
     private readonly BattleHudFrame _hud;
     private readonly PortableMenuFramePresenter _hudPresenter;
@@ -71,8 +72,8 @@ public sealed partial class PortableBattleStage : IDisposable
         _arena = BattleArenaSource.Load(disc, row, Vram);
         Encounter = BattleEncounter.FromDisc(world, disc, field, encounters, formation);
         if (Encounter.EventProgram != null) Encounter.AttachEvent(new BattleEventHost(this));
-        int enemySet = new BattleFormation(row).EnemySet;
-        Playback = new BattlePlayback(Encounter, disc, enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
+        _enemySet = new BattleFormation(row).EnemySet;
+        Playback = new BattlePlayback(Encounter, disc, _enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
         Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
         Playback.Fader += OnBattleFade;
         CollectGearRigs();
@@ -105,7 +106,11 @@ public sealed partial class PortableBattleStage : IDisposable
         Span<int> partyIds = stackalloc int[3];
         for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
         var hudSource = BattleHudSource.Load(disc, Vram, partyIds);
-        _hud = new BattleHudFrame(hudSource);
+        _hud = new BattleHudFrame(hudSource)
+        {
+            Labels = hudSource.Labels(),
+            Deathblow = hudSource.DeathblowDisplay(),
+        };
         _hudPresenter = new PortableMenuFramePresenter(windowOverlay ?? _mount.EffectsOverlay, $"battle_hud_{field}_{formation}", order: 25)
         {
             Vram = Vram,
@@ -180,11 +185,7 @@ public sealed partial class PortableBattleStage : IDisposable
         {
             Encounter.SetButtons(padWord);
             Encounter.AdvanceTick(1);
-            var playback = Encounter.State.Queue.Playback;
-            if (playback.AwaitingPlayback)
-                Encounter.CompletePlayback(playback.Requested);
-            else
-                Playback.Frame();
+            Playback.Frame();
         }
         SyncCombatants();
         SyncGears();
@@ -213,6 +214,10 @@ public sealed partial class PortableBattleStage : IDisposable
 
     private void BindCombatantSprites()
     {
+        bool hasOnFootEnemy = false;
+        for (int slot = 3; slot < Playback.Sprites.Length; slot++)
+            if (Playback.Sprites[slot] != null) { hasOnFootEnemy = true; break; }
+        if (hasOnFootEnemy) EnemySpriteRoster.Load(_disc, _enemySet, Vram);
         for (int slot = 0; slot < Playback.Sprites.Length; slot++)
         {
             var task = Playback.Sprites[slot];
@@ -222,10 +227,18 @@ public sealed partial class PortableBattleStage : IDisposable
             _mount.Field.AddActor(id, -1, pos);
             if (task.Primary is { } bank)
             {
-                var sheet = new SpriteSheet(Vram, task.SetOrigin, null, task.SetRecord.Clut);
-                var (charBank, images) = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Battle, sheet, 0, $"b{Formation}_s{slot}");
+                var words = bank.PaletteWords(0);
+                if (words.Length > 0)
+                    Vram.Write(task.SetRecord.Clut.X, task.SetRecord.Clut.Y, words.Length, 1, words);
+                var sheet = slot < 3
+                    ? new SpriteSheet(Vram, task.SetOrigin, null, task.SetRecord.Clut)
+                    : new SpriteSheet(Vram, task.SetOrigin);
+                var (charBank, images) = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Battle, sheet, 0, $"b{Formation}_s{slot}", pixelSize: 0.032f);
                 if (charBank.Frames.Count > 0)
+                {
                     _mount.Field.SetCharacter(id, charBank, images);
+                    _mount.Field.SetCharacterVisibility(id, true);
+                }
             }
         }
     }
