@@ -10,6 +10,7 @@ using Wol.Engine.World;
 using Xeno.Battle;
 using Xeno.Combat;
 using Xeno.Disc;
+using Xeno.Menu;
 using Xeno.Sound;
 using Xeno.Ui;
 
@@ -31,7 +32,10 @@ public sealed partial class PortableBattleStage : IDisposable
     private readonly BattleArenaData _arena;
     private readonly int _enemySet;
     private readonly PortableVramPictures _vramPictures;
+    private readonly BattleHudSource _hudSource;
+    private readonly BattleHitTables _hitTables;
     private readonly BattleHudFrame _hud;
+    private readonly List<MenuPacket> _hudPackets = new();
     private readonly PortableMenuFramePresenter _hudPresenter;
     private readonly Action<BattlePhase> _onFinished;
     private readonly List<(int X, int Y, int W, int H)> _hudWrites = new();
@@ -105,11 +109,12 @@ public sealed partial class PortableBattleStage : IDisposable
 
         Span<int> partyIds = stackalloc int[3];
         for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
-        var hudSource = BattleHudSource.Load(disc, Vram, partyIds);
-        _hud = new BattleHudFrame(hudSource)
+        _hudSource = BattleHudSource.Load(disc, Vram, partyIds);
+        _hitTables = new BattleHitTables(new BattleOverlayTables(disc));
+        _hud = new BattleHudFrame(_hudSource)
         {
-            Labels = hudSource.Labels(),
-            Deathblow = hudSource.DeathblowDisplay(),
+            Labels = _hudSource.Labels(),
+            Deathblow = _hudSource.DeathblowDisplay(),
         };
         _hudPresenter = new PortableMenuFramePresenter(windowOverlay ?? _mount.EffectsOverlay, $"battle_hud_{field}_{formation}", order: 25)
         {
@@ -178,8 +183,18 @@ public sealed partial class PortableBattleStage : IDisposable
         else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
             Playback.Frame();
-            FinishBattle();
-            return;
+            var fin = Encounter.State;
+            if (fin.Queue.Requested == fin.Queue.Completed && !fin.Queue.Playback.AwaitingPlayback)
+            {
+                if (fin.Phase == BattlePhase.Victory)
+                {
+                    Encounter.PrepareResults();
+                    Encounter.DeliverResults();
+                }
+                Encounter.FinalizeResults();
+                FinishBattle();
+                return;
+            }
         }
         else
         {
@@ -195,9 +210,17 @@ public sealed partial class PortableBattleStage : IDisposable
         PresentBattleDialogue();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
-        if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped
-            || Encounter.State.Cycle.Stage == TurnStage.Finished)
+        var st = Encounter.State;
+        bool queueDone = st.Queue.Requested == st.Queue.Completed && !st.Queue.Playback.AwaitingPlayback;
+        if (st.Cycle.Stage == TurnStage.Finished && queueDone
+            && st.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped)
         {
+            if (st.Phase == BattlePhase.Victory)
+            {
+                Encounter.PrepareResults();
+                Encounter.DeliverResults();
+            }
+            Encounter.FinalizeResults();
             FinishBattle();
         }
     }
@@ -348,7 +371,14 @@ public sealed partial class PortableBattleStage : IDisposable
         int hudMode = state.Script is { CombatActive: false } ? 0 : 1;
         if (hudMode != 0) { _hud.Tick(); _hud.Tick(); }
         var ot = _hud.Draw(members[..count], mode: hudMode, hidden: false);
-        _hudPresenter.Present(ot.Drawn());
+        _hudPackets.Clear();
+        _hudPackets.AddRange(ot.Drawn());
+        if (state.Displays.ActiveMask != 0 || state.Displays.TotalShown || state.Displays.Copies.Count > 0)
+        {
+            var camView = Playback.Camera.View();
+            BattleHitDrawing.Draw(state.Displays, _hudSource.Glyphs, _hitTables, camView, 160, 112, BattleCamera.ScreenDistance, _hudPackets);
+        }
+        _hudPresenter.Present(_hudPackets);
     }
 
     public void Dispose()

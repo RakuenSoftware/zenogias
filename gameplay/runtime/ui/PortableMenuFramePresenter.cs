@@ -106,12 +106,13 @@ public sealed class PortableMenuFramePresenter : IDisposable
                     {
                         var tint = raw ? white : Shade(shaded ? w[at + i * 3] : w[at]);
                         if (semi && blend == 3) tint = new Vector4(tint.X * .25f, tint.Y * .25f, tint.Z * .25f, tint.W);
+                        if (semi && (blend == 1 || blend == 3)) tint = new Vector4(tint.X, tint.Y, tint.Z, Math.Clamp(MathF.Max(tint.X, MathF.Max(tint.Y, tint.Z)), 0f, 1f));
                         tints[i] = tint;
                     }
                     var corners = new[] { P(Xy(0)), P(Xy(1)), P(Xy(2)), P(Xy(3)) };
                     var uv = new Vector2[4];
                     for (int i = 0; i < 4; i++) uv[i] = new((us[i] - u0) / (float)width, (vs[i] - v0) / (float)height);
-                    if (split) layer.Quad(Sprite(page, 0, clut, u0, v0, width, height, false), corners, uv, raw ? tints : Unblended(tints, blend));
+                    if (split && (blend == 2 || tints[0].W > 0.5f)) layer.Quad(Sprite(page, 0, clut, u0, v0, width, height, false), corners, uv, raw ? tints : Unblended(tints, blend));
                     layer.Quad(texId, corners, uv, tints, semi ? Blend(blend) : OverlayBlend.Normal);
                     at += shaded ? 12 : 9;
                 }
