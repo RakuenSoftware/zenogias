@@ -328,14 +328,31 @@ public static class PortableFieldDiscDocument
         var textures = new Dictionary<string, RasterImage>(scene.Pictures.Pictures.Count, StringComparer.Ordinal);
         foreach (var (name, img) in scene.Pictures.Pictures)
             textures[name] = ToRaster(img);
+        var bgLayers = new List<PortableBackgroundLayerSpec>
+        {
+            new()
+            {
+                Resource = "worldmap.sky",
+                Mode = "gradient",
+                Enabled = true,
+                ReferenceSize = new Vector2(320, 224),
+                Distance = 64,
+                Height = 0,
+                Colors = [Bgr24(WorldMapSky.Deep), Bgr24(WorldMapSky.Upper), Bgr24(WorldMapSky.Lower)],
+                Priority = -128,
+            },
+        };
         var doc = new PortableFieldDocument
         {
             Models = models,
             Objects = objects,
             PresentationHz = 30,
+            BackgroundLayers = bgLayers,
         };
         return (doc, textures);
     }
+
+    private static Vector3 Bgr24(uint c) => new((c & 0xff) / 255f, ((c >> 8) & 0xff) / 255f, ((c >> 16) & 0xff) / 255f);
 
     public static RasterImage ToRaster(RgbaImage img) =>
         img.Width > 0 && img.Height > 0 ? new RasterImage(img.Width, img.Height, RasterFormat.Rgba8, img.Pixels) : new RasterImage(1, 1);

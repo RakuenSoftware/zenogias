@@ -5,6 +5,7 @@ using System.Numerics;
 using Wol.Engine.Host;
 using Wol.Engine.Imaging;
 using Wol.Engine.World;
+using Xeno.Battle;
 using Xeno.Combat;
 using Xeno.Disc;
 using Xeno.Field;
@@ -41,6 +42,10 @@ public sealed class PortableWorldMapStage : IDisposable
     private readonly Action<int, int> _onExitToField;
     private readonly Action<byte[], int, int> _onBattle;
     private readonly Action<int>? _onMenu;
+    private BattleEffectVm? _playerSpriteVm;
+    private BattleEffectTask? _playerSpriteTask;
+    private int _playerPose = -1;
+    private string? _playerClip;
     private double _accum;
     private int _heldPad;
     private bool _minimapVisible = true;
@@ -94,7 +99,8 @@ public sealed class PortableWorldMapStage : IDisposable
         _mount.Field.MirrorView = XenoHandedness.MirrorView;
         _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
         _mount.Field.CameraScriptMode = true;
-        _mount.Field.SetCameraPerspective(45f, 0.5f, 8192f);
+        float fovY = 2f * MathF.Atan(112f / Math.Max(1, _program.Projection)) * (180f / MathF.PI);
+        _mount.Field.SetCameraPerspective(fovY, 0.5f, 8192f);
         _vramPictures = new PortableVramPictures(_mount.Field, _scene.Pictures);
 
         int entry = _world.Variables.Read(2, false);
@@ -105,9 +111,22 @@ public sealed class PortableWorldMapStage : IDisposable
         _encounters.BeginFoot(_world, arrival);
         _encounters.StartCamera(_encounters.TravelMode, arrival.Heading);
         BindPlayerSprite(disc);
+        StartMusic();
         SyncCamera();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
+    }
+
+    private void StartMusic()
+    {
+        if (_sound == null) return;
+        try
+        {
+            var bank = _disc.File(_program.FileIndex(_disc, Configuration, 4));
+            var seq = _disc.File(_program.FileIndex(_disc, Configuration, 5));
+            if (seq.Length > 0) _sound.PlayMusic(seq, bank.Length > 0 ? bank : null);
+        }
+        catch { }
     }
 
     public void SetVisible(bool visible) => _mount.SetVisible(visible);
@@ -118,6 +137,7 @@ public sealed class PortableWorldMapStage : IDisposable
         _encounters.Leader?.Resume();
         Paused = false;
         SetVisible(true);
+        StartMusic();
     }
 
     public void Process(double delta, int padWord = 0)
@@ -141,10 +161,8 @@ public sealed class PortableWorldMapStage : IDisposable
         _encounters.CameraFrame(padWord, heading);
         if (_encounters.Leader != null)
         {
-            int prevX = _encounters.Leader.X, prevZ = _encounters.Leader.Z;
             _encounters.AdvanceFoot(_world, padWord, pressed, camYaw, busy: false);
-            if (_mount.Field.HasActor("player"))
-                _mount.Field.SetActorAnimation("player", (_encounters.Leader.X != prevX || _encounters.Leader.Z != prevZ) ? "walk" : "idle");
+            UpdatePlayerSprite(_encounters.Leader.Pose, _encounters.Leader.Heading, camYaw);
             if (_encounters.Leader.Confirmed && (uint)_encounters.Leader.Record < (uint)_package.ExitGroups[0].Length)
             {
                 var exit = _package.ExitGroups[0][_encounters.Leader.Record];
@@ -196,7 +214,10 @@ public sealed class PortableWorldMapStage : IDisposable
         float ty = -(_package.GroundHeight(lx, lz) / 4096f) / 64f;
         float tz = -(lz / 4096f) / 64f;
         float yaw = cam.Yaw * (MathF.PI * 2f / 4096f);
-        float dist = 16f;
+        float dist = cam.Distance > 0 ? (cam.Distance / 4096f) / 64f : 17.5f;
+        float pitch = -cam.Pitch * (MathF.Tau / 4096f);
+        float horiz = dist * MathF.Cos(pitch);
+        float vert = dist * MathF.Sin(pitch);
         var target = new Vector3(tx, ty, tz);
         if (_mount.Field.HasActor("player"))
             _mount.Field.SetActorPosition("player", target + new Vector3(0f, 0.25f, 0f));
@@ -208,7 +229,7 @@ public sealed class PortableWorldMapStage : IDisposable
         if (_minimapVisible)
             _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
         SyncLocationBanner();
-        var eye = target + new Vector3(-MathF.Sin(yaw) * dist, dist * 0.85f, -MathF.Cos(yaw) * dist);
+        var eye = target + new Vector3(-MathF.Sin(yaw) * horiz, vert, -MathF.Cos(yaw) * horiz);
         _mount.Field.SetCameraView(eye, target);
     }
 
@@ -228,8 +249,77 @@ public sealed class PortableWorldMapStage : IDisposable
             _mount.Field.SetCharacter("player", built.Bank, built.Images);
             _mount.Field.SetActorVisible("player", true);
             _mount.Field.SetCharacterVisibility("player", true);
-            _mount.Field.SetActorAnimation("player", "idle");
+            var vm = new BattleEffectVm(new WorldMapSpriteHost(_world))
+            {
+                OverlayStep = false,
+                KernelStepCallerDuration = 0xff,
+                FrameSkip = 1,
+                PictureSlots = _world.PictureSlots,
+            };
+            var task = new BattleEffectTask { Name = "wm_player", Primary = bank, Code = bank.Data };
+            task.Initialize();
+            task.Animations = animation => (bank.Data, bank.AnimationHeader(Math.Max(0, animation)));
+            task.AliasTable = bank.AnimationTable + ((bank.U16(bank.AnimationTable) & 0x3f) + 1) * 2;
+            task.Set32(0x3c, (task.U32(0x3c) & ~3u) | 1u | 0x40000000u);
+            task.Set32(0x40, (task.U32(0x40) & 0xfffe1fffu) | (3u << 8));
+            task.Set16(0x2c, 0xc00);
+            task.Set16(0x82, 0x2000);
+            task.Travel = new byte[BattleEffectTask.TravelSize];
+            task.VmWord |= 1u;
+            vm.StartAnimation(task, 0);
+            vm.Direction(task, 0);
+            vm.Tick(task);
+            _playerSpriteVm = vm;
+            _playerSpriteTask = task;
+            _playerPose = 0;
+            PresentPlayerSprite();
         }
+    }
+
+    private void UpdatePlayerSprite(int pose, int heading, int camYaw)
+    {
+        if (_playerSpriteVm == null || _playerSpriteTask == null) return;
+        int anim = pose != 0 ? 1 : 0;
+        if (anim != _playerPose)
+        {
+            _playerPose = anim;
+            _playerSpriteVm.StartAnimation(_playerSpriteTask, anim);
+        }
+        // Camera-relative heading: 0 = away (north), 0x800 = toward (south), 0x400/0xc00 = right/left.
+        short rel = (short)((0xc00 - (heading - camYaw)) & 0xfff);
+        _playerSpriteVm.Direction(_playerSpriteTask, rel);
+        _playerSpriteVm.Frame();
+        _playerSpriteVm.Tick(_playerSpriteTask);
+        PresentPlayerSprite();
+    }
+
+    private void PresentPlayerSprite()
+    {
+        if (_playerSpriteTask == null || _playerSpriteTask.Frame == 0 || !_mount.Field.HasActor("player")) return;
+        string clip = $"frame.{_playerSpriteTask.Frame}{((_playerSpriteTask.U32(0x3c) & 8) != 0 ? ".m" : "")}";
+        if (clip == _playerClip) return;
+        _playerClip = clip;
+        _mount.Field.SetActorAnimation("player", clip);
+    }
+
+    private sealed class WorldMapSpriteHost(XenoWorld world) : IBattleEffectHost
+    {
+        public int Random() => world.NextRandom();
+        public int ActionResult(BattleEffectTask task) => 0;
+        public bool ComboActive => false;
+        public void Drew(BattleEffectTask task) { }
+        public void Sound(BattleEffectTask task, object soundSet, int sound, uint routine) { }
+        public void StopSound(BattleEffectTask task, object soundSet, int sound) { }
+        public void Fade(int mode, int red, int green, int blue, int duration) { }
+        public void Shake(int x, int y, int z, int duration) { }
+        public void GearAnimation(int slot, int sourceMask, int animation) { }
+        public void FrameCamera(int mask) { }
+        public (int X, int Z) Home(int slot) => (0, 0);
+        public int Character(int slot) => 0;
+        public void HitCue(BattleEffectTask task) { }
+        public BattleEffectTask? SlotSprite(int slot) => null;
+        public void Spawned(BattleEffectTask child) { }
+        public void Released(BattleEffectTask child) { }
     }
 
     private void SyncLocationBanner()
