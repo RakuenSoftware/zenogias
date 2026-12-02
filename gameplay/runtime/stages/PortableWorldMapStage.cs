@@ -183,7 +183,6 @@ public sealed class PortableWorldMapStage : IDisposable
             _onMenu(FieldMenus.MainMenu);
             return;
         }
-        _encounters.Step(_world.NextRandom);
         if (_encounters.Formation >= 0)
         {
             int formation = _encounters.Formation;
