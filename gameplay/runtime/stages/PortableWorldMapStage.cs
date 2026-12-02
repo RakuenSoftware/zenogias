@@ -141,7 +141,7 @@ public sealed class PortableWorldMapStage : IDisposable
         if (_encounters.Leader != null)
         {
             int prevX = _encounters.Leader.X, prevZ = _encounters.Leader.Z;
-            _encounters.AdvanceFoot(_world, padWord, pressed, (camYaw + 0x800) & 0xfff, busy: false);
+            _encounters.AdvanceFoot(_world, padWord, pressed, camYaw, busy: false);
             if (_mount.Field.HasActor("player"))
                 _mount.Field.SetActorAnimation("player", (_encounters.Leader.X != prevX || _encounters.Leader.Z != prevZ) ? "walk" : "idle");
             if (_encounters.Leader.Confirmed && (uint)_encounters.Leader.Record < (uint)_package.ExitGroups[0].Length)
@@ -201,7 +201,7 @@ public sealed class PortableWorldMapStage : IDisposable
         float my = ((lz / 4096f) / worldD) * 64f;
         _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
         SyncLocationBanner();
-        var eye = target + new Vector3(MathF.Sin(yaw) * dist, dist * 0.85f, MathF.Cos(yaw) * dist);
+        var eye = target + new Vector3(-MathF.Sin(yaw) * dist, dist * 0.85f, -MathF.Cos(yaw) * dist);
         _mount.Field.SetCameraView(eye, target);
     }
 
