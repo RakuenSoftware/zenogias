@@ -157,10 +157,19 @@ public sealed class XenoApp : IGameApp
 
         // Optional direct CLI launch (e.g. --field=60) for automated checks
         int? cliField = null;
+        int? cliWorldMap = null;
         foreach (string arg in host.CommandLineArgs)
         {
             if (arg.StartsWith("--field=", StringComparison.Ordinal) && int.TryParse(arg["--field=".Length..], out int f))
                 cliField = f;
+            else if (arg.StartsWith("--worldmap=", StringComparison.Ordinal) && int.TryParse(arg["--worldmap=".Length..], out int w))
+                cliWorldMap = w;
+        }
+        if (cliWorldMap is { } startMap)
+        {
+            _world = XenoNewGame.Create(ActiveDisc);
+            EnterWorldMap(startMap);
+            return;
         }
         if (cliField is { } startField)
         {
@@ -210,13 +219,13 @@ public sealed class XenoApp : IGameApp
         _fieldStage = new PortableFieldStage(
             _host, ActiveDisc, _world, _sound, fieldWord & 0x3fff, entry,
             onFieldChange: (nextField, nextEntry) => EnterField(nextField, nextEntry),
-            onBattle: (formation, _) => EnterBattle(fieldWord & 0x3fff, formation),
+            onBattle: (formation, dest) => EnterBattle(fieldWord & 0x3fff, formation, dest),
             onMenu: mode => OpenMainMenu(mode),
             onWorldMap: cfg => EnterWorldMap(cfg),
             windowOverlay: _fieldWindowOverlay);
     }
 
-    public void EnterBattle(int fieldId, int formation)
+    public void EnterBattle(int fieldId, int formation, FieldBattleReturn? destination = null)
     {
         _world ??= XenoNewGame.Create(ActiveDisc);
         _fieldStage?.SetVisible(false);
@@ -226,14 +235,16 @@ public sealed class XenoApp : IGameApp
         byte[] encounters = archive.Encounters;
         _battleStage = new PortableBattleStage(_host, ActiveDisc, _world, _sound, fieldId, encounters, formation, outcome =>
         {
-            var retField = _battleStage?.ReturnField;
+            if (_world != null)
+                _world.ResultByte = outcome == BattlePhase.Defeat ? 2 : outcome == BattlePhase.Escaped ? 3 : 1;
+            var retField = _battleStage?.ReturnField ?? (destination is { } d ? (d.Field, d.Entry) : ((int Field, int Entry)?)null);
             var retMovie = _battleStage?.ReturnMovie;
             _battleStage?.Dispose();
             _battleStage = null;
             void ReturnToField()
             {
                 if (retField is { } dest) EnterField(dest.Field, dest.Entry);
-                else if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
+                else _fieldStage?.RestartAfterBattle();
             }
             if (retMovie is { } movieFile && _moviePlayer != null)
             {
@@ -252,6 +263,7 @@ public sealed class XenoApp : IGameApp
         _battlingStage?.Dispose();
         _worldMapStage?.Dispose();
         _world ??= XenoNewGame.Create(ActiveDisc);
+        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
         _worldMapStage = new PortableWorldMapStage(_host, ActiveDisc, _world, _sound, config,
             onExitToField: (f, e) => EnterField(f, e),
             onBattle: formation => EnterBattle(0, formation));
@@ -316,7 +328,7 @@ public sealed class XenoApp : IGameApp
         if (_gearShopMenu is { IsOpen: true }) { _gearShopMenu.PhysicsProcess(delta); return; }
         if (_battleStage != null) { _battleStage.Process(delta, PollPadWord()); return; }
         if (_battlingStage != null) { _battlingStage.Process(delta, (ushort)PollPadWord()); return; }
-        if (_worldMapStage != null) { _worldMapStage.Process(delta); return; }
+        if (_worldMapStage != null) { _worldMapStage.Process(delta, PollPadWord()); return; }
         if (_fieldStage != null) { _fieldStage.Process(delta, PollPadWord()); return; }
     }
 

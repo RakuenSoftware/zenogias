@@ -31,6 +31,7 @@ public sealed class PortableWorldMapStage : IDisposable
     private readonly Action<int, int> _onExitToField;
     private readonly Action<int> _onBattle;
     private double _accum;
+    private int _heldPad;
     private bool _disposed;
 
     public int Configuration { get; }
@@ -73,31 +74,57 @@ public sealed class PortableWorldMapStage : IDisposable
         _mount.Field.PrepareEnvironment();
         _mount.Field.SetAmbientLight(new Rgba32(255, 255, 255, 255), linearColor: false);
         _mount.Field.CameraScriptMode = true;
+        _mount.Field.SetCameraPerspective(45f, 0.5f, 8192f);
         _vramPictures = new PortableVramPictures(_mount.Field, _scene.Pictures);
 
-        var eye = new Vector3(0f, 18f, 28f);
-        var target = Vector3.Zero;
-        _mount.Field.SetCameraView(eye, target);
+        int entry = _world.Variables.Read(2, false); if (entry <= 0) entry = 1;
+        var arrival = WorldMapArrivalRoutine.Resolve(_world.WorldMap, _package, entry, 0, battleReturn: false, travelMode: 1);
+        _encounters.BeginFoot(_world, arrival);
+        _encounters.StartCamera(_encounters.TravelMode, arrival.Heading);
+        SyncCamera();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
     }
 
     public void SetVisible(bool visible) => _mount.SetVisible(visible);
 
-    public void Process(double delta)
+    public void Process(double delta, int padWord = 0)
     {
-        if (Paused) return;
+        if (_disposed || Paused) return;
         _accum += delta * 30.0;
-        while (_accum >= 1.0 - 1e-6)
+        while (!_disposed && !Paused && _accum >= 1.0 - 1e-6)
         {
             _accum -= 1.0;
-            StepFrame();
+            StepFrame(padWord);
         }
     }
 
-    public void StepFrame()
+    public void StepFrame(int padWord = 0)
     {
-        if (Paused) return;
+        if (_disposed || Paused) return;
+        int pressed = padWord & ~_heldPad;
+        _heldPad = padWord;
+        int heading = _encounters.Leader?.Heading ?? 0;
+        int camYaw = _encounters.Camera?.Yaw ?? 0;
+        _encounters.CameraFrame(padWord, heading);
+        if (_encounters.Leader != null)
+        {
+            _encounters.AdvanceFoot(_world, padWord, pressed, camYaw, busy: false);
+            if (_encounters.Leader.Confirmed && _encounters.Leader.Record >= 0)
+            {
+                int idx = 0;
+                foreach (var exit in _package.FieldExits())
+                {
+                    if (idx++ == _encounters.Leader.Record)
+                    {
+                        _onExitToField(exit.Field, exit.Entry);
+                        return;
+                    }
+                }
+            }
+        }
+        else if (_encounters.Ship != null || _encounters.Gear != null)
+            _encounters.AdvanceControl(_world, padWord, pressed, camYaw, busy: false);
         _encounters.Step(_world.NextRandom);
         if (_encounters.Formation >= 0)
         {
@@ -106,9 +133,30 @@ public sealed class PortableWorldMapStage : IDisposable
             _onBattle(formation);
             return;
         }
+        SyncCamera();
         _vramPictures.Flush();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
+    }
+
+    private void SyncCamera()
+    {
+        var cam = _encounters.Camera;
+        if (cam == null)
+        {
+            _mount.Field.SetCameraView(new Vector3(0f, 18f, 28f), Vector3.Zero);
+            return;
+        }
+        int lx = _encounters.Leader != null ? _encounters.Leader.X : cam.Target[0];
+        int lz = _encounters.Leader != null ? _encounters.Leader.Z : cam.Target[2];
+        float tx = (lx / 4096f) / 64f;
+        float ty = -(_package.GroundHeight(lx, lz) / 4096f) / 8f;
+        float tz = -(lz / 4096f) / 64f;
+        float yaw = cam.Yaw * (MathF.PI * 2f / 4096f);
+        float dist = 16f;
+        var target = new Vector3(tx, ty, tz);
+        var eye = target + new Vector3(MathF.Sin(yaw) * dist, dist * 0.85f, MathF.Cos(yaw) * dist);
+        _mount.Field.SetCameraView(eye, target);
     }
 
     public void Dispose()

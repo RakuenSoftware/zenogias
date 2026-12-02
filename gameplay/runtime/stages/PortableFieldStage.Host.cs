@@ -290,13 +290,13 @@ public sealed partial class PortableFieldStage
     public new void RequestBattle(int formation, FieldBattleReturn? destination)
     {
         base.RequestBattle(formation, destination);
-        _onBattle(formation, destination);
+        _pendingBattle = (formation, destination);
     }
 
     public new void StartEncounter(int formation)
     {
         base.StartEncounter(formation);
-        _onBattle(formation, null);
+        _pendingBattle = (formation, null);
     }
 
     public new void MoveImage(int x, int y, int width, int height, int dx, int dy)

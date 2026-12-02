@@ -191,6 +191,7 @@ public sealed partial class PortableBattleStage : IDisposable
     {
         if (Finished) return;
         Finished = true;
+        if (_world.Battle != null) _world.EndBattle();
         _sound?.LeaveBattle();
         _onFinished(Encounter.State.Phase);
     }
@@ -280,6 +281,7 @@ public sealed partial class PortableBattleStage : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        if (_world.Battle != null) _world.EndBattle();
         Vram.Written -= OnVramWrittenForHud;
         _hudPresenter.Dispose();
         _vramPictures.Dispose();

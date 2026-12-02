@@ -35,6 +35,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     private readonly IScreenOverlay _windowOverlay;
     private readonly PortableMenuFramePresenter _windowPresenter;
     private (int Field, int Entry)? _pendingFieldChange;
+    private (int Formation, FieldBattleReturn? Destination)? _pendingBattle;
     private readonly FieldDialogueWindows _dialogueWindows = new();
     private readonly FieldWindowPackets _windowPackets;
     private readonly FieldWindowFrame _windowFrame = new();
@@ -189,6 +190,15 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
 
     public void SetVisible(bool visible) { _mount.SetVisible(visible); if (!visible) _windowPresenter.Clear(); }
 
+    public void RestartAfterBattle()
+    {
+        State.Control.Restart();
+        _sound?.EnterField();
+        _interpreter.RecordFrame();
+        Paused = false;
+        SetVisible(true);
+    }
+
     public void StepVblank(int padWord)
     {
         if (_disposed || Paused) return;
@@ -240,6 +250,13 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _mount.Field.CommitPresentationFrame();
         State.Control.CountParticleResume();
         State.Input.Pressed = 0;
+        if (_pendingBattle is { } battle)
+        {
+            _pendingBattle = null;
+            _interpreter.StoreRecord();
+            _onBattle(battle.Formation, battle.Destination);
+            return;
+        }
         if (_pendingFieldChange is { } pending)
         {
             _pendingFieldChange = null;
