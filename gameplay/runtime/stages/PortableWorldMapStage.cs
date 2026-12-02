@@ -39,7 +39,8 @@ public sealed class PortableWorldMapStage : IDisposable
     private readonly XenoWorld _world;
     private readonly XenoSound? _sound;
     private readonly Action<int, int> _onExitToField;
-    private readonly Action<int> _onBattle;
+    private readonly Action<byte[], int, int> _onBattle;
+    private readonly Action<int>? _onMenu;
     private double _accum;
     private int _heldPad;
     private bool _disposed;
@@ -59,7 +60,8 @@ public sealed class PortableWorldMapStage : IDisposable
         XenoSound? sound,
         int configuration,
         Action<int, int> onExitToField,
-        Action<int> onBattle)
+        Action<byte[], int, int> onBattle,
+        Action<int>? onMenu = null)
     {
         _host = host;
         _world = world;
@@ -67,6 +69,7 @@ public sealed class PortableWorldMapStage : IDisposable
         Configuration = configuration;
         _onExitToField = onExitToField;
         _onBattle = onBattle;
+        _onMenu = onMenu;
 
         _program = WorldMapProgram.Load(disc);
         _package = WorldMapPackage.Load(disc, configuration, _program);
@@ -107,6 +110,14 @@ public sealed class PortableWorldMapStage : IDisposable
 
     public void SetVisible(bool visible) => _mount.SetVisible(visible);
 
+    public void ResumeAfterBattle()
+    {
+        _encounters.Enter();
+        _encounters.Leader?.Resume();
+        Paused = false;
+        SetVisible(true);
+    }
+
     public void Process(double delta, int padWord = 0)
     {
         if (_disposed || Paused) return;
@@ -141,12 +152,21 @@ public sealed class PortableWorldMapStage : IDisposable
         }
         else if (_encounters.Ship != null || _encounters.Gear != null)
             _encounters.AdvanceControl(_world, padWord, pressed, camYaw, busy: false);
+        if ((pressed & 0x0010) != 0 && _onMenu != null)
+        {
+            Paused = true;
+            _onMenu(FieldMenus.MainMenu);
+            return;
+        }
         _encounters.Step(_world.NextRandom);
         if (_encounters.Formation >= 0)
         {
             int formation = _encounters.Formation;
+            int region = _encounters.Region;
+            int source = _encounters.Source >= 0 ? _encounters.Source : 0x800 + Configuration * 16 + Math.Max(0, region);
             _encounters.Formation = -1;
-            _onBattle(formation);
+            byte[] block = region >= 0 ? _package.Section($"region.{region}").ToArray() : Array.Empty<byte>();
+            _onBattle(block, source, formation);
             return;
         }
         SyncCamera();

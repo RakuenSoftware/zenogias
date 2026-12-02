@@ -273,6 +273,22 @@ public sealed class XenoApp : IGameApp
         }, windowOverlay: _fieldWindowOverlay);
     }
 
+    public void EnterWorldMapBattle(byte[] encounters, int source, int formation)
+    {
+        if (_world == null || _discs == null || encounters.Length == 0) return;
+        if (_worldMapStage != null) { _worldMapStage.Paused = true; _worldMapStage.SetVisible(false); }
+        _battleStage?.Dispose();
+        _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
+        _battleStage = new PortableBattleStage(_host, ActiveDisc, _world, _sound, source, encounters, formation, outcome =>
+        {
+            if (_world != null)
+                _world.ResultByte = outcome == BattlePhase.Defeat ? 2 : outcome == BattlePhase.Escaped ? 3 : 1;
+            _battleStage?.Dispose();
+            _battleStage = null;
+            _worldMapStage?.ResumeAfterBattle();
+        }, windowOverlay: _fieldWindowOverlay);
+    }
+
     public void EnterWorldMap(int config)
     {
         _fieldStage?.Dispose(); _fieldStage = null;
@@ -282,7 +298,8 @@ public sealed class XenoApp : IGameApp
         _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
         _worldMapStage = new PortableWorldMapStage(_host, ActiveDisc, _world, _sound, config,
             onExitToField: (f, e) => EnterField(f, e),
-            onBattle: formation => EnterBattle(0, formation));
+            onBattle: (block, source, formation) => EnterWorldMapBattle(block, source, formation),
+            onMenu: req => OpenMainMenu(req));
     }
 
     public void EnterBattling(in BattlingRequest request, uint seed = 1)
@@ -312,7 +329,7 @@ public sealed class XenoApp : IGameApp
         int param = _fieldStage?.State.Menus.Parameter ?? 0;
         var catalogs = DiscMenuCatalogs.For(ActiveDisc);
         var receipt = new PresentationReceipt(_menuReceipt++, 0, _menuReceipt, 0);
-        void OnClosed() => _fieldStage?.ResumeAfterMenu();
+        void OnClosed() { _fieldStage?.ResumeAfterMenu(); if (_worldMapStage != null) _worldMapStage.Paused = false; }
 
         if (request == FieldMenus.Shop && _shopMenu != null)
         {
