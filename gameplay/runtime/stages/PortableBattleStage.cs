@@ -24,6 +24,7 @@ namespace Xeno.Stages;
 public sealed partial class PortableBattleStage : IDisposable
 {
     private readonly IGameHost _host;
+    private readonly XenoDisc _disc;
     private readonly PortableStageMount _mount;
     private readonly XenoWorld _world;
     private readonly XenoSound? _sound;
@@ -57,6 +58,7 @@ public sealed partial class PortableBattleStage : IDisposable
         IScreenOverlay? windowOverlay = null)
     {
         _host = host;
+        _disc = disc;
         _world = world;
         _sound = sound;
         Formation = formation;
@@ -65,7 +67,15 @@ public sealed partial class PortableBattleStage : IDisposable
 
         byte[] row = BattleArenaSource.Formation(encounters, formation);
         _arena = BattleArenaSource.Load(disc, row, Vram);
-        var (doc, textures) = PortableFieldDiscDocument.BuildArena(_arena);
+        Encounter = BattleEncounter.FromDisc(world, disc, field, encounters, formation);
+        if (Encounter.EventProgram != null) Encounter.AttachEvent(new BattleEventHost(this));
+        int enemySet = new BattleFormation(row).EnemySet;
+        Playback = new BattlePlayback(Encounter, disc, enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
+        Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
+        Playback.Fader += OnBattleFade;
+        CollectGearRigs();
+
+        var (doc, textures) = PortableFieldDiscDocument.BuildArena(_arena, _gearRigs);
         _mount.Field.SetAffineTextures(320, 224);
         if (!_mount.Field.LoadField(doc, textures))
             throw new InvalidOperationException($"Failed to load portable battle arena for {field}.{formation}.");
@@ -88,12 +98,7 @@ public sealed partial class PortableBattleStage : IDisposable
             Ps1GteColourSteps.Shade,
             Ps1GteColourSteps.Limit));
 
-        Encounter = BattleEncounter.FromDisc(world, disc, field, encounters, formation);
-        if (Encounter.EventProgram != null) Encounter.AttachEvent(new BattleEventHost(this));
-        int enemySet = new BattleFormation(row).EnemySet;
-        Playback = new BattlePlayback(Encounter, disc, enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
-        Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
-        Playback.Fader += OnBattleFade;
+        InitBattleDialogue(disc, windowOverlay ?? _mount.EffectsOverlay, field, formation);
 
         Span<int> partyIds = stackalloc int[3];
         for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
@@ -108,8 +113,10 @@ public sealed partial class PortableBattleStage : IDisposable
         BindCombatantSprites();
         _sound?.EnterBattle();
         SyncCombatants();
+        SyncGears();
         SyncCamera();
         PresentHud();
+        PresentBattleDialogue();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
     }
@@ -154,7 +161,6 @@ public sealed partial class PortableBattleStage : IDisposable
         if (_disposed || Finished) return;
         _pressedPad = padWord & ~_heldPad;
         _heldPad = padWord;
-        if ((_pressedPad & 0x0020) != 0) _confirmLatched = true;
         if (Encounter.AdvanceEvent())
         {
             Playback.Frame();
@@ -176,9 +182,11 @@ public sealed partial class PortableBattleStage : IDisposable
                 Playback.Frame();
         }
         SyncCombatants();
+        SyncGears();
         SyncCamera();
         _vramPictures.Flush();
         PresentHud();
+        PresentBattleDialogue();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
         if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped
@@ -305,6 +313,8 @@ public sealed partial class PortableBattleStage : IDisposable
         _disposed = true;
         if (_world.Battle != null) _world.EndBattle();
         Vram.Written -= OnVramWrittenForHud;
+        _dialogueVram.Written -= OnDialogueVramWritten;
+        _dialoguePresenter.Dispose();
         _hudPresenter.Dispose();
         _vramPictures.Dispose();
         _mount.Dispose();

@@ -104,7 +104,7 @@ public static class PortableFieldDiscDocument
         return (document, textures);
     }
 
-    public static (PortableFieldDocument Document, Dictionary<string, RasterImage> Textures) BuildArena(BattleArenaData data)
+    public static (PortableFieldDocument Document, Dictionary<string, RasterImage> Textures) BuildArena(BattleArenaData data, IReadOnlyList<(int Slot, GearRigData Rig)>? gearRigs = null)
     {
         var billboards = data.ModelModes.ConvertAll(mode => mode switch { 1 => "y", 2 => "full", _ => "none" });
         var models = BuildModels(data.Models, billboards);
@@ -177,6 +177,55 @@ public static class PortableFieldDiscDocument
         var textures = new Dictionary<string, RasterImage>(StringComparer.Ordinal);
         foreach (string key in data.Textures.Order) textures[key] = ToRaster(data.Textures.Pictures[key]);
         foreach (var (name, picture) in data.LayerPictures) textures[name] = ToRaster(picture);
+
+        if (gearRigs != null)
+        {
+            var extraModels = new List<MeshModel>();
+            foreach (var (slot, rig) in gearRigs)
+            {
+                string prefix = $"g{slot}_";
+                foreach (var (tname, img) in rig.Textures.Pictures)
+                    textures[prefix + tname] = ToRaster(img);
+                for (int b = 0; b < rig.Bones.Length; b++)
+                {
+                    int blockIdx = rig.Bones[b].Model;
+                    if (blockIdx < 0 || blockIdx >= rig.Geometry.Blocks.Count) continue;
+                    var srcBlock = rig.Geometry.Blocks[blockIdx];
+                    var clonedGroups = new List<MeshGroup>(srcBlock.Groups.Count);
+                    foreach (var g in srcBlock.Groups)
+                    {
+                        clonedGroups.Add(new MeshGroup
+                        {
+                            Texture = string.IsNullOrEmpty(g.Texture) ? g.Texture : prefix + g.Texture,
+                            Blend = g.Blend,
+                            Opacity = g.Opacity,
+                            Cull = g.Cull,
+                            Unshaded = g.Unshaded,
+                            Vertices = g.Vertices,
+                            Uv = g.Uv,
+                            Colors = g.Colors,
+                            Normals = g.Normals,
+                            Morphs = g.Morphs,
+                            EnvironmentNormals = g.EnvironmentNormals,
+                            EnvironmentOrigin = g.EnvironmentOrigin,
+                            EnvironmentSize = g.EnvironmentSize,
+                        });
+                    }
+                    int modelIndex = models.Count + extraModels.Count;
+                    extraModels.Add(new MeshModel { Blocks = [new MeshBlock { Flags = srcBlock.Flags, Groups = clonedGroups }] });
+                    objects.Add(new PortableSceneObject(
+                        $"gear_{slot}_b{b}",
+                        modelIndex,
+                        Vector3.Zero,
+                        Vector3.Zero,
+                        Vector3.One,
+                        Visible: false,
+                        Sprite: false));
+                }
+            }
+            if (extraModels.Count > 0)
+                models.AddRange(BuildModels(extraModels, null));
+        }
 
         var document = new PortableFieldDocument
         {
