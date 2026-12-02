@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using Wol.Engine.Display;
+using Wol.Engine.Flow;
 using Wol.Engine.Host;
 using Wol.Engine.Install;
 using Xeno.Combat;
@@ -60,6 +61,7 @@ public sealed class XenoApp : IGameApp
     private PortableWorldMapStage? _worldMapStage;
     private PortableBattlingStage? _battlingStage;
     private int _discNumber = 1;
+    private long _menuReceipt = 1;
     private Action? _onMovieFinished;
     private bool _disposed;
 
@@ -306,10 +308,56 @@ public sealed class XenoApp : IGameApp
             _titleMenu.Show(0);
             return;
         }
-        if (_world == null || _mainMenu == null) return;
+        if (_world == null) return;
+        int param = _fieldStage?.State.Menus.Parameter ?? 0;
+        var catalogs = DiscMenuCatalogs.For(ActiveDisc);
+        var receipt = new PresentationReceipt(_menuReceipt++, 0, _menuReceipt, 0);
+        void OnClosed() => _fieldStage?.ResumeAfterMenu();
+
+        if (request == FieldMenus.Shop && _shopMenu != null)
+        {
+            var shop = new ShopState(catalogs.Merchants);
+            if (shop.Request(_world, receipt, param))
+            {
+                if (_fieldStage != null) _fieldStage.Paused = true;
+                _shopMenu.OpenDisc(shop, receipt, OnClosed);
+                return;
+            }
+        }
+        if (request == FieldMenus.GearShop && _gearShopMenu != null)
+        {
+            var gearShop = new GearShopState(catalogs.GearEquipment, catalogs.GearMerchants);
+            if (gearShop.Request(_world, receipt, param))
+            {
+                if (_fieldStage != null) _fieldStage.Paused = true;
+                _gearShopMenu.OpenDisc(gearShop, receipt, OnClosed);
+                return;
+            }
+        }
+        if (request == FieldMenus.PartyOrganization && _partyMenu != null)
+        {
+            var party = new PartyOrganizationState(catalogs.CharacterNames);
+            if (party.Request(_world, receipt))
+            {
+                if (_fieldStage != null) _fieldStage.Paused = true;
+                _partyMenu.Present(party, OnClosed);
+                return;
+            }
+        }
+        if (request == FieldMenus.NameEntry && _nameEntryMenu != null)
+        {
+            var name = new NameEntryState(catalogs.NameEntry);
+            if (name.Request(_world, receipt, param))
+            {
+                if (_fieldStage != null) _fieldStage.Paused = true;
+                _nameEntryMenu.Present(name, OnClosed);
+                return;
+            }
+        }
+        if (_mainMenu == null) return;
         if (_fieldStage != null) _fieldStage.Paused = true;
         int mode = request == FieldMenus.SavePrompt ? 1 : 0;
-        _mainMenu.Present(_world, mode, () => { if (_fieldStage != null) _fieldStage.Paused = false; });
+        _mainMenu.Present(_world, mode, OnClosed);
     }
 
     private void EnterTitleField()

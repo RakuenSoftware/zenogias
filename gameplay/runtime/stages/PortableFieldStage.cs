@@ -190,6 +190,12 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
 
     public void SetVisible(bool visible) { _mount.SetVisible(visible); if (!visible) _windowPresenter.Clear(); }
 
+    public void ResumeAfterMenu()
+    {
+        _interpreter.RecordFrame();
+        Paused = false;
+    }
+
     public void RestartAfterBattle()
     {
         State.Control.Restart();

@@ -38,7 +38,7 @@ public sealed class PortableGearShopMenu : IDisposable
         var disc = _getDisc();
         if (_program == null || _disc != disc)
         {
-            _program = MenuProgram.Load(disc, 6);
+            _program = MenuProgram.Load(disc, 8);
             _font = XenoFont.Load(disc);
             _vram = new MenuVram(_program, _font, disc);
             _disc = disc;

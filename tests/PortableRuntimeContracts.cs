@@ -87,6 +87,29 @@ public partial class PortableRuntimeContracts : Node
                 if (app.MainMenu is not { IsOpen: true })
                     throw new InvalidOperationException("PortableMainMenu did not open.");
                 app.MainMenu.Close();
+
+                app.FieldStage.State.Menus.Parameter = 0;
+                app.OpenMainMenu(Xeno.Field.FieldMenus.Shop);
+                if (app.ShopMenu is not { IsOpen: true })
+                    throw new InvalidOperationException("PortableShopMenu did not open.");
+                app.ShopMenu.Close();
+
+                app.FieldStage.State.Menus.Parameter = 0;
+                app.OpenMainMenu(Xeno.Field.FieldMenus.GearShop);
+                if (app.GearShopMenu is not { IsOpen: true })
+                    throw new InvalidOperationException("PortableGearShopMenu did not open.");
+                app.GearShopMenu.Close();
+
+                app.OpenMainMenu(Xeno.Field.FieldMenus.PartyOrganization);
+                if (app.PartyMenu is not { IsOpen: true })
+                    throw new InvalidOperationException("PortablePartyMenu did not open.");
+                app.PartyMenu.Close();
+
+                app.FieldStage.State.Menus.Parameter = 0;
+                app.OpenMainMenu(Xeno.Field.FieldMenus.NameEntry);
+                if (app.NameEntryMenu is not { IsOpen: true })
+                    throw new InvalidOperationException("PortableNameEntryMenu did not open.");
+                app.NameEntryMenu.End();
                 GD.Print("XENO_PORTABLE_MENU_OK");
             }
             else if (_ticks == 15 && !_verifiedBattle)
