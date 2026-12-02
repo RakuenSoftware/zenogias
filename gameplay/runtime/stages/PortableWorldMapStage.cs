@@ -5,7 +5,10 @@ using System.Numerics;
 using Wol.Engine.Host;
 using Wol.Engine.Imaging;
 using Wol.Engine.World;
+using Xeno.Combat;
 using Xeno.Disc;
+using Xeno.Field;
+using Xeno.Menu;
 using Xeno.Sound;
 using Xeno.Ui;
 
@@ -21,6 +24,13 @@ public sealed class PortableWorldMapStage : IDisposable
     private readonly IGameHost _host;
     private readonly PortableStageMount _mount;
     private readonly PortableWorldMapMinimap _minimap;
+    private readonly XenoDisc _disc;
+    private readonly XenoFont _font;
+    private readonly byte[] _nameSection;
+    private readonly PsxVram _bannerVram = new();
+    private readonly PortableMenuFramePresenter _bannerPresenter;
+    private readonly List<MenuPacket> _bannerPackets = new();
+    private int _shownLocation = -1;
     private readonly PortableVramPictures _vramPictures;
     private readonly WorldMapProgram _program;
     private readonly WorldMapPackage _package;
@@ -65,6 +75,11 @@ public sealed class PortableWorldMapStage : IDisposable
         _encounters.Enter();
 
         _mount = host.CreateStageMount($"WorldMap_{configuration}", inSubViewport: false, replaceExisting: false);
+        _disc = disc;
+        _font = XenoFont.Load(disc);
+        _nameSection = _package.Section("names").ToArray();
+        FieldWindowPackets.UploadTextPalette(_bannerVram, disc.Executable(), 0, 0x1f0);
+        _bannerPresenter = new PortableMenuFramePresenter(_mount.EffectsOverlay, $"wm_banner_{configuration}", order: 25) { Vram = _bannerVram };
         _minimap = new PortableWorldMapMinimap(_mount.EffectsOverlay);
         _mount.Field.SetAffineTextures(320, 224);
         var (wmDoc, wmTextures) = PortableFieldDiscDocument.BuildWorldMap(_scene);
@@ -117,17 +132,11 @@ public sealed class PortableWorldMapStage : IDisposable
             _encounters.AdvanceFoot(_world, padWord, pressed, (camYaw + 0x800) & 0xfff, busy: false);
             if (_mount.Field.HasActor("player"))
                 _mount.Field.SetActorAnimation("player", (_encounters.Leader.X != prevX || _encounters.Leader.Z != prevZ) ? "walk" : "idle");
-            if (_encounters.Leader.Confirmed && _encounters.Leader.Record >= 0)
+            if (_encounters.Leader.Confirmed && (uint)_encounters.Leader.Record < (uint)_package.ExitGroups[0].Length)
             {
-                int idx = 0;
-                foreach (var exit in _package.FieldExits())
-                {
-                    if (idx++ == _encounters.Leader.Record)
-                    {
-                        _onExitToField(exit.Field, exit.Entry);
-                        return;
-                    }
-                }
+                var exit = _package.ExitGroups[0][_encounters.Leader.Record];
+                _onExitToField(exit.Field, exit.Entry);
+                return;
             }
         }
         else if (_encounters.Ship != null || _encounters.Gear != null)
@@ -170,6 +179,7 @@ public sealed class PortableWorldMapStage : IDisposable
         float mx = ((lx / 4096f) / worldW) * 64f;
         float my = ((lz / 4096f) / worldD) * 64f;
         _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
+        SyncLocationBanner();
         var eye = target + new Vector3(MathF.Sin(yaw) * dist, dist * 0.85f, MathF.Cos(yaw) * dist);
         _mount.Field.SetCameraView(eye, target);
     }
@@ -194,10 +204,53 @@ public sealed class PortableWorldMapStage : IDisposable
         }
     }
 
+    private void SyncLocationBanner()
+    {
+        int nameIndex = _encounters.Leader != null ? _encounters.Leader.ShownName : -1;
+        if (nameIndex == _shownLocation) return;
+        _shownLocation = nameIndex;
+        _bannerPackets.Clear();
+        if (nameIndex < 0)
+        {
+            _bannerPresenter.Present(Array.Empty<MenuPacket>());
+            return;
+        }
+        try
+        {
+            byte[]? text = BattleInterfaceSource.Entry(_nameSection, nameIndex);
+            if (text is not { Length: > 0 }) { _bannerPresenter.Present(Array.Empty<MenuPacket>()); return; }
+
+            const int stripX = 0x380, stripY = 0x100, words = 0x3c, rows = LabelRaster.Rows;
+            var strip = new ushort[words * rows];
+            int width = LabelRaster.Render(_font, text, _disc, strip, words, 0, words * 4 - 8) & 0xff;
+            if (width <= 0) { _bannerPresenter.Present(Array.Empty<MenuPacket>()); return; }
+            _bannerVram.Write(stripX, stripY, words, rows, strip);
+            _bannerPresenter.Invalidate(stripX, stripY, words, rows);
+
+            int padX = 10, bx = 12, by = 12, bw = Math.Max(64, width + padX * 2), bh = 20;
+            // Translucent dark blue PS1 location plaque + crisp white border.
+            _bannerPackets.Add(MenuPacket.FlatQuad([(bx, by), (bx + bw, by), (bx, by + bh), (bx + bw, by + bh)], 0x30140a, semi: true));
+            _bannerPackets.Add(MenuPacket.FlatQuad([(bx, by), (bx + bw, by), (bx, by + 1), (bx + bw, by + 1)], 0xe0d8c8, semi: false));
+            _bannerPackets.Add(MenuPacket.FlatQuad([(bx, by + bh - 1), (bx + bw, by + bh - 1), (bx, by + bh), (bx + bw, by + bh)], 0xe0d8c8, semi: false));
+            _bannerPackets.Add(MenuPacket.FlatQuad([(bx, by), (bx + 1, by), (bx, by + bh), (bx + 1, by + bh)], 0xe0d8c8, semi: false));
+            _bannerPackets.Add(MenuPacket.FlatQuad([(bx + bw - 1, by), (bx + bw, by), (bx + bw - 1, by + bh), (bx + bw, by + bh)], 0xe0d8c8, semi: false));
+
+            int page = MenuPacket.Page(0, 0, stripX, stripY);
+            int tx = bx + padX, ty = by + 4;
+            _bannerPackets.Add(MenuPacket.TexturedQuad(
+                [(tx, ty), (tx + width, ty), (tx, ty + rows), (tx + width, ty + rows)],
+                [(0, 0), (width, 0), (0, rows), (width, rows)],
+                BattleHudLabels.EvenClut, page, 0x808080, semi: false, raw: true));
+            _bannerPresenter.Present(_bannerPackets);
+        }
+        catch { _bannerPresenter.Present(Array.Empty<MenuPacket>()); }
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _bannerPresenter.Dispose();
         _vramPictures.Dispose();
         _minimap.Dispose();
         _mount.Dispose();
