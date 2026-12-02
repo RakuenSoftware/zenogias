@@ -13,7 +13,8 @@ namespace Xeno.Stages;
 
 public sealed partial class PortableBattleStage
 {
-    private readonly Dictionary<BattleEffectTask, (string Id, SpriteBank? Bank)> _effectActors = new();
+    private readonly Dictionary<BattleEffectTask, (string Id, (SpriteBank Bank, int ClutX, int ClutY) Key)> _effectActors = new();
+    private readonly Dictionary<(SpriteBank Bank, int ClutX, int ClutY), Stack<string>> _effectActorPool = new();
     private readonly Dictionary<(SpriteBank Bank, int ClutX, int ClutY), (PortableCharacterBank Bank, Dictionary<string, RasterImage> Images)> _effectBanks = new();
     private readonly List<BattleEffectTask> _retiredEffects = new();
     private int _effectActorSeq;
@@ -47,6 +48,9 @@ public sealed partial class PortableBattleStage
                     _mount.Field.SetActorVisible(entry.Id, false);
                     _mount.Field.SetCharacterVisibility(entry.Id, false);
                 }
+                if (!_effectActorPool.TryGetValue(entry.Key, out var pool))
+                    _effectActorPool[entry.Key] = pool = new Stack<string>();
+                pool.Push(entry.Id);
                 _retiredEffects.Add(task);
             }
         }
@@ -69,33 +73,49 @@ public sealed partial class PortableBattleStage
                 continue;
             }
             var pos = new Vector3(task.S32(0) / (64f * 65536f), -task.S32(4) / (64f * 65536f), task.S32(8) / (64f * 65536f));
-            if (!_effectActors.TryGetValue(task, out var entry))
+            var clut = task.Place.Clut;
+            var key = (bank, clut.X, clut.Y);
+            if (!_effectActors.TryGetValue(task, out var entry) || !entry.Key.Equals(key))
             {
-                string id = $"fx_{++_effectActorSeq}";
-                _mount.Field.AddActor(id, -1, pos);
-                entry = (id, null);
-            }
-            if (!ReferenceEquals(entry.Bank, bank))
-            {
-                var clut = task.Place.Clut;
-                var key = (bank, clut.X, clut.Y);
-                if (!_effectBanks.TryGetValue(key, out var built))
+                if (_effectActors.TryGetValue(task, out var prev))
                 {
-                    if (!bank.SheetPictures)
+                    if (_mount.Field.HasActor(prev.Id))
                     {
-                        var words = bank.PaletteWords(0);
-                        if (words.Length > 0 && clut.X >= 0 && clut.Y >= 0 && clut.X + words.Length <= PsxVram.Width && clut.Y < PsxVram.Height)
-                            Vram.Write(clut.X, clut.Y, words.Length, 1, words);
+                        _mount.Field.SetActorVisible(prev.Id, false);
+                        _mount.Field.SetCharacterVisibility(prev.Id, false);
                     }
-                    var sheet = bank.SheetPictures
-                        ? new SpriteSheet(Vram, task.SetOrigin)
-                        : new SpriteSheet(Vram, task.SetOrigin, null, clut);
-                    built = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Battle, sheet, 0, $"bfx_{_effectBanks.Count}", pixelSize: 0.032f);
-                    _effectBanks[key] = built;
+                    if (!_effectActorPool.TryGetValue(prev.Key, out var prevPool))
+                        _effectActorPool[prev.Key] = prevPool = new Stack<string>();
+                    prevPool.Push(prev.Id);
                 }
-                if (built.Bank.Frames.Count > 0)
-                    _mount.Field.SetCharacter(entry.Id, built.Bank, built.Images);
-                entry = (entry.Id, bank);
+
+                string id;
+                if (_effectActorPool.TryGetValue(key, out var pool) && pool.Count > 0)
+                {
+                    id = pool.Pop();
+                }
+                else
+                {
+                    id = $"fx_{++_effectActorSeq}";
+                    _mount.Field.AddActor(id, -1, pos);
+                    if (!_effectBanks.TryGetValue(key, out var built))
+                    {
+                        if (!bank.SheetPictures)
+                        {
+                            var words = bank.PaletteWords(0);
+                            if (words.Length > 0 && clut.X >= 0 && clut.Y >= 0 && clut.X + words.Length <= PsxVram.Width && clut.Y < PsxVram.Height)
+                                Vram.Write(clut.X, clut.Y, words.Length, 1, words);
+                        }
+                        var sheet = bank.SheetPictures
+                            ? new SpriteSheet(Vram, task.SetOrigin)
+                            : new SpriteSheet(Vram, task.SetOrigin, null, clut);
+                        built = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Battle, sheet, 0, $"bfx_{_effectBanks.Count}", pixelSize: 0.032f);
+                        _effectBanks[key] = built;
+                    }
+                    if (built.Bank.Frames.Count > 0)
+                        _mount.Field.SetCharacter(id, built.Bank, built.Images);
+                }
+                entry = (id, key);
                 _effectActors[task] = entry;
             }
             if (!_mount.Field.HasActor(entry.Id)) continue;

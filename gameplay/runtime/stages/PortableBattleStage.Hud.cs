@@ -409,7 +409,7 @@ public sealed partial class PortableBattleStage
 
         var lines = new List<string>
         {
-            $"EXP  {rewards.ActiveShare,8}    GOLD  {rewards.Gold,7}G",
+            $"EXP {rewards.ActiveShare,5}   GOLD {rewards.Gold,5}G",
         };
         for (int i = 0; i < 3; i++)
         {
@@ -422,11 +422,26 @@ public sealed partial class PortableBattleStage
         }
         if (rewards.Items.Count > 0)
         {
+            var menuText = MenuText.For(_disc);
             var sb = new StringBuilder("ITEM: ");
             for (int i = 0; i < rewards.Items.Count; i++)
             {
                 if (i > 0) sb.Append(", ");
-                sb.Append($"#{rewards.Items[i].Item}x{rewards.Items[i].Quantity}");
+                int itemId = rewards.Items[i].Item;
+                string itemName = $"#{itemId}";
+                var raw = menuText.ItemName(itemId);
+                if (raw is { Length: > 0 })
+                {
+                    var decoded = new StringBuilder();
+                    foreach (byte b in raw)
+                    {
+                        if (b <= 3) break;
+                        if (b >= _hudSource.Font.Base && b <= _hudSource.Font.Highest)
+                            decoded.Append(XenoText.Character(b));
+                    }
+                    if (decoded.Length > 0) itemName = decoded.ToString().Trim();
+                }
+                sb.Append($"{itemName} x{rewards.Items[i].Quantity}");
             }
             lines.Add(sb.ToString());
         }
@@ -447,7 +462,8 @@ public sealed partial class PortableBattleStage
         {
             Array.Clear(strip);
             byte[] encoded = XenoText.Encode(lines[i]);
-            int width = LabelRaster.Render(_hudSource.Font, encoded, _disc, strip, words, 0, words * 4 - 8) & 0xff;
+            int len = encoded.Length > 0 && encoded[^1] == 0 ? encoded.Length - 1 : encoded.Length;
+            int width = LabelRaster.Render(_hudSource.Font, encoded.AsSpan(0, len), _disc, strip, words, 0, words * 4 - 8) & 0xff;
             int v = i * 16;
             Vram.Write(stripX, stripY + v, words, rows, strip);
             int tx = winX + 12;
