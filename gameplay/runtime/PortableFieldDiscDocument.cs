@@ -323,6 +323,7 @@ public static class PortableFieldDiscDocument
                 Vector3.One,
                 Visible: true));
         }
+        objects.Add(new PortableSceneObject("player", -1, Vector3.Zero, Vector3.Zero, Vector3.One, Visible: true));
         var models = BuildModels(meshModels, null);
         var textures = new Dictionary<string, RasterImage>(scene.Pictures.Pictures.Count, StringComparer.Ordinal);
         foreach (var (name, img) in scene.Pictures.Pictures)

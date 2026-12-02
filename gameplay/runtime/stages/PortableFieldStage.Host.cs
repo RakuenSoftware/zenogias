@@ -22,9 +22,114 @@ public sealed partial class PortableFieldStage
     public new void SetPartyActor(int slot, int actor) { if ((uint)slot < (uint)State.PartyActors.Length) State.PartyActors[slot] = actor; }
     public new int PartyCharacter(int slot) => _world.PartyIdentity(slot);
     public new bool PartySlotInGear(int slot) => _world.PartyRecord(slot) is { Mounted: true };
+    public new void BoardGear(int slot) { if (_world.PartyRecord(slot) is { } m) m.Mounted = true; }
+    public new void LeaveGear(int slot) { if (_world.PartyRecord(slot) is { } m) m.Mounted = false; }
     public new bool PartyGearGraphics { get => State.GearGraphics; set => State.GearGraphics = value; }
     public new int PartyGearMode { get => State.GearGraphicsMode; set => State.GearGraphicsMode = value; }
-    public new int CharacterGear(int character) => _world.Roster.TryGet(character, out var ch) ? ch.Gear.FrameId : -1;
+    public new int CharacterGear(int character) => _world.Roster.TryGet(character, out var ch) && ch.Gear.Id >= 0 ? ch.Gear.Id : 0xff;
+    public new void AssignGear(int character, int gear) { if (_world.Roster.TryGet(character, out var ch)) _world.AssignGear(ch, (sbyte)gear); }
+    public new void RestoreCharacters(bool ether)
+    {
+        for (int id = 0; id < 11; id++)
+            if (_world.Roster.TryGet(id, out var ch))
+            {
+                if (ether) ch.Ep = ch.MaxEp;
+                else ch.Hp = ch.MaxHp;
+            }
+    }
+    public new void RestoreCharacter(int character)
+    {
+        if (_world.Roster.TryGet(character, out var ch)) { ch.Hp = ch.MaxHp; ch.Ep = ch.MaxEp; }
+    }
+    public new void RestoreGears()
+    {
+        for (int id = 0; id < _world.Gears.Length; id++)
+        {
+            var g = _world.Gears[id];
+            g.Hp = g.MaxHp;
+            g.Fuel = g.MaxFuel;
+        }
+    }
+    public new long GearHp(int gear) => (uint)gear < (uint)_world.Gears.Length ? _world.Gears[gear].Hp : 0;
+    public new void SetGearHp(int gear, long hp) { if ((uint)gear < (uint)_world.Gears.Length) _world.Gears[gear].Hp = hp; }
+    public new int CharacterHp(int character) => _world.Roster.TryGet(character, out var ch) ? (int)ch.Hp : 0;
+    public new void SetCharacterHp(int character, int hp) { if (_world.Roster.TryGet(character, out var ch)) ch.Hp = hp; }
+    public new int CharacterEp(int character) => _world.Roster.TryGet(character, out var ch) ? (int)ch.Ep : 0;
+    public new int CharacterMaxEp(int character) => _world.Roster.TryGet(character, out var ch) ? (int)ch.MaxEp : 0;
+    public new void SetCharacterEp(int character, int ep) { if (_world.Roster.TryGet(character, out var ch)) ch.Ep = ep; }
+    public new (int Base, int Extra) CharacterWeight(int character) => _world.Roster.TryGet(character, out var ch) ? (ch.WeightBase, ch.WeightExtra) : (0, 0);
+    public new void SetCharacterWeightExtra(int character, int extra) { if (_world.Roster.TryGet(character, out var ch)) ch.WeightExtra = extra & 0xff; }
+    public new int GearCommandFlags(int character) => _world.Roster.TryGet(character, out var ch) ? ch.GearCommandFlags : 0;
+    public new void SetGearCommandFlags(int character, int flags) { if (_world.Roster.TryGet(character, out var ch)) ch.GearCommandFlags = flags & 0xffff; }
+    public new int RecruitedBits
+    {
+        get
+        {
+            int bits = _world.GuestRecruited ? (1 << 11) : 0;
+            for (int id = 0; id < 11; id++)
+                if (_world.Roster.TryGet(id, out var ch) && ch.Available) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            _world.GuestRecruited = (value & (1 << 11)) != 0;
+            for (int id = 0; id < 11; id++)
+                if (_world.Roster.TryGet(id, out var ch)) ch.Available = (value & (1 << id)) != 0;
+        }
+    }
+    public new int PartyFrameBits { get => (int)_world.PartyFrameMask; set => _world.PartyFrameMask = (uint)(value & 0xffff); }
+    public new int PartyLockBits
+    {
+        get
+        {
+            int bits = 0;
+            for (int id = 0; id < 11; id++)
+                if (_world.Roster.TryGet(id, out var ch) && ch.PartyLocked) bits |= 1 << id;
+            return bits;
+        }
+        set
+        {
+            for (int id = 0; id < 11; id++)
+                if (_world.Roster.TryGet(id, out var ch)) ch.PartyLocked = (value & (1 << id)) != 0;
+        }
+    }
+    public new int ItemSlots(int category) => (uint)category < (uint)_world.Inventory.Categories.Length ? _world.Inventory.Categories[category].Length : 0;
+    public new (int Item, int Count) ItemSlot(int category, int index)
+    {
+        if ((uint)category >= (uint)_world.Inventory.Categories.Length) return (0, 0);
+        var bank = _world.Inventory.Categories[category];
+        if ((uint)index >= (uint)bank.Length) return (0, 0);
+        return (bank[index].Item, bank[index].Quantity);
+    }
+    public new void SetItemSlot(int category, int index, int item, int count)
+    {
+        if ((uint)category >= (uint)_world.Inventory.Categories.Length) return;
+        var bank = _world.Inventory.Categories[category];
+        if ((uint)index >= (uint)bank.Length) return;
+        bank[index].Item = item;
+        bank[index].Quantity = count;
+    }
+    public new int SavedYggdrasil(int index) => index switch
+    {
+        0 => _world.WorldMap.YggdrasilX,
+        1 => _world.WorldMap.YggdrasilY,
+        2 => _world.WorldMap.YggdrasilZ,
+        3 => _world.WorldMap.YggdrasilHeading,
+        _ => 0,
+    };
+    public new void SetSavedYggdrasil(int index, int value)
+    {
+        ushort v = (ushort)(value & 0xffff);
+        switch (index)
+        {
+            case 0: _world.WorldMap.YggdrasilX = v; break;
+            case 1: _world.WorldMap.YggdrasilY = v; break;
+            case 2: _world.WorldMap.YggdrasilZ = v; break;
+            case 3: _world.WorldMap.YggdrasilHeading = v; break;
+        }
+    }
+    public new void OverwriteCharacter(int source, int destination) => _world.OverwriteCharacter(source, destination);
+    public new void OverwriteGear(int source, int destination) => _world.OverwriteGear(source, destination);
 
     public new int Buttons => State.Input.Buttons & State.Input.FrameMask;
     public new int AccumulatedButtons { get => State.Input.Accumulated; set => State.Input.Accumulated = value; }

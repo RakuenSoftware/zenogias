@@ -81,6 +81,7 @@ public sealed class PortableWorldMapStage : IDisposable
         var arrival = WorldMapArrivalRoutine.Resolve(_world.WorldMap, _package, entry, 0, battleReturn: false, travelMode: 1);
         _encounters.BeginFoot(_world, arrival);
         _encounters.StartCamera(_encounters.TravelMode, arrival.Heading);
+        BindPlayerSprite(disc);
         SyncCamera();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
@@ -155,8 +156,32 @@ public sealed class PortableWorldMapStage : IDisposable
         float yaw = cam.Yaw * (MathF.PI * 2f / 4096f);
         float dist = 16f;
         var target = new Vector3(tx, ty, tz);
+        if (_mount.Field.HasActor("player"))
+            _mount.Field.SetActorPosition("player", target + new Vector3(0f, 0.25f, 0f));
+        float mx = ((lx / 4096f) / Math.Max(1, _package.Width * 2048)) * 64f;
+        float my = ((lz / 4096f) / Math.Max(1, _package.Depth * 2048)) * 64f;
+        _minimap.Show(_scene.MinimapPicture, new Vector2(248f, 152f), new Vector2(64f, 64f), new Vector2(Math.Clamp(mx, 0f, 64f), Math.Clamp(my, 0f, 64f)));
         var eye = target + new Vector3(MathF.Sin(yaw) * dist, dist * 0.85f, MathF.Cos(yaw) * dist);
         _mount.Field.SetCameraView(eye, target);
+    }
+
+    private void BindPlayerSprite(XenoDisc disc)
+    {
+        if (!_mount.Field.HasActor("player")) return;
+        int leaderId = _world.PartyIdentity(0);
+        if (leaderId < 0 || leaderId >= 11) leaderId = 0;
+        var bank = new SpriteBank(XenoDisc.Unpack(disc.DirectoryFile(11, leaderId + 5)));
+        var sprVram = new PsxVram();
+        var words = bank.PaletteWords(0);
+        if (words.Length > 0) sprVram.Write(0, 0x1e0, words.Length, 1, words);
+        var sheet = new SpriteSheet(sprVram, (0x300, 0), null, (0, 0x1e0));
+        var built = PortableCharacterBankBuilder.FromSpriteBank(bank, SpriteHost.Field, sheet, 0, $"wm_p{leaderId}", pixelSize: 0.08f);
+        if (built.Bank.Frames.Count > 0)
+        {
+            _mount.Field.SetCharacter("player", built.Bank, built.Images);
+            _mount.Field.SetCharacterVisibility("player", true);
+            _mount.Field.SetActorAnimation("player", "frame.1");
+        }
     }
 
     public void Dispose()

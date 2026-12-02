@@ -188,7 +188,12 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         else _windowWritesOverflow = true;
     }
 
-    public void SetVisible(bool visible) { _mount.SetVisible(visible); if (!visible) _windowPresenter.Clear(); }
+    public void SetVisible(bool visible)
+    {
+        _mount.SetVisible(visible);
+        if (!visible)
+            _windowPresenter.Clear();
+    }
 
     public void ResumeAfterMenu()
     {

@@ -36,6 +36,8 @@ public sealed partial class PortableBattleStage : IDisposable
     private readonly List<(int X, int Y, int W, int H)> _hudWrites = new();
     private bool _hudWritesOverflow;
     private int _hudPage = -1;
+    private readonly BattleCameraSubject[] _cameraSubjects = new BattleCameraSubject[BattleState.SlotCount];
+    private int _framedMask = int.MinValue;
     private double _accum;
     private bool _disposed;
 
@@ -112,6 +114,9 @@ public sealed partial class PortableBattleStage : IDisposable
 
         BindCombatantSprites();
         _sound?.EnterBattle();
+        float battleFovDeg = 2f * MathF.Atan(112f / BattleCamera.ScreenDistance) * (180f / MathF.PI);
+        _mount.Field.SetCameraPerspective(battleFovDeg, 0.05f, 2000f);
+        StartCamera();
         SyncCombatants();
         SyncGears();
         SyncCamera();
@@ -243,11 +248,37 @@ public sealed partial class PortableBattleStage : IDisposable
         }
     }
 
+    private void StartCamera()
+    {
+        var state = Encounter.State;
+        int mask = 0;
+        for (int slot = 0; slot < BattleState.SlotCount; slot++)
+        {
+            var actor = state[slot];
+            if (actor.Filled && (actor.Status7c & 0xc000) == 0 && !actor.Hidden) mask |= 1 << slot;
+        }
+        Playback.CameraSubjects(_cameraSubjects);
+        Playback.Camera.Frame(mask, _cameraSubjects);
+        _framedMask = mask;
+    }
+
     private void SyncCamera()
     {
+        var state = Encounter.State;
         var cam = Playback.Camera;
-        var eye = new Vector3(cam.Eye.X / 64f, -cam.Eye.Y / 64f, cam.Eye.Z / 64f);
-        var target = new Vector3(cam.Target.X / 64f, -cam.Target.Y / 64f, cam.Target.Z / 64f);
+        cam.StepShake();
+        if (state.Cycle.Stage != TurnStage.Finished && Encounter.PlayerCanAct && state.Controls.CameraMask != _framedMask)
+        {
+            Playback.CameraSubjects(_cameraSubjects);
+            cam.Frame(state.Controls.CameraMask, _cameraSubjects);
+            _framedMask = state.Controls.CameraMask;
+        }
+        Playback.CameraSubjects(_cameraSubjects);
+        Playback.UpdateCamera();
+        var (sx, sy, sz) = cam.ShakeWorldOffset();
+        var shake = new Vector3(sx / 64f, -sy / 64f, sz / 64f);
+        var eye = new Vector3(cam.Eye.X / 64f, -cam.Eye.Y / 64f, cam.Eye.Z / 64f) + shake;
+        var target = new Vector3(cam.Target.X / 64f, -cam.Target.Y / 64f, cam.Target.Z / 64f) + shake;
         if (Vector3.DistanceSquared(eye, target) > 1e-4f)
             _mount.Field.SetCameraView(eye, target);
     }

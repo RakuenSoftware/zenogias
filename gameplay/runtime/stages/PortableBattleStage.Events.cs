@@ -149,7 +149,7 @@ public sealed partial class PortableBattleStage
                 stage._eventDialogueOpen = true;
                 return false;
             }
-            if (stage._dialogueWindows[0].State != 0)
+            if (stage._dialogueWindows[0].State > 0)
                 return false;
             stage._eventDialogueOpen = false;
             stage.Encounter.State.Script!.Dialogue = BattleEventInterpreter.DialogueDefaults;
