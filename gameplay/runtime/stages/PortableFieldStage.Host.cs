@@ -44,6 +44,20 @@ public sealed partial class PortableFieldStage
     public new byte[] DialogueBlock => _archive.Dialogue;
     public new byte[] TriggerBlock => _archive.Triggers;
     public new IFieldSound Sound => _sound ?? base.Sound;
+    public new ScriptVariables RecordVariables => _world.Variables;
+    public new (int Hours, int Minutes, int Seconds) PlayClock => _world.PlayClock();
+    public new int ClockMode { get => _world.ClockMode; set => _world.ClockMode = value; }
+    public new int ClockTicks { get => _world.ClockTicks; set => _world.ClockTicks = value; }
+    public new int ResultByte { get => _world.ResultByte; set => _world.ResultByte = value & 0xff; }
+    public new int BattleCounter => _world.BattleCounter;
+    public new int Gold { get => (int)_world.Gold; set => _world.Gold = (uint)Math.Max(0, value); }
+    public new int TravelFlags { get => _world.WorldMap.Flags; set => _world.WorldMap.Flags = (ushort)value; }
+    public new bool AdvancedDeathblows { get => _world.AdvancedDeathblows; set => _world.AdvancedDeathblows = value; }
+    public new int ThamesX => _world.WorldMap.ThamesX;
+    public new int ThamesZ => _world.WorldMap.ThamesZ;
+    public new int DriftX => _world.WorldMap.DriftX;
+    public new int DriftZ => _world.WorldMap.DriftZ;
+    public new int ControlsReversed { get => State.ControlsReversed; set => State.ControlsReversed = value & 0xff; }
     public new bool PlayerControlTicked { get => State.PlayerControlTick; set => State.PlayerControlTick = value; }
     public new int LaunchEnabled => State.Launch.Enabled;
     public new int LaunchAnimation => State.Launch.Animation;
@@ -127,6 +141,7 @@ public sealed partial class PortableFieldStage
         string id = Id(actor);
         if (_mount.Field.HasActor(id))
             _mount.Field.SetActorVisible(id, visible);
+            _mount.Field.SetCharacterVisibility(id, visible);
     }
 
     public new void ActorChanged(int actor, ActorChange change)
@@ -137,7 +152,8 @@ public sealed partial class PortableFieldStage
         switch (change)
         {
             case ActorChange.Animation:
-                _mount.Field.SetActorAnimation(id, "animation." + ((short)w.Animation).ToString(System.Globalization.CultureInfo.InvariantCulture));
+                if (!AnimateSprite(actor))
+                    _mount.Field.SetActorAnimation(id, "animation." + ((short)w.Animation).ToString(System.Globalization.CultureInfo.InvariantCulture));
                 break;
             case ActorChange.Scale:
                 static float Factor(short s) => s == 0 ? 1e-4f : s / 4096f;
@@ -268,11 +284,7 @@ public sealed partial class PortableFieldStage
     public new void FieldChangeRequested()
     {
         base.FieldChangeRequested();
-        int nextField = Control.Field & 0x3fff;
-        if (nextField == 1024)
-            _onWorldMap(Control.Field);
-        else
-            _onFieldChange(Control.Field, 0);
+        _pendingFieldChange = (Control.Field, _interpreter.Get(2));
     }
 
     public new void RequestBattle(int formation, FieldBattleReturn? destination)
@@ -334,7 +346,72 @@ public sealed partial class PortableFieldStage
             _decodedSpriteBanks[key] = built;
         }
         if (built.Bank.Frames.Count > 0)
+        {
             _mount.Field.SetCharacter(id, built.Bank, built.Images);
+            _mount.Field.SetCharacterVisibility(id, true);
+        }
+        SetUpSpriteTask(actor, setup, bank, placement);
+    }
+
+    public new void PartyMemberSprite(int actor, int character, int slot, int clutBank = 1)
+    {
+        base.PartyMemberSprite(actor, character, slot, clutBank);
+        string id = Id(actor);
+        if (!_mount.Field.HasActor(id)) return;
+        var setup = new FieldSpriteSetup(slot, slot, clutBank, 0, slot, 1);
+        var placement = FieldSpritePlacement.For(_archive, setup);
+        int drawing = (uint)slot < (uint)State.PartyDrawings.Length ? State.PartyDrawings[slot] : 0xff;
+        if (drawing == 0xff)
+            drawing = (Control.Field & 0xc000) != 0
+                ? (CharacterGear(character) is var gear && gear == 0xff ? 0 : gear) + 0x10
+                : character;
+        if (!_partyBanks.TryGetValue(drawing, out var bank))
+            _partyBanks[drawing] = bank = new SpriteBank(XenoDisc.Unpack(ReadFieldFile(drawing + 5)));
+        placement.UploadPalettes(bank, Vram);
+        var key = (10000 + drawing, placement.Clut.X, placement.Clut.Y, placement.Variant);
+        if (!_decodedSpriteBanks.TryGetValue(key, out var built))
+        {
+            built = Xeno.Ui.PortableCharacterBankBuilder.FromSpriteBank(
+                bank,
+                SpriteHost.Field,
+                placement.Sheet(Vram),
+                placement.Variant,
+                $"party_d{drawing}_s{slot}");
+            _decodedSpriteBanks[key] = built;
+        }
+        if (built.Bank.Frames.Count > 0)
+        {
+            _mount.Field.SetCharacter(id, built.Bank, built.Images);
+            _mount.Field.SetCharacterVisibility(id, true);
+        }
+        SetUpSpriteTask(actor, setup, bank, placement);
+    }
+
+    public new void ReadPartyDrawing(int slot, int drawing)
+    {
+        if ((uint)slot < (uint)State.PartyDrawings.Length) State.PartyDrawings[slot] = drawing;
+    }
+
+    public new void JoinParty(int slot, int character) => _world.JoinParty(character);
+    public new void LeaveParty(int slot) => _world.LeaveParty(_world.PartyIdentity(slot));
+
+    public new void RecreateActor(int actor)
+    {
+        SetActorLayer(actor, 0);
+        if (actor >= 0 && actor < _sceneData.Objects.Count)
+        {
+            var at = _sceneData.Objects[actor].Position;
+            PlaceActor(actor, (int)Math.Round(at[0] * 64), (int)Math.Round(at[2] * 64));
+        }
+    }
+
+    public new void PlaceAtActor(int actor, int leader)
+    {
+        if (!Positions.TryGetValue(leader, out var pos)) return;
+        SetActorLayer(actor, ActorLayer(leader));
+        Positions[actor] = pos;
+        string id = Id(actor);
+        if (_mount.Field.HasActor(id)) _mount.Field.SetActorPosition(id, ToScene(pos));
     }
 
     public new void SpriteBlend(int actor, int mode)

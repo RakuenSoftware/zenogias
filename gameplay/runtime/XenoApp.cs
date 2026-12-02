@@ -45,6 +45,7 @@ public sealed class XenoApp : IGameApp
     private XenoSound? _sound;
     private PortableSoundPlayer? _soundPlayer;
     private PortableMoviePlayer? _moviePlayer;
+    private IScreenOverlay? _fieldWindowOverlay;
     private IScreenOverlay? _menuOverlay;
     private PortableTitleMenu? _titleMenu;
     private PortableMainMenu? _mainMenu;
@@ -141,6 +142,7 @@ public sealed class XenoApp : IGameApp
         _moviePlayer.FramePresented += (w, h, _) => _host.ShowMovieFrame(_moviePlayer.CurrentPicture(w, h));
         _moviePlayer.Finished += OnBootMovieFinished;
 
+        _fieldWindowOverlay = host.CreateScreenOverlay("FieldWindows", 20);
         _menuOverlay = host.CreateScreenOverlay("Menus", 60);
         _titleMenu = new PortableTitleMenu(_menuOverlay);
         _titleMenu.Prepare(ActiveDisc);
@@ -210,7 +212,8 @@ public sealed class XenoApp : IGameApp
             onFieldChange: (nextField, nextEntry) => EnterField(nextField, nextEntry),
             onBattle: (formation, _) => EnterBattle(fieldWord & 0x3fff, formation),
             onMenu: mode => OpenMainMenu(mode),
-            onWorldMap: cfg => EnterWorldMap(cfg));
+            onWorldMap: cfg => EnterWorldMap(cfg),
+            windowOverlay: _fieldWindowOverlay);
     }
 
     public void EnterBattle(int fieldId, int formation)
@@ -223,10 +226,24 @@ public sealed class XenoApp : IGameApp
         byte[] encounters = archive.Encounters;
         _battleStage = new PortableBattleStage(_host, ActiveDisc, _world, _sound, fieldId, encounters, formation, outcome =>
         {
+            var retField = _battleStage?.ReturnField;
+            var retMovie = _battleStage?.ReturnMovie;
             _battleStage?.Dispose();
             _battleStage = null;
-            if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
-        });
+            void ReturnToField()
+            {
+                if (retField is { } dest) EnterField(dest.Field, dest.Entry);
+                else if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
+            }
+            if (retMovie is { } movieFile && _moviePlayer != null)
+            {
+                _onMovieFinished = ReturnToField;
+                _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: true, showField: false, showScenePicture: false);
+                _moviePlayer.Play(ActiveDisc.Movie(movieFile));
+                return;
+            }
+            ReturnToField();
+        }, windowOverlay: _fieldWindowOverlay);
     }
 
     public void EnterWorldMap(int config)
@@ -297,7 +314,7 @@ public sealed class XenoApp : IGameApp
         if (_mainMenu is { IsOpen: true }) { _mainMenu.PhysicsProcess(delta); return; }
         if (_shopMenu is { IsOpen: true }) { _shopMenu.PhysicsProcess(delta); return; }
         if (_gearShopMenu is { IsOpen: true }) { _gearShopMenu.PhysicsProcess(delta); return; }
-        if (_battleStage != null) { _battleStage.Process(delta); return; }
+        if (_battleStage != null) { _battleStage.Process(delta, PollPadWord()); return; }
         if (_battlingStage != null) { _battlingStage.Process(delta, (ushort)PollPadWord()); return; }
         if (_worldMapStage != null) { _worldMapStage.Process(delta); return; }
         if (_fieldStage != null) { _fieldStage.Process(delta, PollPadWord()); return; }

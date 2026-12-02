@@ -54,6 +54,16 @@ public static class PortableCharacterBankBuilder
                 ImageName: imgName,
                 Origin: new Vector2(decoded.Left, decoded.Top),
                 Size: new Vector2(decoded.Image.Width, decoded.Image.Height)));
+            string mirrorId = frameId + ".m";
+            frames.Add(new PortableCharacterFrame(
+                Id: mirrorId,
+                ImageName: imgName,
+                Origin: new Vector2(decoded.Left, decoded.Top),
+                Size: new Vector2(decoded.Image.Width, decoded.Image.Height),
+                FlipH: true));
+            int oneBased = f + 1;
+            clips.Add(new PortableCharacterClip($"frame.{oneBased}", [frameId], [1], Loop: false));
+            clips.Add(new PortableCharacterClip($"frame.{oneBased}.m", [mirrorId], [1], Loop: false));
             seenFrames.Add(f);
         }
 

@@ -3,6 +3,7 @@ using System;
 using System.Collections.Generic;
 using System.Globalization;
 using System.Numerics;
+using Wol.Engine.Display;
 using Wol.Engine.Host;
 using Wol.Engine.Imaging;
 using Wol.Engine.World;
@@ -31,7 +32,9 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     private readonly XenoSound? _sound;
     private readonly PortableVramPictures _vramPictures;
     private readonly PortableScreenPicture _screenPicture;
+    private readonly IScreenOverlay _windowOverlay;
     private readonly PortableMenuFramePresenter _windowPresenter;
+    private (int Field, int Entry)? _pendingFieldChange;
     private readonly FieldDialogueWindows _dialogueWindows = new();
     private readonly FieldWindowPackets _windowPackets;
     private readonly FieldWindowFrame _windowFrame = new();
@@ -54,6 +57,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     private readonly Dictionary<int, int> _tiltAxes = new();
     private readonly IReadOnlyList<ReadOnlyMemory<byte>> _spriteMembers;
     private readonly Dictionary<int, SpriteBank> _spriteBanks = new();
+    private readonly Dictionary<int, SpriteBank> _partyBanks = new();
     private readonly Dictionary<(int Member, int ClutX, int ClutY, int Variant), (PortableCharacterBank Bank, Dictionary<string, RasterImage> Images)> _decodedSpriteBanks = new();
     private readonly List<(int X, int Y, int W, int H)> _windowWrites = new();
     private bool _windowWritesOverflow;
@@ -81,7 +85,8 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         Action<int, int> onFieldChange,
         Action<int, FieldBattleReturn?> onBattle,
         Action<int> onMenu,
-        Action<int> onWorldMap)
+        Action<int> onWorldMap,
+        IScreenOverlay? windowOverlay = null)
     {
         _host = host;
         _disc = disc;
@@ -140,7 +145,8 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
             FieldTextSource.ButtonMap(disc.Executable()),
             LabelRaster.Fallback(disc));
         FieldWindowPackets.UploadTextPalette(Vram, disc.Executable());
-        _windowPresenter = new PortableMenuFramePresenter(_mount.EffectsOverlay, $"field_win_{fieldId}", order: 20)
+        _windowOverlay = windowOverlay ?? host.CreateScreenOverlay($"FieldWindows_{fieldId}", 20);
+        _windowPresenter = new PortableMenuFramePresenter(_windowOverlay, $"field_win_{fieldId}", order: 20)
         {
             Vram = Vram,
         };
@@ -181,11 +187,11 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         else _windowWritesOverflow = true;
     }
 
-    public void SetVisible(bool visible) => _mount.SetVisible(visible);
+    public void SetVisible(bool visible) { _mount.SetVisible(visible); if (!visible) _windowPresenter.Clear(); }
 
     public void StepVblank(int padWord)
     {
-        if (Paused) return;
+        if (_disposed || Paused) return;
         State.Input.Poll(padWord);
         _vblanks++;
         if ((_vblanks & 1) != 0) return;
@@ -195,9 +201,9 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
 
     public void Process(double delta, int padWord)
     {
-        if (Paused) return;
+        if (_disposed || Paused) return;
         _vblankAccum += delta * VblankHz;
-        while (_vblankAccum >= 1.0 - 1e-6)
+        while (!_disposed && !Paused && _vblankAccum >= 1.0 - 1e-6)
         {
             _vblankAccum -= 1.0;
             StepVblank(padWord);
@@ -212,11 +218,15 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _interpreter.RecordFrame();
         _interpreter.Frame();
         _interpreter.ActorFrame();
+        DrawnViewHeading();
         CameraFrame();
         _interpreter.FacingPass();
         DialogueFrame();
         SyncActors();
+        SpriteFrame();
         _interpreter.DrawPass();
+        ParticleFrame(_drawBuffer);
+        RigFrame();
         State.Pictures.Frame(this);
         _vramPictures.Flush();
         _screenPicture.EndTick(State.Pictures, Vram, _mount.Field);
@@ -230,6 +240,16 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _mount.Field.CommitPresentationFrame();
         State.Control.CountParticleResume();
         State.Input.Pressed = 0;
+        if (_pendingFieldChange is { } pending)
+        {
+            _pendingFieldChange = null;
+            _interpreter.StoreRecord();
+            int nextField = pending.Field & 0x3fff;
+            if (nextField == 1024)
+                _onWorldMap(pending.Field);
+            else
+                _onFieldChange(pending.Field, pending.Entry);
+        }
     }
 
     private void MenuFrame()

@@ -2,6 +2,7 @@
 using System;
 using System.Collections.Generic;
 using System.Numerics;
+using Wol.Engine.Display;
 using Wol.Engine.Host;
 using Wol.Engine.Imaging;
 using Wol.Engine.PS1;
@@ -20,7 +21,7 @@ namespace Xeno.Stages;
 /// <see cref="PortableVramPictures"/>, <see cref="Ps1GteLight"/>, and <see cref="IPortableFieldPresentation"/>
 /// with zero Godot references.
 /// </summary>
-public sealed class PortableBattleStage : IDisposable
+public sealed partial class PortableBattleStage : IDisposable
 {
     private readonly IGameHost _host;
     private readonly PortableStageMount _mount;
@@ -51,7 +52,8 @@ public sealed class PortableBattleStage : IDisposable
         int field,
         byte[] encounters,
         int formation,
-        Action<BattlePhase> onFinished)
+        Action<BattlePhase> onFinished,
+        IScreenOverlay? windowOverlay = null)
     {
         _host = host;
         _world = world;
@@ -86,6 +88,7 @@ public sealed class PortableBattleStage : IDisposable
             Ps1GteColourSteps.Limit));
 
         Encounter = BattleEncounter.FromDisc(world, disc, field, encounters, formation);
+        if (Encounter.EventProgram != null) Encounter.AttachEvent(new BattleEventHost(this));
         int enemySet = new BattleFormation(row).EnemySet;
         Playback = new BattlePlayback(Encounter, disc, enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
         Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
@@ -95,7 +98,7 @@ public sealed class PortableBattleStage : IDisposable
         for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
         var hudSource = BattleHudSource.Load(disc, Vram, partyIds);
         _hud = new BattleHudFrame(hudSource);
-        _hudPresenter = new PortableMenuFramePresenter(_mount.EffectsOverlay, $"battle_hud_{field}_{formation}", order: 25)
+        _hudPresenter = new PortableMenuFramePresenter(windowOverlay ?? _mount.EffectsOverlay, $"battle_hud_{field}_{formation}", order: 25)
         {
             Vram = Vram,
         };
@@ -134,33 +137,62 @@ public sealed class PortableBattleStage : IDisposable
         _mount.Field.SetScreenColorEffect(color, Math.Max(1, duration), blend, false, gain, releaseWhenZero: true);
     }
 
-    public void Process(double delta)
+    public void Process(double delta, int padWord = 0)
     {
-        if (Finished) return;
+        if (_disposed || Finished) return;
         _accum += delta * 30.0;
-        while (_accum >= 1.0 - 1e-6 && !Finished)
+        while (!_disposed && !Finished && _accum >= 1.0 - 1e-6)
         {
             _accum -= 1.0;
-            StepFrame();
+            StepFrame(padWord);
         }
     }
 
-    public void StepFrame()
+    public void StepFrame(int padWord = 0)
     {
-        if (Finished) return;
-        Playback.Frame();
+        if (_disposed || Finished) return;
+        _pressedPad = padWord & ~_heldPad;
+        _heldPad = padWord;
+        if ((_pressedPad & 0x0020) != 0) _confirmLatched = true;
+        if (Encounter.AdvanceEvent())
+        {
+            Playback.Frame();
+        }
+        else if (Encounter.State.Cycle.Stage == TurnStage.Finished)
+        {
+            Playback.Frame();
+            FinishBattle();
+            return;
+        }
+        else
+        {
+            Encounter.SetButtons(padWord);
+            Encounter.AdvanceTick(1);
+            var playback = Encounter.State.Queue.Playback;
+            if (playback.AwaitingPlayback)
+                Encounter.CompletePlayback(playback.Requested);
+            else
+                Playback.Frame();
+        }
         SyncCombatants();
         SyncCamera();
         _vramPictures.Flush();
         PresentHud();
         _mount.Field.AdvancePresentation();
         _mount.Field.CommitPresentationFrame();
-        if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped)
+        if (Encounter.State.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped
+            || Encounter.State.Cycle.Stage == TurnStage.Finished)
         {
-            Finished = true;
-            _sound?.LeaveBattle();
-            _onFinished(Encounter.State.Phase);
+            FinishBattle();
         }
+    }
+
+    private void FinishBattle()
+    {
+        if (Finished) return;
+        Finished = true;
+        _sound?.LeaveBattle();
+        _onFinished(Encounter.State.Phase);
     }
 
 
@@ -193,7 +225,11 @@ public sealed class PortableBattleStage : IDisposable
             if (!_mount.Field.HasActor(id)) continue;
             var pos = new Vector3(task.S32(0) / (64f * 65536f), -task.S32(4) / (64f * 65536f), task.S32(8) / (64f * 65536f));
             _mount.Field.SetActorPosition(id, pos);
-            _mount.Field.SetActorVisible(id, !task.Released);
+            bool visible = !task.Released && task.Frame != 0;
+            _mount.Field.SetActorVisible(id, visible);
+            _mount.Field.SetCharacterVisibility(id, visible);
+            if (task.Frame != 0)
+                _mount.Field.SetActorAnimation(id, $"frame.{task.Frame}{((task.U32(0x3c) & 8) != 0 ? ".m" : "")}");
         }
     }
 
