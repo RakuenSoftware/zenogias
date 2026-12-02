@@ -50,7 +50,7 @@ public sealed partial class PortableFieldStage
             if (_particlePolygons.Count > 0)
             {
                 _particlePolygons.Clear();
-                _mount.Field.HideScreenQuads("particles");
+                _mount.Field.HideScreenPolygons("particles");
             }
             return;
         }
@@ -67,7 +67,7 @@ public sealed partial class PortableFieldStage
         _particlePolygons.Clear();
         if (drawn.Count == 0)
         {
-            _mount.Field.HideScreenQuads("particles");
+            _mount.Field.HideScreenPolygons("particles");
             return;
         }
         float depthPerEntry = 16f * 4096f / (64f * Math.Max(1, State.Camera.WorldScale));
@@ -97,7 +97,7 @@ public sealed partial class PortableFieldStage
                 Depth: (draw.Entry + ParticleDepth) * depthPerEntry));
         }
         if (_particlePolygons.Count == 0)
-            _mount.Field.HideScreenQuads("particles");
+            _mount.Field.HideScreenPolygons("particles");
         else
             _mount.Field.ShowScreenPolygons("particles", _particlePolygons);
     }

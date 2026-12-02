@@ -80,6 +80,7 @@ public sealed partial class PortableBattleStage : IDisposable
         Playback = new BattlePlayback(Encounter, disc, _enemySet, _arena.Configuration, world.NextRandom, BattleEntryMode.Encounter);
         Playback.VramMove += (x, y, w, h, dx, dy) => Vram.Move(x, y, w, h, dx, dy);
         Playback.Fader += OnBattleFade;
+        Playback.Interface += OnBattleInterface;
         CollectGearRigs();
 
         var (doc, textures) = PortableFieldDiscDocument.BuildArena(_arena, _gearRigs);
@@ -128,6 +129,7 @@ public sealed partial class PortableBattleStage : IDisposable
         _mount.Field.SetCameraPerspective(battleFovDeg, 0.05f, 2000f);
         StartCamera();
         SyncCombatants();
+        SyncEffectTasks();
         SyncGears();
         SyncCamera();
         PresentHud();
@@ -203,6 +205,7 @@ public sealed partial class PortableBattleStage : IDisposable
             Playback.Frame();
         }
         SyncCombatants();
+        SyncEffectTasks();
         SyncGears();
         SyncCamera();
         _vramPictures.Flush();
