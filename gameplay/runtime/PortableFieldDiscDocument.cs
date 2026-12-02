@@ -297,11 +297,13 @@ public static class PortableFieldDiscDocument
 
     public static (PortableFieldDocument Document, Dictionary<string, RasterImage> Textures) BuildWorldMap(WorldMapScene scene)
     {
-        var meshModels = new List<MeshModel>(scene.Terrain.Blocks.Count + scene.Landmarks.Count);
-        var objects = new List<PortableSceneObject>(scene.Terrain.Blocks.Count + scene.Landmarks.Count);
+        var meshModels = new List<MeshModel>(scene.Terrain.Blocks.Count + scene.Landmarks.Count + 1);
+        var billboards = new List<string>(scene.Terrain.Blocks.Count + scene.Landmarks.Count + 1);
+        var objects = new List<PortableSceneObject>(scene.Terrain.Blocks.Count + scene.Landmarks.Count + 512);
         for (int chunk = 0; chunk < scene.Terrain.Blocks.Count; chunk++)
         {
             meshModels.Add(new MeshModel { Blocks = [scene.Terrain.Blocks[chunk]] });
+            billboards.Add("none");
             objects.Add(new PortableSceneObject(
                 WorldMapScene.TerrainObject(chunk).ToString(System.Globalization.CultureInfo.InvariantCulture),
                 meshModels.Count - 1,
@@ -313,6 +315,7 @@ public static class PortableFieldDiscDocument
         foreach (var landmark in scene.Landmarks)
         {
             meshModels.Add(new MeshModel { Blocks = [landmark.Block] });
+            billboards.Add("none");
             var lp = landmark.Source;
             const float toRad = MathF.Tau / 4096f;
             objects.Add(new PortableSceneObject(
@@ -323,11 +326,42 @@ public static class PortableFieldDiscDocument
                 Vector3.One,
                 Visible: true));
         }
-        objects.Add(new PortableSceneObject("player", -1, Vector3.Zero, Vector3.Zero, Vector3.One, Visible: true));
-        var models = BuildModels(meshModels, null);
-        var textures = new Dictionary<string, RasterImage>(scene.Pictures.Pictures.Count, StringComparer.Ordinal);
+        var textures = new Dictionary<string, RasterImage>(scene.Pictures.Pictures.Count + 1, StringComparer.Ordinal);
         foreach (var (name, img) in scene.Pictures.Pictures)
             textures[name] = ToRaster(img);
+        try
+        {
+            var treeImg = scene.Vram.DecodePage(WorldMapTrees.Page, (0x1f0 << 6) | (0xf0 >> 4), 0, 0x40, 32, 48);
+            textures["wm-tree"] = ToRaster(treeImg);
+            var treeGroup = new MeshGroup { Texture = "wm-tree", Cull = "none", Unshaded = true };
+            // PS1 WorldMapTrees corners: (-0x18,-0x48,0)..(0x18,0,0) -> (-0.375, 1.125, 0)..(0.375, 0, 0) in Y-up world units.
+            double[] verts = [-0.375, 1.125, 0, 0.375, 1.125, 0, -0.375, 0, 0, 0.375, 1.125, 0, 0.375, 0, 0, -0.375, 0, 0];
+            double[] uvs = [0, 0, 1, 0, 0, 1, 1, 0, 1, 1, 0, 1];
+            treeGroup.Vertices.AddRange(verts);
+            treeGroup.Uv.AddRange(uvs);
+            for (int v = 0; v < 6; v++) treeGroup.Colors.AddRange([1, 1, 1, 1]);
+            int treeModelIndex = meshModels.Count;
+            meshModels.Add(new MeshModel { Blocks = [new MeshBlock { Groups = [treeGroup] }] });
+            billboards.Add("full");
+            var trees = new WorldMapTrees(scene.Map);
+            int treeIdx = 0;
+            for (int chunk = 0; chunk < 256; chunk++)
+            {
+                foreach (var t in trees.Chunk(chunk))
+                {
+                    objects.Add(new PortableSceneObject(
+                        $"tree_{treeIdx++}",
+                        treeModelIndex,
+                        new Vector3((ushort)t.X / 64f, -t.Y / 64f, -(ushort)t.Z / 64f),
+                        Vector3.Zero,
+                        Vector3.One,
+                        Visible: true));
+                }
+            }
+        }
+        catch { }
+        objects.Add(new PortableSceneObject("player", -1, Vector3.Zero, Vector3.Zero, Vector3.One, Visible: true));
+        var models = BuildModels(meshModels, billboards);
         var bgLayers = new List<PortableBackgroundLayerSpec>
         {
             new()
