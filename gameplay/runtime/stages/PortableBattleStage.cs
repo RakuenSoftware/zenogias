@@ -107,6 +107,7 @@ public sealed partial class PortableBattleStage : IDisposable
             Ps1GteColourSteps.Limit));
 
         InitBattleDialogue(disc, windowOverlay ?? _mount.EffectsOverlay, field, formation);
+        InitBattleHudExtras(disc);
 
         Span<int> partyIds = stackalloc int[3];
         for (int i = 0; i < 3; i++) { int id = world.PartyIdentity(i); partyIds[i] = id is >= 0 and < 11 ? id : -1; }
@@ -178,6 +179,7 @@ public sealed partial class PortableBattleStage : IDisposable
         if (_disposed || Finished) return;
         _pressedPad = padWord & ~_heldPad;
         _heldPad = padWord;
+        if (StepVictoryResults()) return;
         if (Encounter.AdvanceEvent())
         {
             Playback.Frame();
@@ -188,6 +190,11 @@ public sealed partial class PortableBattleStage : IDisposable
             var fin = Encounter.State;
             if (fin.Queue.Requested == fin.Queue.Completed && !fin.Queue.Playback.AwaitingPlayback)
             {
+                if (fin.Phase == BattlePhase.Victory && !fin.Rewards.SilentResult)
+                {
+                    BeginVictoryResults();
+                    return;
+                }
                 if (fin.Phase == BattlePhase.Victory)
                 {
                     Encounter.PrepareResults();
@@ -218,6 +225,11 @@ public sealed partial class PortableBattleStage : IDisposable
         if (st.Cycle.Stage == TurnStage.Finished && queueDone
             && st.Phase is BattlePhase.Victory or BattlePhase.Defeat or BattlePhase.Escaped)
         {
+            if (st.Phase == BattlePhase.Victory && !st.Rewards.SilentResult)
+            {
+                BeginVictoryResults();
+                return;
+            }
             if (st.Phase == BattlePhase.Victory)
             {
                 Encounter.PrepareResults();
@@ -337,6 +349,7 @@ public sealed partial class PortableBattleStage : IDisposable
             }
             var slot = Encounter.State[i];
             bool activeTurn = Encounter.State.Cycle.Slot == i && Encounter.PlayerCanAct;
+            bool ringOpen = activeTurn && Encounter.State.Selection.Stage == BattleSelectionStage.Idle;
             members[count++] = new BattleHudMember(
                 Filled: true,
                 Character: cid,
@@ -349,8 +362,8 @@ public sealed partial class PortableBattleStage : IDisposable
                 MaxFuel: rec.Gear.MaxFuel,
                 Readiness: slot.Filled ? slot.Readiness : 0,
                 SavedReadiness: slot.Filled ? slot.ReadinessSaved : 0,
-                State: activeTurn ? 1 : 0,
-                Commanding: activeTurn);
+                State: ringOpen ? 1 : 0,
+                Commanding: ringOpen);
         }
         if (_hudWritesOverflow) _hudPresenter.Invalidate();
         else foreach (var (x, y, w, h) in _hudWrites) _hudPresenter.Invalidate(x, y, w, h);
@@ -359,7 +372,7 @@ public sealed partial class PortableBattleStage : IDisposable
         var state = Encounter.State;
         BattleCommandArea? area = null;
         int slotTurn = state.Cycle.Slot;
-        if ((uint)slotTurn < (uint)count && members[slotTurn].State != 0)
+        if ((uint)slotTurn < (uint)count && members[slotTurn].Commanding)
         {
             var actor = state[slotTurn];
             var controls = state.Controls;
@@ -372,6 +385,7 @@ public sealed partial class PortableBattleStage : IDisposable
         else _hudPage = -1;
         _hud.Command(area);
         int hudMode = state.Script is { CombatActive: false } ? 0 : 1;
+        SyncHudSubsystems(state, hudMode);
         if (hudMode != 0) { _hud.Tick(); _hud.Tick(); }
         var ot = _hud.Draw(members[..count], mode: hudMode, hidden: false);
         _hudPackets.Clear();
