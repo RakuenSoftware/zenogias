@@ -349,7 +349,7 @@ public static class MenuStatBlock
     }
 
     /// <summary>801d84b4: a value's bar width, value*100/max*64/100.</summary>
-    private static int Width(int value, int max) => value * 100 / max * 64 / 100;
+    private static int Width(int value, int max) => max <= 0 ? 0 : value * 100 / max * 64 / 100;
 
     /// <summary>SetShadeTex(off) with a colour (801d83ac).</summary>
     private static MenuPacket Shade(MenuPacket packet, uint colour)
