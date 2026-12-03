@@ -25,6 +25,8 @@ internal static class RouteNavigation
     private static NavigationPortal? _navPortal;
     /// <summary>The next steps of the path climb a steep triangle: the player jumps.</summary>
     internal static bool NavJump;
+    /// <summary>The triangles the path steps on next are steep: the player crosses them with the jump held.</summary>
+    internal static bool NavSteep;
     internal static bool NavWait { get; private set; }
     private static Xeno.Disc.FieldWalkmesh? _navMesh;
     private static Dictionary<int, List<int>> _navCross = new();
@@ -42,7 +44,7 @@ internal static class RouteNavigation
     internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
         int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
-        NavNote = "no walkmesh"; NavPathTriangles = -1; NavJump = NavWait = false; _navPortal = null; resolvedQuad = null;
+        NavNote = "no walkmesh"; NavPathTriangles = -1; NavJump = NavWait = false; NavSteep = false; _navPortal = null; resolvedQuad = null;
         (double X, double Z)? Wait(string reason) { NavWait = true; NavNote += " " + reason; return null; }
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return Wait("no navigation surface");
@@ -299,6 +301,8 @@ internal static class RouteNavigation
             return true;
         }
         bool recoverPortals = false;
+        // The first pass plans the walkable route; a slope is only taken when the walkable one is not there.
+        bool allowSteep = false;
         int Climb(int from, int to)
         {
             if (from >> 16 == to >> 16)
@@ -313,7 +317,7 @@ internal static class RouteNavigation
                 // keeps the body from ever standing still that long. The driver's own live walk refuses a slope for
                 // the same reason ("80082620 pushes the body back"), so a plan over one is not a plan the body can
                 // keep: the planner walks the ordinary surface instead.
-                if ((Word(to) & 0x400000) != 0) return -1;
+                if (!allowSteep && (Word(to) & 0x400000) != 0) return -1;
                 if (Crossing(from, fx, fz, end, feet)) return 0;
                 // The last pass: the live walk (native step with its wall slide, frame by frame) carries the body across.
                 if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
@@ -342,7 +346,7 @@ internal static class RouteNavigation
         }
         var cost = new Dictionary<int, double> { [start] = 0 }; var from = new Dictionary<int, int>(); var open = new PriorityQueue<int, double>();
         int reached = -1;
-        for (int pass = 0; pass < 3; pass++)
+        for (int pass = 0; pass < 4; pass++)
         {
             open.Enqueue(start, 0);
             while (open.TryDequeue(out int node, out _))
@@ -370,10 +374,11 @@ internal static class RouteNavigation
             if (reached >= 0 || quadGoals != null && RouteFieldTrigger.ReachableFallback(quadGoals, cost) >= 0) break;
             // Preserve a route already admitted by the direct graph. Shared portals repair a disconnected goal;
             // they must not replace a known route with a shorter boundary-sensitive turn.
-            if (pass == 0) recoverPortals = true;
+            if (pass == 0) allowSteep = true;
+            if (pass == 1) recoverPortals = true;
             // Then the live walk admits what the one-chord probes refuse (stairs, ramps, walls the walk slides along).
-            if (pass == 1) walkEdges = true;
-            if (pass < 2) { cost.Clear(); cost[start] = 0; from.Clear(); open.Clear(); portalEdges.Clear(); }
+            if (pass == 2) walkEdges = true;
+            if (pass < 3) { cost.Clear(); cost[start] = 0; from.Clear(); open.Clear(); portalEdges.Clear(); }
         }
         NavNote += $" classes={classes} f0={body.Flags0:x} f4={body.Flags4:x}{(walkEdges ? " walk-pass" : "")} searched={cost.Count} reached={(reached < 0 ? "-" : $"{reached >> 16}:{reached & 0xffff}")}";
         if (quadGoals != null)
@@ -417,6 +422,10 @@ internal static class RouteNavigation
             }
             first++;
         }
+        // The triangles the path steps on next decide the input: a steep one is crossed with the jump held,
+        // because the airborne walk does not test the slope height (8007c694 against 8007bef4) and the jump
+        // carries the body over the wall the grounded walk refuses.
+        NavSteep = (Word(path[first]) & 0x400000) != 0 || (first + 1 < path.Count && (Word(path[first + 1]) & 0x400000) != 0);
         start = path[first]; layer = start >> 16;
         for (int k = first; k + 1 < path.Count && points.Count < 12; k++)
         {

@@ -880,8 +880,16 @@ public partial class PortableRouteVerifier : Node
                 if (plan.Goal is { } goal) { qx = goal.X; qz = goal.Z; }
                 int wx = plan.Point is { } point ? (int)point.X : qx;
                 int wz = plan.Point is { } spot ? (int)spot.Z : qz;
+                // The triangles the plan steps on next decide the jump: a steep one is crossed with the jump
+                // held, because the airborne walk does not test the slope height (8007c694 against 8007bef4)
+                // and the jump carries the body over the wall the grounded walk refuses. The button is pressed
+                // again and again, so every jump is a fresh press edge, the way a player who runs into a slope
+                // presses it again.
+                bool qPlanSteep = RouteNavigation.NavSteep;
                 bool qJump = RouteNavigation.NavJump || StuckMashJump(px, pz)
-                    || (qSteep ? (_stepTicks % 12) < 4 : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
+                    || (qPlanSteep ? (_stepTicks % 8) < 4
+                        : qSteep ? (_stepTicks % 12) < 4
+                        : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
                 if ((++_navTrace % 30) == 0)
                     GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) goal={(plan.Goal is { } g2 ? $"({g2.X},{g2.Z})" : "-")} jump={qJump} at=({px},{pz}) note={RouteNavigation.NavNote}");
                 // The recording driver's steering: the direction button whose walk the field's walk surface admits, so a
@@ -896,7 +904,7 @@ public partial class PortableRouteVerifier : Node
                     pad = FieldSteerPad(field, wx - px, wz - pz, qJump, qSteep ? int.MinValue : px, pz, run: !qSteep);
                 else
                 {
-                    if (!qSteep) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
+                    if (!qSteep && !qPlanSteep) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
                     if (qJump) pad |= 0x0080; // Square (jump)
                 }
                 // A steep triangle does not answer a grounded pad (80082620 slides the body down it and stands it):
