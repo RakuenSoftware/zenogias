@@ -25,6 +25,11 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     public const int FieldHz = 30;
     public const int VblankHz = 60;
 
+    /// <summary>The vertical blanks one field frame lasts (800b217c's d6 word): 2 + mode blanks, so a field runs at
+    /// 30, 20 or 15 frames a second, as the recording runtime paced it (8007554c reads the count at the frame's start
+    /// and waits until it reaches s1 + 2 + [800b217c]).</summary>
+    public int FrameVblanks => Math.Max(1, 2 + DialogueTransitionMode);
+
     private readonly IGameHost _host;
     private readonly PortableStageMount _mount;
     private readonly XenoDisc _disc;
@@ -221,7 +226,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         if (_disposed || Paused) return;
         State.Input.Poll(padWord);
         _vblanks++;
-        if ((_vblanks & 1) != 0) return;
+        if (_vblanks % FrameVblanks != 0) return;
         if (_movies is { Running: true })
         {
             switch (_movies.FieldWork)
