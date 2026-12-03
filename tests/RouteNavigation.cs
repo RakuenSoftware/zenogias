@@ -124,7 +124,7 @@ internal static class RouteNavigation
         var surface = interpreter.WalkSurface ?? new Xeno.Field.FieldWalkSurface(mesh, host.Ratan2);
         var crossingBody = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags, Flags4 = body.Flags4 };
         bool ground = (walkFlags & 0x41800) == 0 && host.Actor(controlled).Carrier == 0xff;
-        bool Crossing(int from, double fx, double fz, (double X, double Z) to, int? feet = null)
+        bool Crossing(int from, double fx, double fz, (double X, double Z) to, int? feet = null, bool? grounded = null)
         {
             int l = from >> 16, sx = (int)(fx * 65536), sz = (int)(fz * 65536);
             crossingBody.Layer = l; crossingBody.Triangles[l] = (short)from;
@@ -132,7 +132,7 @@ internal static class RouteNavigation
             crossingBody.Position = new(sx, y << 16, sz);
             var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
             int direction = step.X != 0 || step.Z != 0 ? -(short)host.Ratan2(step.Z, step.X) & 0xfff : host.Actor(controlled).Direction106 & 0xfff;
-            return surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0;
+            return surface.CheckStep(crossingBody, step, direction, grounded ?? ground, host.PartyActorsSuspended) == 0;
         }
         (double X, double Z)? AlignOrWait()
         {
@@ -301,6 +301,7 @@ internal static class RouteNavigation
             return true;
         }
         bool recoverPortals = false;
+
         // The first pass plans the walkable route; a slope is only taken when the walkable one is not there.
         bool allowSteep = false;
         int Climb(int from, int to)
@@ -317,8 +318,15 @@ internal static class RouteNavigation
                 // keeps the body from ever standing still that long. The driver's own live walk refuses a slope for
                 // the same reason ("80082620 pushes the body back"), so a plan over one is not a plan the body can
                 // keep: the planner walks the ordinary surface instead.
-                if (!allowSteep && (Word(to) & 0x400000) != 0) return -1;
-                if (Crossing(from, fx, fz, end, feet)) return 0;
+                bool steepTarget = (Word(to) & 0x400000) != 0;
+                if (!allowSteep && steepTarget) return -1;
+                // A steep triangle is crossed in the air. The grounded crossing (8007bef4) refuses a step whose
+                // surface at the target lies above the feet, the airborne crossing (8007c694) does not test the
+                // slope height, and the retail crosses such a triangle with the jump held (the harness does the
+                // same: NavSteep holds the jump for the step). The plan therefore asks for the airborne crossing
+                // whenever the step lands on a steep triangle, so it does not depend on the body happening to be
+                // airborne already.
+                if (Crossing(from, fx, fz, end, feet, steepTarget ? false : null)) return 0;
                 // The last pass: the live walk (native step with its wall slide, frame by frame) carries the body across.
                 if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
                 // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
@@ -426,6 +434,9 @@ internal static class RouteNavigation
         // because the airborne walk does not test the slope height (8007c694 against 8007bef4) and the jump
         // carries the body over the wall the grounded walk refuses.
         NavSteep = (Word(path[first]) & 0x400000) != 0 || (first + 1 < path.Count && (Word(path[first + 1]) & 0x400000) != 0);
+        // The step onto the steep triangle is taken in the air (the jump is held for it), so the aim is chosen with the
+        // airborne crossing as well: the grounded walk would refuse the same step and report no line at all.
+        bool planAir = NavSteep;
         start = path[first]; layer = start >> 16;
         for (int k = first; k + 1 < path.Count && points.Count < 12; k++)
         {
@@ -459,11 +470,11 @@ internal static class RouteNavigation
             int t = start, previous = -1;
             if (!Inside(t, fx, fz))
             {
-                if (!Crossing(start, x, z, (fx, fz), me.Y >> 16)) return false;
+                if (!Crossing(start, x, z, (fx, fz), me.Y >> 16, planAir ? false : null)) return false;
                 t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n;
                 if (t < 0) return false;
             }
-            if (!Crossing(t, fx, fz, to, fx == x && fz == z ? me.Y >> 16 : null)) return false;
+            if (!Crossing(t, fx, fz, to, fx == x && fz == z ? me.Y >> 16 : null, planAir ? false : null)) return false;
             for (int steps = 0; steps < 256; steps++)
             {
                 if (Inside(t, to.X, to.Z)) return true;
@@ -608,21 +619,27 @@ internal static class RouteNavigation
             if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
             var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
                 Position = position, Velocity = step, WalkHeight = words.WalkHeight, Material = words.Material, Triangles = (short[])words.Triangles.Clone() };
-            if (surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended) != 0)
+            // 8007b814 (in the air) and 8007bac0 (on the ground) are two crossings: the airborne one has no steep test,
+            // so a jumping body may take the slope the grounded walk refuses. The body's own state picks the one
+            // (80084a40 and the flags at +0: 0x800 jumping, 0x1000 falling, 0x40000 held).
+            bool grounded = (flags & 0x41800) == 0 && words.Carrier == 0xff;
+            if (surface.CheckStep(body, step, heading, grounded, host.PartyActorsSuspended) != 0)
             {
                 if (!allowSliding) return false;
                 var edge = default(Xeno.Field.FieldWalkSurface.Edge);
                 var requested = step;
-                if (surface.Step(body, ref step, heading, true, host.PartyActorsSuspended, ref edge) != 0 ||
+                if (surface.Step(body, ref step, heading, grounded, host.PartyActorsSuspended, ref edge) != 0 ||
                     (step.X == 0 && step.Z == 0) || (double)step.X * requested.X + (double)step.Z * requested.Z <= 0) return false;
             }
             // Geometry-query outputs only: commit neither flags nor walk height to the actor.
             body.Velocity = resolved = step;
             if (surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _) != 0) return false;
             next = layer << 16 | (ushort)triangle;
-            uint material = surface.MaterialOf(layer, triangle);
-            // 80082620 adds a down-slope motion and sets the stand bit: a grounded pad does not control a steep surface.
-            return !stable || host.PartyActorsSuspended || (entity.Flags4 & (1u << (layer + 3))) != 0 || (material & 0x400000) == 0;
+            // A slope is not refused here. The grounded crossing already refuses the step onto a slope whose
+            // surface lies above the feet (8007bef4). 80082620 adds the down-slope motion to the step and
+            // stands the actor (+0x104 | 0x8000), so on a slope the pad does not steer the body: the direction
+            // is only a request, and what the body may take is decided by the crossing test.
+            return !stable || host.PartyActorsSuspended || (entity.Flags4 & (1u << (layer + 3))) != 0;
         }
         // Per-direction admission detail for the portal WAIT note: stride, pre-slide check, slide result and landing.
         string DiagnoseStep(string button)

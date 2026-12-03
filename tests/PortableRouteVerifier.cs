@@ -605,7 +605,7 @@ public partial class PortableRouteVerifier : Node
         var entity = field.Interpreter.Entities[playerIdx];
         for (int si = 0; si < entity.Slots.Length; si++)
             if (!entity.Slots[si].IsFree) { slot = $" slot={entity.Slots[si].Script}@0x{entity.Slots[si].Pc:x4}/p{entity.Slots[si].Priority}"; break; }
-        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} act={ActiveSlots(field)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)} f0={entity.Flags0:x8} still={field.Interpreter.StillFrames} fall={a.Fall:x} m40=({a.Motion40.X},{a.Motion40.Z}) lift={a.Lift} grav={a.Gravity} mpos=({a.ModelPosition.X>>16},{a.ModelPosition.Y>>16},{a.ModelPosition.Z>>16})");
+        GD.Print($"TRACE step={_stepIndex} ci={playerIdx} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} act={ActiveSlots(field)} v2={vars.Read(2, false)} v40a={vars.Read(0x40a, false)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)} f0={entity.Flags0:x8} still={field.Interpreter.StillFrames} fall={a.Fall:x} m40=({a.Motion40.X},{a.Motion40.Z}) lift={a.Lift} grav={a.Gravity} mpos=({a.ModelPosition.X>>16},{a.ModelPosition.Y>>16},{a.ModelPosition.Z>>16})");
     }
 
     private void StepField(XenoApp app, PortableFieldStage field)
@@ -886,9 +886,11 @@ public partial class PortableRouteVerifier : Node
                 // again and again, so every jump is a fresh press edge, the way a player who runs into a slope
                 // presses it again.
                 bool qPlanSteep = RouteNavigation.NavSteep;
-                bool qJump = RouteNavigation.NavJump || StuckMashJump(px, pz)
-                    || (qPlanSteep ? (_stepTicks % 8) < 4
-                        : qSteep ? (_stepTicks % 12) < 4
+                // The slope jump (800adb02 past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a steep
+                // triangle may make, and it needs the button HELD: the pressed jump is refused there. So the button
+                // stays down while the body stands on a slope, and the ordinary hop keeps its press edge elsewhere.
+                bool qJump = qSteep || qPlanSteep || RouteNavigation.NavJump || StuckMashJump(px, pz)
+                    || (qSteep ? (_stepTicks % 12) < 4
                         : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
                 if ((++_navTrace % 30) == 0)
                     GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) goal={(plan.Goal is { } g2 ? $"({g2.X},{g2.Z})" : "-")} jump={qJump} at=({px},{pz}) note={RouteNavigation.NavNote}");
