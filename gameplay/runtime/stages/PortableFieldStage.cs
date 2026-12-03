@@ -52,6 +52,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
     private readonly Action<int, FieldBattleReturn?> _onBattle;
     private readonly Action<int> _onMenu;
     private readonly Action<int> _onWorldMap;
+    private readonly Action<BattlingRequest, Action<bool>>? _onBattling;
     private readonly Dictionary<int, string> _actorIds = new();
     private readonly Dictionary<int, FieldActor> _actors = new();
     private readonly Dictionary<int, int> _actorLayers = new();
@@ -87,7 +88,8 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         Action<int, FieldBattleReturn?> onBattle,
         Action<int> onMenu,
         Action<int> onWorldMap,
-        IScreenOverlay? windowOverlay = null)
+        IScreenOverlay? windowOverlay = null,
+        Action<BattlingRequest, Action<bool>>? onBattling = null)
     {
         _host = host;
         _disc = disc;
@@ -97,6 +99,7 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
         _onBattle = onBattle;
         _onMenu = onMenu;
         _onWorldMap = onWorldMap;
+        _onBattling = onBattling;
 
         _mount = host.CreateStageMount($"Field_{fieldId}", inSubViewport: false, replaceExisting: false);
         _screenPicture = new PortableScreenPicture(_mount.EffectsOverlay);
@@ -298,9 +301,21 @@ public sealed partial class PortableFieldStage : UnboundFieldHost, IFieldHost, I
             _interpreter.StoreRecord();
             int nextField = pending.Field & 0x3fff;
             if (nextField == 1024)
-                _onWorldMap(pending.Field);
+                _onWorldMap(1);
             else
                 _onFieldChange(pending.Field, pending.Entry);
+            return;
+        }
+        if (State.Control.Ready == 0)
+        {
+            var resume = State.Menus.Resume;
+            int nextField = resume.Field & 0x3fff;
+            _world.Variables.Write(2, resume.Position);
+            if (nextField == 1024)
+                _onWorldMap(resume.Entry);
+            else
+                _onFieldChange(resume.Field, resume.Position);
+            return;
         }
     }
 

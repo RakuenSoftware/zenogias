@@ -16,6 +16,9 @@ namespace Xeno.Field;
 public sealed class FieldWalkSurface
 {
     public FieldWalkmesh Mesh { get; }
+    /// <summary>Diagnostic seam: the walk reports why a step was refused. Null (the default) costs nothing.</summary>
+    public static Action<string>? Trace;
+
     private readonly Func<int, int, int> _ratan2;
 
     public FieldWalkSurface(FieldWalkmesh mesh, Func<int, int, int> ratan2) { Mesh = mesh; _ratan2 = ratan2; }
@@ -144,12 +147,14 @@ public sealed class FieldWalkSurface
                 uint m = MaterialOf(layer, current) & mask;
                 if (steep) material = m;
                 bool stop = (((body.Flags0 >> 8) & 7) & (m >> 5)) != 0 || ((m & 0x800000) != 0 && layer == 0);
-                if (!steep && (((body.Flags0 >> 9) & 3) & (m >> 3)) != 0) stop = true;
+                string why = stop ? "class" : "";
+                if (!steep && (((body.Flags0 >> 9) & 3) & (m >> 3)) != 0) { stop = true; why = "jumpclass"; }
                 if (!stop && steep && (m & 0x400000) != 0 && !startSteep)
                 {
                     point.Y = (short)walk.Height(current, point.X, point.Z);
-                    if (point.Y < (short)(body.Position.Y >> 16)) stop = true;
+                    if (point.Y < (short)(body.Position.Y >> 16)) { stop = true; why = $"steep(h={point.Y}<feet={(short)(body.Position.Y >> 16)})"; }
                 }
+                Trace?.Invoke($"cross T{current} mat={m:x8} why={why} stop={stop} layer={layer}");
                 if (stop) current = -1;
             }
             if (current == -1) break;
@@ -158,6 +163,7 @@ public sealed class FieldWalkSurface
         if (current == -1 || count == 0x20)
         {
             WallEdge(walk, previous, crossed, ref edge);
+            Trace?.Invoke($"walk blocked layer={layer} from=T{previous} crossed={crossed} edge=({edge.X0},{edge.Y0},{edge.Z0})->({edge.X1},{edge.Y1},{edge.Z1}) count={count} matFrom={MaterialOf(layer, previous):x8} feet={(body.Position.Y >> 16)} point=({ax},{az}) startSteep={startSteep} classes={(body.Flags0 >> 8) & 7}");
             return -1;
         }
         if (height) point.Y = (short)walk.Height(current, point.X, point.Z);
@@ -245,6 +251,7 @@ public sealed class FieldWalkSurface
         }
         slide = ProbeBlocked(body, step, direction, true, suspended, ref edge);
         if (slide) Slide(angle, edge, ref vector);
+        Trace?.Invoke($"ground step dir={direction} slide={slide} vec=({vector.X},{vector.Z}) edge=({edge.X0},{edge.Z0})->({edge.X1},{edge.Z1}) tri=L{body.Layer}:T{body.Triangles[body.Layer]}");
         if (Walk(vector, body, suspended, true, true, ref edge, out var at, out uint material) == -1) return -1;
         int feet = (short)(body.Position.Y >> 16);
         bool aim = at.Y < feet || (material & 0x200000) != 0

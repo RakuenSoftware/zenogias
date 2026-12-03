@@ -261,6 +261,17 @@ public sealed class FieldDialogueWindows
         window.Text.SetHighlight(window.ChoiceCursor + window.ChoiceFirst);
     }
 
+    /// <summary>
+    /// 8009f620: the player control holds the controlled actor while any window record is in use (its closing word
+    /// +0x3f6 is 0; the retail window's m37C). A window showing text without a choice still holds the player: the
+    /// choice word (+0x3ac) is only the window's own input state, not the hold.
+    /// </summary>
+    public bool AnyOpen()
+    {
+        foreach (var window in Windows) if (window.Closing == 0) return true;
+        return false;
+    }
+
     /// <summary>8009f620: some window's +0x364 is 0 (a choice is waiting).</summary>
     public bool AnyChoosing()
     {

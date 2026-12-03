@@ -913,7 +913,7 @@ public sealed partial class FieldInterpreter
             return;
         }
         var actor = Host.Actor(Actor);
-        if (Host.DialogueWindows.AnyChoosing() || Host.PlayerControlHeld)
+        if (Host.DialogueWindows.AnyOpen() || Host.PlayerControlHeld)
         {
             actor.Direction = 0x8000;
             Host.ActorChanged(Actor, ActorChange.Direction);

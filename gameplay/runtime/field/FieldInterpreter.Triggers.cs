@@ -47,6 +47,10 @@ public sealed partial class FieldInterpreter
         Advance(4); Budget++;
     }
 
+    /// <summary>Whether the controlled actor stands inside trigger quad <paramref name="quad"/> (the shared test of
+    /// c9 / cb / 0a / cc, without the height band the cb / cc forms add).</summary>
+    public bool InsideTriggerQuad(int quad) => InsideTrigger(quad, height: false);
+
     /// <summary>The trigger test shared by c9 / cb / 0a / cc (see the type summary).</summary>
     private bool InsideTrigger(int quad, bool height)
     {

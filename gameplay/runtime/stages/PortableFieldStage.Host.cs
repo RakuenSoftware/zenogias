@@ -198,8 +198,41 @@ public sealed partial class PortableFieldStage
         return _walkmesh.Layers[layer].Surface(x, z, out height);
     }
 
-    public new int SurfaceMaterial(int actor) => Actor(actor).Material;
-    public new int SurfaceMaterialIndex(int actor) => Actor(actor).Material;
+    public new void SetSurfaceMaterial(int material, int part, int value)
+    {
+        if ((uint)material < (uint)_walkmesh.Materials.Length)
+            _walkmesh.Materials[material] = MaterialWord(_walkmesh.Materials[material], part, value);
+    }
+
+    public new int SurfaceMaterial(int actor)
+    {
+        int layer = ActorLayer(actor);
+        if ((uint)layer < (uint)_walkmesh.Layers.Length - 1)
+        {
+            int tri = Actor(actor).Triangles[layer & 3];
+            var tris = _walkmesh.Layers[layer].Triangles;
+            if ((uint)tri < (uint)tris.Length)
+            {
+                int mat = tris[tri].Material;
+                if ((uint)mat < (uint)_walkmesh.Materials.Length)
+                    return unchecked((int)_walkmesh.Materials[mat]);
+            }
+        }
+        return Actor(actor).Material;
+    }
+
+    public new int SurfaceMaterialIndex(int actor)
+    {
+        int layer = ActorLayer(actor);
+        if ((uint)layer < (uint)_walkmesh.Layers.Length - 1)
+        {
+            int tri = Actor(actor).Triangles[layer & 3];
+            var tris = _walkmesh.Layers[layer].Triangles;
+            if ((uint)tri < (uint)tris.Length)
+                return tris[tri].Material;
+        }
+        return 0;
+    }
     public new int Ratan2(int a, int b) => _arctangent.Atan2(a, b);
 
     public new int OverlayHalf(int address)
@@ -322,10 +355,11 @@ public sealed partial class PortableFieldStage
     public new (int X, int Y) ActorScreenPoint(int actor, int yOffset)
     {
         if (!Positions.TryGetValue(actor, out var p)) return (160, 112);
-        var world = ToScene(new Fixed3(p.X, p.Y + (yOffset << 16), p.Z));
-        if (_mount.Field.IsBehindCamera(world)) return (160, 112);
-        var screen = _mount.Field.ProjectToScreen(world);
-        return ((int)MathF.Round(screen.X), (int)MathF.Round(screen.Y));
+        var cam = State.Camera;
+        int h = cam.Projection > 0 ? cam.Projection : (cam.Distance > 0 ? cam.Distance : 0x1a0);
+        var view = cam.ViewMatrix(cam.ViewEye, cam.ViewTarget);
+        var model = FieldProjection.ActorMatrix(Actor(actor), p);
+        return FieldProjection.ActorPoint(view, model, yOffset, h);
     }
 
     public new void DialogueTransition(int mode, int ticks)
@@ -519,6 +553,20 @@ public sealed partial class PortableFieldStage
         if (_mount.Field.HasActor(id)) _mount.Field.SetActorPosition(id, ToScene(pos));
     }
 
+    public new (int Camera, int Facing)? PlaceAtEntry(int actor, int entry)
+    {
+        if ((uint)entry >= (uint)_entrances.Count) return null;
+        var row = _entrances[entry];
+        SetActorLayer(actor, row.Layer);
+        PlaceActor(actor, row.X, row.Z);
+        return (row.Camera, row.Facing);
+    }
+
+    public new int SpriteSignal(int actor) => _spriteTasks.TryGetValue(actor, out var task) ? task.Signal : 0;
+    public new void ClearSpriteSignal(int actor) { if (_spriteTasks.TryGetValue(actor, out var task)) task.Signal = 0; }
+    public new int? TravelSignal(int actor) => _spriteTasks.TryGetValue(actor, out var task) ? task.Signal : null;
+    public new void ResetPad() => State.Input.ResetQueue();
+
     public new void SpriteBlend(int actor, int mode)
     {
         base.SpriteBlend(actor, mode);
@@ -571,5 +619,12 @@ public sealed partial class PortableFieldStage
                 break;
             }
         }
+    }
+
+    public override void RequestBattling(int launch, int rule, int playerGear, int opponentGear, int rounds, int level)
+    {
+        if (_onBattling == null) { BattlingResult = 1; return; }
+        var req = new BattlingRequest((BattlingLaunch)launch, (BattlingRule)rule, (byte)playerGear, (byte)opponentGear, (byte)rounds, (byte)level);
+        _onBattling(req, won => BattlingResult = won ? 1 : 0);
     }
 }

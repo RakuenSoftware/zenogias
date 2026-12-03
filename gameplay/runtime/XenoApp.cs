@@ -221,6 +221,13 @@ public sealed class XenoApp : IGameApp
         EnterField(4, 0);
     }
 
+    public void ResumeSavedWorld(XenoWorld world, int fieldWord, int entry = 0)
+    {
+        _world = world;
+        if ((fieldWord & 0x3fff) == 1024) EnterWorldMapFromField(entry > 0 ? entry : 1);
+        else EnterField(fieldWord, entry);
+    }
+
     public void EnterField(int fieldWord, int entry)
     {
         _battleStage?.Dispose(); _battleStage = null;
@@ -237,7 +244,7 @@ public sealed class XenoApp : IGameApp
             onFieldChange: (nextField, nextEntry) => EnterField(nextField, nextEntry),
             onBattle: (formation, dest) => EnterBattle(fieldWord & 0x3fff, formation, dest),
             onMenu: mode => OpenMainMenu(mode),
-            onWorldMap: cfg => EnterWorldMap(cfg),
+            onWorldMap: mode => EnterWorldMapFromField(mode),
             windowOverlay: _fieldWindowOverlay);
     }
 
@@ -289,6 +296,13 @@ public sealed class XenoApp : IGameApp
         }, windowOverlay: _fieldWindowOverlay);
     }
 
+    public void EnterWorldMapFromField(int mode)
+    {
+        _world ??= XenoNewGame.Create(ActiveDisc);
+        int config = WorldMapProgram.Load(ActiveDisc).MapRecord(mode, _world.Variables.Read(0, false));
+        EnterWorldMap(config);
+    }
+
     public void EnterWorldMap(int config)
     {
         _fieldStage?.Dispose(); _fieldStage = null;
@@ -302,17 +316,18 @@ public sealed class XenoApp : IGameApp
             onMenu: req => OpenMainMenu(req));
     }
 
-    public void EnterBattling(in BattlingRequest request, uint seed = 1)
+    public void EnterBattling(in BattlingRequest request, uint seed = 1, Action<bool>? onFinished = null)
     {
         if (_world == null || _discs == null) return;
         _fieldStage?.SetVisible(false);
         if (_fieldStage != null) _fieldStage.Paused = true;
         _battlingStage?.Dispose();
         _host.SetStageLayout(showVideo: false, show2DScreen: false, showNotice: false, showFrame: false, showField: true, showScenePicture: false);
-        _battlingStage = new PortableBattlingStage(_host, ActiveDisc, _sound, request, seed, _ =>
+        _battlingStage = new PortableBattlingStage(_host, ActiveDisc, _sound, request, seed, won =>
         {
             _battlingStage?.Dispose();
             _battlingStage = null;
+            onFinished?.Invoke(won);
             if (_fieldStage != null) { _fieldStage.Paused = false; _fieldStage.SetVisible(true); }
         });
     }
