@@ -567,6 +567,17 @@ public partial class PortableRouteVerifier : Node
     }
 
     /// <summary>Periodic dump of the controlled actor's walk state (--trace=N prints every N frames).</summary>
+    private static string ActiveSlots(PortableFieldStage stage)
+    {
+        var parts = new List<string>();
+        for (int a = 0; a < stage.Interpreter.Entities.Length; a++)
+            for (int b = 0; b < stage.Interpreter.Entities[a].Slots.Length; b++)
+            {
+                if (stage.Interpreter.Entities[a].Slots[b].IsFree) continue;
+                parts.Add(a + ":" + stage.Interpreter.Entities[a].Slots[b].Script.ToString() + "@0x" + stage.Interpreter.Entities[a].Slots[b].Pc.ToString("x4") + "/p" + stage.Interpreter.Entities[a].Slots[b].Priority);
+            }
+        return string.Join(",", parts);
+    }
     private void TraceState(PortableFieldStage field, int playerIdx)
     {
         if (_traceEvery <= 0) return;
@@ -594,7 +605,7 @@ public partial class PortableRouteVerifier : Node
         var entity = field.Interpreter.Entities[playerIdx];
         for (int si = 0; si < entity.Slots.Length; si++)
             if (!entity.Slots[si].IsFree) { slot = $" slot={entity.Slots[si].Script}@0x{entity.Slots[si].Pc:x4}/p{entity.Slots[si].Priority}"; break; }
-        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} e0={SlotOf(0)} e1={SlotOf(1)} e7={SlotOf(7)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)} f0={entity.Flags0:x8} still={field.Interpreter.StillFrames} fall={a.Fall:x} m40=({a.Motion40.X},{a.Motion40.Z})");
+        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} act={ActiveSlots(field)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)} f0={entity.Flags0:x8} still={field.Interpreter.StillFrames} fall={a.Fall:x} m40=({a.Motion40.X},{a.Motion40.Z})");
     }
 
     private void StepField(XenoApp app, PortableFieldStage field)
@@ -638,7 +649,10 @@ public partial class PortableRouteVerifier : Node
             }
             var spSt = CurrentToken().Split(':');
             var dbgW = (spSt.Length >= 3 && int.TryParse(spSt[1], out int dtx) && int.TryParse(spSt[2], out int dtz)) ? WalkmeshNextWaypoint(field, pp.X >> 16, pp.Z >> 16, dtx, dtz) : (0, 0);
-            GD.PushError($"STEP_STALL step={_stepIndex}/{_routeEnd} token={CurrentToken()} field={field.FieldId} pos=({pp.X >> 16},{pp.Y >> 16},{pp.Z >> 16},L{field.ActorLayer(pi)}) navW=({dbgW.Item1},{dbgW.Item2}) layers={field.Walkmesh?.Layers.Length ?? 0}{extra} held={field.PlayerControlHeld} ctrl={field.PlayerControlTicked} dlg={AnyDialogueOpen(field)} prog={app.World?.Variables.Read(0, false)}");
+            // A player the field's script holds (a cutscene, a dialogue window, a script-driven walk) is not a player
+            // stall: the step waits on the script, so it is reported as a script-driven hold.
+            bool scriptDriven = field.PlayerControlHeld || AnyDialogueOpen(field) || !field.PlayerControlTicked;
+            GD.PushError($"{(scriptDriven ? "STEP_SCRIPT_HELD" : "STEP_STALL")} step={_stepIndex}/{_routeEnd} token={CurrentToken()} field={field.FieldId} pos=({pp.X >> 16},{pp.Y >> 16},{pp.Z >> 16},L{field.ActorLayer(pi)}) navW=({dbgW.Item1},{dbgW.Item2}) layers={field.Walkmesh?.Layers.Length ?? 0}{extra} held={field.PlayerControlHeld} ctrl={field.PlayerControlTicked} dlg={AnyDialogueOpen(field)} slots={ActiveSlots(field)} prog={app.World?.Variables.Read(0, false)}");
             int curL = field.ActorLayer(pi), curT = field.Actor(pi).Triangles[Math.Max(0, curL)];
             if (field.Walkmesh != null && (uint)curL < (uint)field.Walkmesh.Layers.Length && (uint)curT < (uint)field.Walkmesh.Layers[curL].Triangles.Length)
             {

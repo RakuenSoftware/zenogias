@@ -307,6 +307,13 @@ internal static class RouteNavigation
                 double fx = from == actorStart ? x : (int)a.X, fz = from == actorStart ? z : (int)a.Z;
                 int? feet = from == actorStart ? me.Y >> 16 : null;
                 var end = ((double)(int)b.X, (double)(int)b.Z);
+                // A steep surface (material bit 0x400000) is not walkable: 80082620 adds the slope's own slide to the
+                // body's motion and stands it, so the grounded pad does not control it and the body slides back down.
+                // The retail way up a slope is the slope jump (StillFrames past 0x20 with the jump held), and the slide
+                // keeps the body from ever standing still that long. The driver's own live walk refuses a slope for
+                // the same reason ("80082620 pushes the body back"), so a plan over one is not a plan the body can
+                // keep: the planner walks the ordinary surface instead.
+                if ((Word(to) & 0x400000) != 0) return -1;
                 if (Crossing(from, fx, fz, end, feet)) return 0;
                 // The last pass: the live walk (native step with its wall slide, frame by frame) carries the body across.
                 if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
