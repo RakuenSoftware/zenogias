@@ -594,7 +594,7 @@ public partial class PortableRouteVerifier : Node
         var entity = field.Interpreter.Entities[playerIdx];
         for (int si = 0; si < entity.Slots.Length; si++)
             if (!entity.Slots[si].IsFree) { slot = $" slot={entity.Slots[si].Script}@0x{entity.Slots[si].Pc:x4}/p{entity.Slots[si].Priority}"; break; }
-        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} e0={SlotOf(0)} e1={SlotOf(1)} e7={SlotOf(7)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)}");
+        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} e0={SlotOf(0)} e1={SlotOf(1)} e7={SlotOf(7)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)} f0={entity.Flags0:x8} still={field.Interpreter.StillFrames} fall={a.Fall:x} m40=({a.Motion40.X},{a.Motion40.Z})");
     }
 
     private void StepField(XenoApp app, PortableFieldStage field)
@@ -866,10 +866,36 @@ public partial class PortableRouteVerifier : Node
                 if (plan.Goal is { } goal) { qx = goal.X; qz = goal.Z; }
                 int wx = plan.Point is { } point ? (int)point.X : qx;
                 int wz = plan.Point is { } spot ? (int)spot.Z : qz;
-                bool qJump = RouteNavigation.NavJump || (qSteep ? (_stepTicks % 12) < 4 : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
+                bool qJump = RouteNavigation.NavJump || StuckMashJump(px, pz)
+                    || (qSteep ? (_stepTicks % 12) < 4 : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
                 if ((++_navTrace % 30) == 0)
                     GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) goal={(plan.Goal is { } g2 ? $"({g2.X},{g2.Z})" : "-")} jump={qJump} at=({px},{pz}) note={RouteNavigation.NavNote}");
-                int pad = FieldSteerPad(field, wx - px, wz - pz, qJump, qSteep ? int.MinValue : px, pz);
+                // The recording driver's steering: the direction button whose walk the field's walk surface admits, so a
+                // blocked aim does not grind the body into a wall or an impassable slope. A WAIT (a portal crossing whose
+                // stride the runtime cannot predict) must not freeze the body: the recording driver played its recorded
+                // input there, and the verifier steers straight on instead.
+                var ways = RouteNavigation.CameraWays(field);
+                string? steer = RouteNavigation.NavigationDirection(field.Walkmesh, field, field.Interpreter,
+                    field.ActorPosition(playerIdx), ways, wx - px, wz - pz, _noProgressTicks);
+                int pad = steer != null && !RouteNavigation.NavWait ? RouteNavigation.PadMask(steer) : 0;
+                if (pad == 0)
+                    pad = FieldSteerPad(field, wx - px, wz - pz, qJump, qSteep ? int.MinValue : px, pz, run: !qSteep);
+                else
+                {
+                    if (!qSteep) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
+                    if (qJump) pad |= 0x0080; // Square (jump)
+                }
+                // A steep triangle does not answer a grounded pad (80082620 slides the body down it and stands it):
+                // retail climbs such a slope by holding the jump button until its own jump fires (StillFrames past
+                // 0x20 with the button held), and the direction applies while the body is in the air.
+                if (qSteep) pad |= 0x0080;
+                // The jump is the only control a steep triangle answers: watch its bits (8009f6a8).
+                uint jumpFlags = field.Interpreter.Entities[playerIdx].Flags0 & 0x1800;
+                if (jumpFlags != _lastJumpFlags)
+                {
+                    GD.Print($"JUMP step={_stepIndex} flags={jumpFlags:x4} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} still={field.Interpreter.StillFrames} pad=0x{pad:x4}");
+                    _lastJumpFlags = jumpFlags;
+                }
                 Process(field, pad);
                 return;
             }
@@ -957,7 +983,7 @@ public partial class PortableRouteVerifier : Node
                     double nz = steerDz / len * 64.0 + Math.Sin(pr) * 48.0;
                     steerDx = (int)Math.Round(nx); steerDz = (int)Math.Round(nz);
                 }
-                int pad = FieldSteerPad(field, steerDx, steerDz, wantJump, (steep || (!_navMode && _noProgressTicks < 60)) ? int.MinValue : px, pz, run: true);
+                int pad = FieldSteerPad(field, steerDx, steerDz, wantJump, (steep || (!_navMode && _noProgressTicks < 60)) ? int.MinValue : px, pz, run: !steep);
                 Process(field, pad);
                 return;
             }
@@ -1261,6 +1287,20 @@ public partial class PortableRouteVerifier : Node
 
     private static readonly int[] DetourBiases = [0, 0x300, -0x300, 0x500, -0x500, 0x700, -0x700, 0x800];
 
+    private int _navAnchorX = int.MinValue, _navAnchorZ, _navMashFrames;
+
+    /// <summary>
+    /// The recording driver's stuck mash (its heading step): a player who walks into a slope presses jump again.
+    /// The jump button is held on every other frame while the body stands still; on a steep triangle retail's own
+    /// jump needs the body to have stood still for 0x20 frames, and off one the button's press edge fires at once.
+    /// </summary>
+    private bool StuckMashJump(int px, int pz)
+    {
+        if (_navAnchorX == int.MinValue) { _navAnchorX = px; _navAnchorZ = pz; _navMashFrames = 0; return false; }
+        if (++_navMashFrames % 12 == 1) { _navAnchorX = px; _navAnchorZ = pz; }
+        bool stuck = Math.Abs(px - _navAnchorX) + Math.Abs(pz - _navAnchorZ) < 8;
+        return stuck && ((_navMashFrames / 2) & 1) == 0;
+    }
     private int UpdateStuckBias(int px, int pz)
     {
         if (_lastPx == int.MinValue) { _lastPx = px; _lastPz = pz; return 0; }
@@ -1298,6 +1338,7 @@ public partial class PortableRouteVerifier : Node
     /// has to jump for it. The plan is refreshed every six driver ticks, the recording driver's cadence.</summary>
     private int _planTick = int.MinValue;
     private int _navTrace;
+    private uint _lastJumpFlags;
     private (int X, int Z, int Quad) _planKey = (int.MinValue, int.MinValue, int.MinValue);
     private (double X, double Z)? _planPoint;
     private RouteFieldTrigger.Goal? _planGoal;
