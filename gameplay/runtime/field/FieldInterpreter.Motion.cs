@@ -19,8 +19,9 @@ public sealed partial class FieldInterpreter
     /// (jumping, +0 &amp; 0x800), held by a script (+0 &amp; 0x1000) or the player (+0 &amp; 0x4000 isPlayerControlled) takes the
     /// airborne push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
     /// slides it down its normal (+0x50..+0x58): the fall speed +0xf0 grows by the model's gravity up to 12 (24 on a
-    /// slope) units, the model's lift is half of it, and the slide (the down-slope direction * (fall &gt;&gt; 17)) is
-    /// added (a slope also stands the actor, +0x104 | 0x8000); then, standing on no actor (+0x74 = 0xff, the controlled actor's step 80084158
+    /// slope) units, the model's lift is half of it, and the slide (the down-slope direction, a 1.12 normal, times the
+    /// fall speed's integer part over two, times sixteen for the 16.16 motion words) is added (a slope also stands the
+    /// actor, +0x104 | 0x8000); then, standing on no actor (+0x74 = 0xff, the controlled actor's step 80084158
     /// sets it), a slip slides it again and the grounded push (0x8000) is added. An actor standing on a turning model
     /// surface turns with it (<see cref="CarrierTurn"/>).
     /// </summary>
@@ -47,7 +48,7 @@ public sealed partial class FieldInterpreter
                 int x = unchecked(-(normal.X * normal.Y)) >> 15, z = unchecked(-(normal.Z * normal.Y)) >> 15;
                 Xeno.Battling.BattlingMath.Normalize(x == 0 ? 1 : x, 1, z == 0 ? 1 : z, out var unit);   // 80048d7c
                 int fall = actor.Fall >> 17;
-                slideX = unchecked((unit.X == 0 ? 1 : unit.X) * fall); slideZ = unchecked((unit.Z == 0 ? 1 : unit.Z) * fall);
+                slideX = unchecked((unit.X == 0 ? 1 : unit.X) * fall) << 4; slideZ = unchecked((unit.Z == 0 ? 1 : unit.Z) * fall) << 4;
                 int limit = (material & 0x400000) != 0 ? 0x18 : 0xc;
                 actor.Fall = (actor.Fall >> 16) < limit ? unchecked(actor.Fall + actor.Gravity) : limit << 16;
                 actor.Lift = actor.Fall >> 1;                                                      // model +0x10
