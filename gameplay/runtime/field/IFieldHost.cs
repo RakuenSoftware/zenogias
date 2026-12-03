@@ -749,7 +749,7 @@ public class UnboundFieldHost : IFieldHost
     public readonly System.Collections.Generic.Dictionary<int, int> WalkHeights = new();
     public virtual int ActorWalkHeight(int actor) => WalkHeights.TryGetValue(actor, out int height) ? height : ActorPosition(actor).Y >> 16;
     public FieldScreen Screen { get; } = new();
-    public FieldControl Control { get; } = new();
+    public virtual FieldControl Control { get; } = new();
     /// <summary>The kernel generator's seed (8005a1fc).</summary>
     public Xeno.Battling.BattlingRandom Random;
     public virtual int KernelRandom() => Random.Next();

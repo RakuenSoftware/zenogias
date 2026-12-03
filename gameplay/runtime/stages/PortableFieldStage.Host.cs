@@ -138,7 +138,7 @@ public sealed partial class PortableFieldStage
     public new bool FieldRunning => State.Control.Running != 0;
     public new bool FieldLoopRunning => _fieldLoopRunning;
     public new int CurrentField => FieldId;
-    public new FieldControl Control => State.Control;
+    public override FieldControl Control => State.Control;
     public new FieldCamera Camera => State.Camera;
     public new FieldScreen Screen => State.Screen;
     public new FieldPictures Pictures => State.Pictures;
@@ -362,9 +362,14 @@ public sealed partial class PortableFieldStage
         return FieldProjection.ActorPoint(view, model, yOffset, h);
     }
 
+    /// <summary>800b217c: the field's frame-rate word (d6), 0 at field init. It paces the field loop: a field frame
+    /// lasts 2 + mode vertical blanks (30, 20 or 15 field frames a second).</summary>
+    public int DialogueTransitionMode { get; private set; }
+
     public new void DialogueTransition(int mode, int ticks)
     {
-        TransitionTicks = ticks;
+        DialogueTransitionMode = mode;
+        if (ticks >= 0) TransitionTicks = ticks;
     }
 
     public new void UploadPortrait(int slot, int portrait, int file, int second)
