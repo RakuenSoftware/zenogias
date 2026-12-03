@@ -19,6 +19,12 @@
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
     <Compile Include="tests/PortableRuntimeContracts.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/PortableRouteVerifier.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteBattlePlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteFoot*.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteTargetNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteFieldInteraction.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/GearPlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="gameplay/Xeno.Gameplay.csproj" />
     <Using Include="System.Collections.Generic" />
   </ItemGroup>

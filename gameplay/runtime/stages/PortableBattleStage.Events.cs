@@ -189,11 +189,7 @@ public sealed partial class PortableBattleStage
         public void Sound(bool resident, int sound, int volume, int pan) { }
         public void SoundVolume(bool resident, int sound, int volume) { }
 
-        public bool Mount()
-        {
-            stage.Encounter.Mount(stage.Playback);
-            return true;
-        }
+        public bool Mount() => stage.Encounter.Mount(stage.Playback);
 
         public void SpriteAnimation(int participant, int animation) { }
         public void SpriteAnimationRestart(int participant) { }

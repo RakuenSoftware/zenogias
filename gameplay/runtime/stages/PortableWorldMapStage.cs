@@ -266,8 +266,15 @@ public sealed class PortableWorldMapStage : IDisposable
             task.Travel = new byte[BattleEffectTask.TravelSize];
             task.VmWord |= 1u;
             vm.StartAnimation(task, 0);
-            vm.Direction(task, 0);
-            vm.Tick(task);
+            int camYaw = _encounters.Camera?.Yaw ?? 0;
+            int heading = _encounters.Leader?.Heading ?? 0;
+            short rel = (short)((0xc00 - (heading - camYaw)) & 0xfff);
+            vm.Direction(task, rel);
+            for (int t = 0; t < 4 && task.Frame == 0; t++)
+            {
+                vm.Frame();
+                vm.Tick(task);
+            }
             _playerSpriteVm = vm;
             _playerSpriteTask = task;
             _playerPose = 0;
