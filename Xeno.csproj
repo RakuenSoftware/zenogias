@@ -24,6 +24,10 @@
     <Compile Include="tests/RouteFoot*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteTargetNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteFieldInteraction.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteFieldTrigger.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteFieldTalk.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/battlevm/FieldReach.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/GearPlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="gameplay/Xeno.Gameplay.csproj" />
     <Using Include="System.Collections.Generic" />

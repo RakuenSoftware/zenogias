@@ -52,13 +52,15 @@ public partial class PortableRouteVerifier : Node
     private readonly List<string> _probePoints = new();
     private bool _traceWalk;
     private int _walkTraceField = -1;
+    /// <summary>The route file to replay (the recorded disc 1 route by default).</summary>
+    private string _routeFile = "";
     private int _traceEvery;
     private int _traceCount;
     private int _lastPad;
     /// <summary>The controlled actor's field position at the last step frame, printed with each step.</summary>
     private int _stepPlayerX, _stepPlayerZ;
     /// <summary>The controlled actor's last field position in a heading step, and the frames it stood still.</summary>
-    private int _headLastX = int.MinValue, _headLastZ = int.MinValue, _headStuck;
+    private int _headAnchorX = int.MinValue, _headAnchorZ = int.MinValue, _headFrames;
     private bool _done;
     private RouteBattlePlayer _battlePlayer = new(msg => GD.Print("BATTLE_AI: " + msg));
 
@@ -79,6 +81,8 @@ public partial class PortableRouteVerifier : Node
                     _traceEvery = int.Parse(arg["--trace=".Length..]);
                 else if (arg == "--trace-walk")
                     _traceWalk = true;
+                else if (arg.StartsWith("--route-file=", StringComparison.Ordinal))
+                    _routeFile = arg["--route-file=".Length..];
                 else if (arg.StartsWith("--walk-trace-field=", StringComparison.Ordinal))
                     _walkTraceField = int.Parse(arg["--walk-trace-field=".Length..]);
                 else if (arg.StartsWith("--probe=", StringComparison.Ordinal))
@@ -109,7 +113,7 @@ public partial class PortableRouteVerifier : Node
                 GD.Print("WALK: " + m);
             };
 
-            string routePath = ProjectSettings.GlobalizePath("res://tests/routes/disc1.route");
+            string routePath = string.IsNullOrEmpty(_routeFile) ? ProjectSettings.GlobalizePath("res://tests/routes/disc1.route") : ProjectSettings.GlobalizePath(_routeFile);
             string raw = File.ReadAllText(routePath).Replace("\r", "").Replace("\n", "");
             _steps = raw.Split(',', StringSplitOptions.RemoveEmptyEntries);
             _stepIndex = Math.Clamp(routeStart, 0, _steps.Length);
@@ -213,7 +217,7 @@ public partial class PortableRouteVerifier : Node
         GD.Print($"STEP_DONE [{_stepIndex}] {CurrentToken()} ({reason}) ticks={_totalTicks} stepTicks={_stepTicks} at=({_stepPlayerX},{_stepPlayerZ})");
         _stepIndex++;
         _interaction.Reset();
-        _interaction.Reset(); _stepTicks = 0; _rawStepTicks = 0; _stepFrames = 0; _stuckTicks = 0; _detourIdx = 0; _lastPx = int.MinValue; _wmLastX = int.MinValue; _wmLastZ = int.MinValue; _wmStuck = 0; _wmDetour = 0; _talkTicks = 0; _talked = false; _bestDistSq = int.MaxValue; _noProgressTicks = 0; _hopTicks = 0; _headStuck = 0; _headLastX = int.MinValue;
+        _interaction.Reset(); _stepTicks = 0; _rawStepTicks = 0; _stepFrames = 0; _stuckTicks = 0; _detourIdx = 0; _lastPx = int.MinValue; _wmLastX = int.MinValue; _wmLastZ = int.MinValue; _wmStuck = 0; _wmDetour = 0; _talkTicks = 0; _talked = false; _bestDistSq = int.MaxValue; _noProgressTicks = 0; _hopTicks = 0; _headFrames = 0; _headAnchorX = int.MinValue;
         if (_stepIndex >= _routeEnd)
         {
             Finish(null);
@@ -571,7 +575,26 @@ public partial class PortableRouteVerifier : Node
         var a = field.Actor(playerIdx);
         var at = field.ActorPosition(playerIdx);
         int layer = field.ActorLayer(playerIdx);
-        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked}");
+        int matIdx = -1;
+        if (field.Walkmesh != null && (uint)layer < (uint)field.Walkmesh.Layers.Length)
+        {
+            int tri = a.Triangles[layer];
+            if ((uint)tri < (uint)field.Walkmesh.Layers[layer].Triangles.Length) matIdx = field.Walkmesh.Layers[layer].Triangles[tri].Material;
+        }
+        string SlotOf(int actor)
+        {
+            if ((uint)actor >= (uint)field.Interpreter.Entities.Length) return "-";
+            var e = field.Interpreter.Entities[actor];
+            for (int si = 0; si < e.Slots.Length; si++)
+                if (!e.Slots[si].IsFree) return e.Slots[si].Script.ToString() + "@0x" + e.Slots[si].Pc.ToString("x4") + "/p" + e.Slots[si].Priority;
+            return "-";
+        }
+        var vars = field.Interpreter.Variables;
+        string slot = "";
+        var entity = field.Interpreter.Entities[playerIdx];
+        for (int si = 0; si < entity.Slots.Length; si++)
+            if (!entity.Slots[si].IsFree) { slot = $" slot={entity.Slots[si].Script}@0x{entity.Slots[si].Pc:x4}/p{entity.Slots[si].Priority}"; break; }
+        GD.Print($"TRACE step={_stepIndex} tok={CurrentToken()} pos=({at.X >> 16},{at.Y >> 16},{at.Z >> 16}) dir={a.Direction:x4} d106={a.Direction106:x4} vel=({a.Velocity.X},{a.Velocity.Z}) mat={a.Material:x8} tri=L{layer}:T{a.Triangles[layer]} midx={matIdx} cam=0x{field.State.Camera.ViewHeading:x3} pad=0x{_lastPad:x4} ctrl={field.PlayerControlTicked} hold={field.State.Control.PlayerHold}{slot} e0={SlotOf(0)} e1={SlotOf(1)} e7={SlotOf(7)} v40e={vars.Read(0x40e, false)} v412={vars.Read(0x412, false)} v406={vars.Read(0x406, false)} v408={vars.Read(0x408, false)} v40c={vars.Read(0x40c, false)}");
     }
 
     private void StepField(XenoApp app, PortableFieldStage field)
@@ -837,8 +860,15 @@ public partial class PortableRouteVerifier : Node
                 if (qDistSq < _bestDistSq - 64) { _bestDistSq = qDistSq; _noProgressTicks = 0; }
                 else if (field.PlayerControlTicked) _noProgressTicks++;
                 bool qSteep = (field.Actor(playerIdx).Material & 0x400000) != 0;
-                bool qJump = qSteep ? (_stepTicks % 12) < 4 : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2);
-                var (wx, wz) = WalkmeshNextWaypoint(field, px, pz, qx, qz);
+                // The recording driver's planner: the next point to walk to, the trigger goal it resolved and
+                // whether the player has to jump for it.
+                var plan = NavigationAim(field, playerIdx, qx, qz, quad);
+                if (plan.Goal is { } goal) { qx = goal.X; qz = goal.Z; }
+                int wx = plan.Point is { } point ? (int)point.X : qx;
+                int wz = plan.Point is { } spot ? (int)spot.Z : qz;
+                bool qJump = RouteNavigation.NavJump || (qSteep ? (_stepTicks % 12) < 4 : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
+                if ((++_navTrace % 30) == 0)
+                    GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) goal={(plan.Goal is { } g2 ? $"({g2.X},{g2.Z})" : "-")} jump={qJump} at=({px},{pz}) note={RouteNavigation.NavNote}");
                 int pad = FieldSteerPad(field, wx - px, wz - pz, qJump, qSteep ? int.MinValue : px, pz);
                 Process(field, pad);
                 return;
@@ -914,9 +944,9 @@ public partial class PortableRouteVerifier : Node
                 }
                 uint pMat = (uint)field.Actor(playerIdx).Material;
                 bool steep = (pMat & 0x400000) != 0;
-                bool wantJump = (jump || steep) ? (_stepTicks % 8) < 2 : (_navMode && _noProgressTicks >= 90 && (_noProgressTicks % 30) < 2);
+                bool wantJump = (jump || steep) ? (_stepTicks % 8) < 2 : (RouteNavigation.NavJump || (_navMode && _noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
                 bool useNav = !jump && (_navMode || distSq > 120 * 120) && distSq > 32 * 32;
-                var (wx, wz) = useNav ? WalkmeshNextWaypoint(field, px, pz, tx, tz) : (tx, tz);
+                var (wx, wz) = useNav ? NavigationPoint(field, playerIdx, tx, tz) : (tx, tz);
                 int steerDx = wx - px, steerDz = wz - pz;
                 if ((pMat & 0x8000) != 0 && field.State.SurfacePushScale != 0 && (steerDx != 0 || steerDz != 0))
                 {
@@ -951,8 +981,9 @@ public partial class PortableRouteVerifier : Node
                 // button down (the press edge fires once, and retail jumps again from a steep triangle the actor
                 // stands on). A player who runs into a steep slope presses it again: the walk stops against the
                 // slope, and the jump carries the actor over it (the airborne walk does not test the slope height).
-                if (_headLastX == px && _headLastZ == pz) _headStuck++; else { _headStuck = 0; _headLastX = px; _headLastZ = pz; }
-                bool mash = !jump && _headStuck >= 24 && ((_headStuck / 2) & 1) == 0;
+                if (++_headFrames % 12 == 1) { _headAnchorX = px; _headAnchorZ = pz; }
+                bool stuck = Math.Abs(px - _headAnchorX) + Math.Abs(pz - _headAnchorZ) < 8;
+                bool mash = !jump && stuck && ((_headFrames / 2) & 1) == 0;
                 Process(field, FieldSteerPad(field, dx, dz, jump || mash, int.MinValue, 0, run: run));
                 return;
             }
@@ -1261,6 +1292,33 @@ public partial class PortableRouteVerifier : Node
                 _ => 0,
             };
         return mask;
+    }
+
+    /// <summary>The last navigation plan: the point to walk to, the trigger goal it resolved and whether the player
+    /// has to jump for it. The plan is refreshed every six driver ticks, the recording driver's cadence.</summary>
+    private int _planTick = int.MinValue;
+    private int _navTrace;
+    private (int X, int Z, int Quad) _planKey = (int.MinValue, int.MinValue, int.MinValue);
+    private (double X, double Z)? _planPoint;
+    private RouteFieldTrigger.Goal? _planGoal;
+
+    private ((double X, double Z)? Point, RouteFieldTrigger.Goal? Goal) NavigationAim(PortableFieldStage field, int playerIdx, int gx, int gz, int quad)
+    {
+        if (_planTick == int.MinValue || _totalTicks - _planTick >= 6 || _planKey != (gx, gz, quad))
+        {
+            _planTick = _totalTicks;
+            _planKey = (gx, gz, quad);
+            var me = field.ActorPosition(playerIdx);
+            _planPoint = RouteNavigation.NavigateAim(field.Walkmesh, field, field.Interpreter, me, gx, gz, quad, out _planGoal);
+        }
+        return (_planPoint, _planGoal);
+    }
+
+    /// <summary>The next point to walk to on the way to (tx, tz), or the point itself when no plan is known.</summary>
+    private (int X, int Z) NavigationPoint(PortableFieldStage field, int playerIdx, int tx, int tz)
+    {
+        var plan = NavigationAim(field, playerIdx, tx, tz, -1);
+        return plan.Point is { } point ? ((int)point.X, (int)point.Z) : (tx, tz);
     }
 
     private int FieldSteerPad(PortableFieldStage field, int dx, int dz, bool jump, int px = int.MinValue, int pz = int.MinValue, bool run = true)
