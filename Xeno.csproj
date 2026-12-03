@@ -23,6 +23,7 @@
     <Compile Include="tests/RouteBattlePlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteFoot*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteTargetNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
+    <Compile Include="tests/RouteFieldAvoidance.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteFieldInteraction.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteFieldTrigger.cs" Condition="'$(Configuration)' == 'Debug'" />
     <Compile Include="tests/RouteFieldTalk.cs" Condition="'$(Configuration)' == 'Debug'" />

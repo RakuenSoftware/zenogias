@@ -496,4 +496,195 @@ internal static class RouteNavigation
         { NavNote += $" walked-centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }
         return AlignOrWait();
     }
+
+
+    /// <summary>The direction buttons and their pairs as the pad table names them (800adf68 / 800adf88).</summary>
+    private static readonly (string Name, int Pad)[] PadButtons =
+    [
+        ("ui_up", 0x1000), ("ui_right", 0x2000), ("ui_down", 0x4000), ("ui_left", 0x8000),
+        ("ui_up+ui_right", 0x3000), ("ui_right+ui_down", 0x6000), ("ui_down+ui_left", 0xc000), ("ui_left+ui_up", 0x9000),
+    ];
+
+    /// <summary>The pad mask of a direction button name, 0 when the name is not a direction button.</summary>
+    internal static int PadMask(string? button)
+    {
+        if (button == null) return 0;
+        foreach (var (name, pad) in PadButtons) if (name == button) return pad;
+        return 0;
+    }
+
+    /// <summary>
+    /// The walk of each direction button and pair as the screen shows it: a7's direction (the pad table entry less the
+    /// view heading, 8009f6a4..), as the vector the learning formula reads a heading with.
+    /// </summary>
+    internal static Dictionary<string, (double X, double Z)> CameraWays(Xeno.Field.IFieldHost host)
+    {
+        var ways = new Dictionary<string, (double X, double Z)>();
+        int table = host.AlternatePadDirections ? FieldInterpreter.AlternatePadDirections : FieldInterpreter.PadDirections;
+        foreach (var (name, pad) in PadButtons)
+        {
+            int direction = host.OverlayHalf(table + 2 * ((pad >> 12) ^ 0xf));
+            if ((direction & 0x8000) != 0) continue;
+            int heading = (direction - host.Camera.ViewHeading) & 0xfff;
+            ways[name] = (10 * Math.Cos(heading * Math.PI / 2048), -10 * Math.Sin(heading * Math.PI / 2048));
+        }
+        return ways;
+    }
+
+    /// <summary>The direction button whose walk points nearest the aim (the recording driver's AimButton).</summary>
+    internal static string? AimButton(IReadOnlyDictionary<string, (double X, double Z)> ways, double aimX, double aimZ)
+    {
+        string? selected = null; double best = double.MinValue;
+        foreach (var (button, way) in ways)
+        {
+            double length = Math.Sqrt(way.X * way.X + way.Z * way.Z); if (length < 1e-6) continue;
+            double score = (way.X * aimX + way.Z * aimZ) / length;
+            if (score > best) { best = score; selected = button; }
+        }
+        return selected;
+    }
+
+    /// <summary>
+    /// Ordinary steering after the graph query (the recording driver's NavigationDirection): the direction button whose
+    /// walk the field's walk surface admits. A portal is a crossing, not a point to oscillate around; a stuck detour must
+    /// pass the native finite-step query before it can replace the preferred direction.
+    /// </summary>
+    internal static string? NavigationDirection(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host,
+        Xeno.Field.FieldInterpreter vm, Fixed3 position, IReadOnlyDictionary<string, (double X, double Z)> ways,
+        double aimX, double aimZ, int stuck, int targetActor = -1)
+    {
+        string? selected = AimButton(ways, aimX, aimZ);
+        if (selected == null || mesh == null) return selected;
+        int actor = host.ControlledActor, layer = host.ActorLayer(actor); var entity = vm.Entities[actor]; var words = host.Actor(actor);
+        if ((uint)layer >= (uint)mesh.Layers.Length - 1 || (entity.Flags0 & 0x41800) != 0 || words.Carrier != 0xff) return selected;
+        uint flags = entity.Flags0;
+        for (int slot = 1; slot <= 2; slot++) { int member = host.PartyActor(slot); if (member != 0xff && (uint)member < (uint)vm.Entities.Length) flags |= vm.Entities[member].Flags0 & 0x600; }
+        var surface = vm.WalkSurface ?? new Xeno.Field.FieldWalkSurface(mesh, host.Ratan2);
+        bool StepFor(string button, out Fixed3 step, out int heading)
+        {
+            step = default; heading = 0;
+            if (!ways.TryGetValue(button, out var way) || words.Motion40 != default || (words.Material & 0x42c000) != 0) return false;
+            // Invert CameraWays' integer heading, then project 80081f80's velocity without its model writes.
+            heading = (int)Math.Round(Math.Atan2(-way.Z, way.X) * 2048 / Math.PI) & 0xfff;
+            int rate;
+            if ((entity.ObjectFlags & 0x40) == 0) rate = 0x40000;
+            else if ((entity.Flags4 & 0x2000) != 0) { if ((entity.Flags4 & 0x20000) != 0) return false; rate = 0x80000; }
+            else if ((entity.Flags4 & 0x80000) != 0) rate = 0x40000;
+            else
+            {
+                if (words.ModelRate == 0) return false;
+                int speed = (words.ModelSpeed >> 4 << 8) / words.ModelRate;
+                int x = unchecked((BattlingMath.Cos(heading) >> 2) * speed) >> 6;
+                int z = unchecked(-((BattlingMath.Sin(heading) >> 2) * speed)) >> 6;
+                step = new(x & ~0xfff, 0, z & ~0xfff); return true;
+            }
+            if (words.AnimationSpeed == 0) return false;
+            int stride = ((rate / words.AnimationSpeed) >> 8) << 5;
+            step = new(unchecked((BattlingMath.Cos(heading) * stride >> 12) * words.ScaleX) & ~0xfff, 0,
+                unchecked((-(BattlingMath.Sin(heading) * stride) >> 12) * words.ScaleZ) & ~0xfff);
+            return true;
+        }
+        bool allowSliding = false;
+        bool Admitted(string button, bool stable, out int next, out Fixed3 resolved)
+        {
+            next = -1; resolved = default;
+            if (!StepFor(button, out var step, out int heading)) return false;
+            if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
+            var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
+                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Material = words.Material, Triangles = (short[])words.Triangles.Clone() };
+            if (surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended) != 0)
+            {
+                if (!allowSliding) return false;
+                var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+                var requested = step;
+                if (surface.Step(body, ref step, heading, true, host.PartyActorsSuspended, ref edge) != 0 ||
+                    (step.X == 0 && step.Z == 0) || (double)step.X * requested.X + (double)step.Z * requested.Z <= 0) return false;
+            }
+            // Geometry-query outputs only: commit neither flags nor walk height to the actor.
+            body.Velocity = resolved = step;
+            if (surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _) != 0) return false;
+            next = layer << 16 | (ushort)triangle;
+            uint material = surface.MaterialOf(layer, triangle);
+            // 80082620 adds a down-slope motion and sets the stand bit: a grounded pad does not control a steep surface.
+            return !stable || host.PartyActorsSuspended || (entity.Flags4 & (1u << (layer + 3))) != 0 || (material & 0x400000) == 0;
+        }
+        // Per-direction admission detail for the portal WAIT note: stride, pre-slide check, slide result and landing.
+        string DiagnoseStep(string button)
+        {
+            if (!StepFor(button, out var step, out int heading)) return $"{button}:nostride(mat={words.Material:x})";
+            if ((words.Material & 0x100) != 0) step = new(step.X >> 1, step.Y, step.Z >> 1);
+            var body = new Xeno.Field.FieldWalkSurface.Body { Flags0 = flags, Flags4 = entity.Flags4, Layer = layer,
+                Position = position, Velocity = step, WalkHeight = words.WalkHeight, Material = words.Material, Triangles = (short[])words.Triangles.Clone() };
+            int check = surface.CheckStep(body, step, heading, true, host.PartyActorsSuspended);
+            var slid = step; var edge = default(Xeno.Field.FieldWalkSurface.Edge);
+            int slide = surface.Step(body, ref slid, heading, true, host.PartyActorsSuspended, ref edge);
+            body.Velocity = check == 0 ? step : slid;
+            int layerResult = surface.LayerSurface(body, layer, host.PartyActorsSuspended, out _, out _, out short triangle, out _);
+            uint material = layerResult == 0 ? surface.MaterialOf(layer, triangle) : 0;
+            return $"{button}:h{heading:x}/step({step.X >> 12},{step.Z >> 12})/check{check}/slide{slide}({slid.X >> 12},{slid.Z >> 12})/layer{layerResult}/tri{triangle}/mat{material:x}";
+        }
+        if (_navPortal is { } portal && ReferenceEquals(portal.Host, host) && portal.Actor == actor && portal.From >> 16 == layer)
+        {
+            int current = layer << 16 | (ushort)words.Triangles[layer];
+            bool Owned(int node) => Array.IndexOf(portal.Nodes, node) >= 0;
+            if (!Owned(current) || portal.Targeted && current != portal.From && current != portal.To)
+            { NavNote += " portal ownership advanced; pause until the next graph query"; return null; }
+            if (!StepFor(selected, out var strideStep, out _))
+            { NavWait = true; NavNote += " portal pad motion is not known; WAIT"; return null; }
+            double px = portal.Point.X - position.X / 65536.0, pz = portal.Point.Z - position.Z / 65536.0;
+            double length2 = (double)strideStep.X * strideStep.X + (double)strideStep.Z * strideStep.Z;
+            // Native 80082bb8 starts the requested walk animation after its current-velocity step;
+            // the sprite VM later supplies speed. This issues an ordinary pad only, not a crossing proof.
+            if (length2 == 0 && current == portal.From)
+            { NavNote += " portal animation-start pad"; return selected; }
+            bool across = portal.Targeted && current == portal.To;
+            bool near = portal.Targeted && length2 > 0 && (px * px + pz * pz) * 65536 * 65536 <= length2;
+            bool admitted = Admitted(selected, true, out int preferredNext, out _) && Owned(preferredNext);
+            if (near || across || !admitted)
+            {
+                string? continuation = null; double score = double.MinValue;
+                double dx = near || across ? portal.Into.X - position.X / 65536.0 : aimX;
+                double dz = near || across ? portal.Into.Z - position.Z / 65536.0 : aimZ;
+                bool advance = near || across || preferredNext >= 0 && Owned(preferredNext) && preferredNext != current;
+                // Keep every existing strictly admitted direction unchanged. Native wall sliding repairs only
+                // the case where the original finite-pad search found no owned continuation. A last pass accepts an
+                // admitted stride that stays in the current triangle: near a portal one stride (about five units) can
+                // fall short of the shared edge, and the next stride crosses it.
+                for (int pass = 0; pass < 3 && continuation == null; pass++)
+                {
+                    allowSliding = pass != 0; bool requireAdvance = pass < 2;
+                    foreach (var pair in ways)
+                    {
+                        if (!Admitted(pair.Key, true, out int next, out var resolved)) continue;
+                        double rx = pass == 0 || resolved == default ? pair.Value.X : resolved.X;
+                        double rz = pass == 0 || resolved == default ? pair.Value.Z : resolved.Z;
+                        double length = Math.Sqrt(rx * rx + rz * rz);
+                        if (length == 0) continue;
+                        double dot = (rx * dx + rz * dz) / length;
+                        if (dot <= 0 || dot <= score || !Owned(next) ||
+                            requireAdvance && advance && next == current || across && next == portal.From) continue;
+                        continuation = pair.Key; score = dot;
+                    }
+                }
+                if (continuation == null)
+                {
+                    if (across) { NavNote += " portal crossed; pause until the next graph query"; return null; }
+                    NavWait = true; NavNote += " portal has no admitted controlled pad continuation; WAIT";
+                    NavNote += $" current={current & 0xffff} near={near} owned=[{string.Join(",", portal.Nodes.Select(n => n & 0xffff))}] into=({portal.Into.X:0},{portal.Into.Z:0})";
+                    foreach (var pair in ways) NavNote += " " + DiagnoseStep(pair.Key);
+                    return null;
+                }
+                NavNote += $" portal-continuation={continuation}"; return continuation;
+            }
+        }
+        if (stuck >= 240 && stuck % 240 < 40)
+        {
+            int side = (stuck / 240) % 2 == 1 ? 1 : -1;
+            string? detour = AimButton(ways, -aimZ * side + aimX * 0.2, aimX * side + aimZ * 0.2);
+            if (detour != null && Admitted(detour, true, out _, out _)) { selected = detour; NavNote += $" admitted-detour={detour}"; }
+        }
+        string? around = RouteFieldAvoidance.Alternative(host, vm, mesh, position, ways, selected, aimX, aimZ, targetActor, out _);
+        if (around != null && Admitted(around, true, out _, out _)) { selected = around; NavNote += $" admitted-avoidance={around}"; }
+        return selected;
+    }
 }
