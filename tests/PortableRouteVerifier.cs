@@ -745,6 +745,20 @@ public partial class PortableRouteVerifier : Node
                         GD.Print($"  ACTIVE e={ei} s={sl.Script} p={sl.Priority} pc=0x{sl.Pc:x4} cnt={sl.Counter} pos=({ep2.X>>16},{ep2.Y>>16},{ep2.Z>>16}) f0=0x{ent.Flags0:x} f4=0x{ent.Flags4:x} bytes={hex}");
                     }
             }
+            for (int ei = 0; ei < field.Interpreter.Entities.Length; ei++)
+            {
+                var ent = field.Interpreter.Entities[ei];
+                var ep2 = field.ActorPosition(ei);
+                int live = 0;
+                for (int si = 0; si < ent.Slots.Length; si++) if (!ent.Slots[si].IsFree) live++;
+                GD.Print($"  ENT e={ei} pos=({ep2.X>>16},{ep2.Y>>16},{ep2.Z>>16}) f0=0x{ent.Flags0:x} f4=0x{ent.Flags4:x} of=0x{ent.ObjectFlags:x} live={live} pc=0x{ent.Pc:x4}");
+            }
+            {
+                var lv = field.Interpreter.Variables;
+                string vars30 = "";
+                for (int v = 0x30; v <= 0x40; v++) vars30 += v.ToString("x") + "=" + lv.Read(v, false) + " ";
+                GD.Print("  VARS " + vars30);
+            }
             QueueShot($"stall_s{_stepIndex}_f{field.FieldId}", 0);
             SavePendingShot();
             _done = true;

@@ -111,6 +111,14 @@ position (2d), stores the two ends (38/39) and moves itself with fe 1c (80098a7c
 the party rides it as a carrier. The official guide describes the same device in the cave: "climb on the elevator.
 Face the lighted control panel and press X to descend."
 
+What the runtime shows of that lift (the verifier's stall dump prints every entity and the script
+variables): the lift is entity 14 at (1555, 305, -1), its script gates on variable 0x3e (0 = not
+called), reads the party member 0 with 2d and moves itself with fe 1c; entity 17 stands at
+(1631, -112, 293), right above the niche floor where the party stops, and entity 18 is placed on the
+-167 balcony at (475, -167, -717). The niche floor itself is entity 4 at the party position. So the
+way out of the niche is the lift, and the verifier has to board it (and press the panel) before it can
+plan anything else.
+
 
 ## Known limits
 
