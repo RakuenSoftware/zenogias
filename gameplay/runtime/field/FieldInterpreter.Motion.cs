@@ -15,9 +15,9 @@ public sealed partial class FieldInterpreter
     /// <summary>
     /// 80082620: the surface's own motion added to the motion words +0x40..+0x48 before the walk. The material (+0x14; 0
     /// while +4 frees the layer or 800b21cc suspends the party's actors) pushes along heading table 800adfa8[bits 11..13]
-    /// + 800b2178 at speed 800adfc4[bits 9..10] * 16 * 800b218c &gt;&gt; 12 (8007b614: cos, 0, -sin). An actor in the air
-    /// (jumping, +0 &amp; 0x800), held by a script (+0 &amp; 0x1000) or the player (+0 &amp; 0x4000 isPlayerControlled) takes the
-    /// airborne push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
+    /// + 800b2178 at speed 800adfc4[bits 9..10] * 16 * 800b218c &gt;&gt; 12 (8007b614: cos, 0, -sin). An actor that is
+    /// jumping (+0 0x800), falling (+0 0x1000) or the controlled one (+0 0x4000 isPlayerControlled) takes the airborne
+    /// push (0x4000) only. Otherwise a slope (0x400000) or slip (0x20000) triangle
     /// slides it down its normal (+0x50..+0x58): the fall speed +0xf0 grows by the model's gravity up to 12 (24 on a
     /// slope) units, the model's lift is half of it, and the slide (the down-slope direction, a 1.12 normal, times the
     /// fall speed's integer part over two, times sixteen for the 16.16 motion words) is added (a slope also stands the
@@ -35,11 +35,12 @@ public sealed partial class FieldInterpreter
         int scaled = unchecked((speed << 4) * (short)Host.SurfacePushScale) >> 12;       // 8007b614
         var push = new Fixed3(unchecked(Xeno.Battling.BattlingMath.Cos(heading) * scaled), 0, unchecked(-(Xeno.Battling.BattlingMath.Sin(heading) * scaled)));
         static Fixed3 Add(Fixed3 a, Fixed3 b) => new(unchecked(a.X + b.X), unchecked(a.Y + b.Y), unchecked(a.Z + b.Z));
-        if ((entity.Flags0 & 0x41800) != 0)
-        {
-            if ((material & 0x4000) != 0) actor.Motion40 = Add(actor.Motion40, push);
-        }
-        else
+        // 80082620 runs the slide for an actor that is not jumping (+0 0x800) and neither falling (+0 0x1000, set on the
+        // falling actor by 80085160) nor the controlled actor (+0 0x4000 isPlayerControlled): field.cpp gates the block on
+        // !_800_isJumping && (flags & 0x41000) == 0. The player therefore never slides down a slope; it walks it (the
+        // grounded walk re-aims the step in three dimensions, 8007bd08) and stands still on it (the still counter
+        // 800adb02 counts the frames it did not move, which the slope jump past 0x20 needs).
+        if ((entity.Flags0 & 0x800) == 0 && (entity.Flags0 & 0x41000) == 0)
         {
             int slideX = 0, slideZ = 0;
             if ((material & 0x420000) != 0)
@@ -63,6 +64,11 @@ public sealed partial class FieldInterpreter
                 if ((material & 0x20000) != 0) actor.Motion40 = new(unchecked(actor.Motion40.X + slideX), actor.Motion40.Y, unchecked(actor.Motion40.Z + slideZ));
                 if ((material & 0x8000) != 0) actor.Motion40 = Add(actor.Motion40, push);
             }
+        }
+        else
+        {
+            // The airborne push (0x4000) only: the actor is jumping, falling or the controlled one.
+            if ((material & 0x4000) != 0) actor.Motion40 = Add(actor.Motion40, push);
         }
         if (actor.Carrier != 0xff) CarrierTurn(index);                                 // 800828e0
         if ((entity.Flags4 & 0x22000) == 0x22000)
