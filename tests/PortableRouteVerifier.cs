@@ -758,6 +758,27 @@ public partial class PortableRouteVerifier : Node
                 string vars30 = "";
                 for (int v = 0x30; v <= 0x40; v++) vars30 += v.ToString("x") + "=" + lv.Read(v, false) + " ";
                 GD.Print("  VARS " + vars30);
+                string vars40 = "";
+                for (int v = 0x400; v <= 0x40a; v++) vars40 += v.ToString("x") + "=" + lv.Read(v, false) + " ";
+                for (int v = 0x414; v <= 0x446; v++) vars40 += v.ToString("x") + "=" + lv.Read(v, false) + " ";
+                GD.Print("  VARS40 " + vars40);
+                var fld = field.Interpreter;
+                for (int ei = 0; ei < fld.Entities.Length; ei++)
+                {
+                    var ent = fld.Entities[ei];
+                    var live = "";
+                    var where = "";
+                    if (field.TryActorPosition(ei, out var epos))
+                    {
+                        var eact = field.Actor(ei);
+                        int el = field.ActorLayer(ei);
+                        where = $" at=({epos.X >> 16},{epos.Y >> 16},{epos.Z >> 16}) mat={eact.Material:x8} tri=L{el}:T{(el >= 0 && el < eact.Triangles.Length ? eact.Triangles[el] : -1)}";
+                    }
+                    for (int si = 0; si < ent.Slots.Length; si++)
+                        if (!ent.Slots[si].IsFree) live += $" s{si}pc=0x{ent.Slots[si].Pc:x4}s{ent.Slots[si].Script}/p{ent.Slots[si].Priority}";
+                    if (live != "" || where != "")
+                        GD.Print($"  SLOT e={ei} pc=0x{ent.Pc:x4}{where}{live}");
+                }
             }
             QueueShot($"stall_s{_stepIndex}_f{field.FieldId}", 0);
             SavePendingShot();
@@ -941,6 +962,12 @@ public partial class PortableRouteVerifier : Node
                 bool qJump = !qSteep && qGrounded && (RouteNavigation.NavJump || qPlanSteep)
                     && rimDist >= 2 && rimDist <= 6;
                 if (!qJump && !qSteep && qGrounded && _noProgressTicks >= 90 && (_noProgressTicks % 30) < 2) qJump = true;
+                // The slope jump (800adb02 past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a steep
+                // triangle may make: the ordinary hop is refused there (8009f6a8 tests the material's 0x400000
+                // bit) and the slope jump needs the button HELD, because the still counter (800adb02) counts the
+                // frames the body stood still on the face. So a body already on a face holds the button down
+                // (the held state, not a fresh press edge) while the hop onto the face keeps its press edge.
+                bool qSlope = qSteep;
                 // The body walks the last stretch to the rim: the run stride is eight units and the hop's own step is
                 // six, so a fast approach can step over the window the hop has to start in (two to six units before the
                 // rim, the face rising about nine units a unit).
@@ -958,10 +985,10 @@ public partial class PortableRouteVerifier : Node
                 else
                 {
                     if (!qSteep && !qPlanSteep && !qNearRim) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
-                    if (qJump && qGrounded) pad |= 0x0080; // Square (jump)
+                    if ((qJump || qSlope) && qGrounded) pad |= 0x0080; // Square (jump): held on a slope, a press edge elsewhere.
                 }
                 if ((++_navTrace % 10) == 0)
-                    GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) steer={steer} jump={qJump} rim={rimDist:0} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} note={RouteNavigation.NavNote}");
+                    GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) steer={steer} jump={qJump} slope={qSlope} rim={rimDist:0} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} still={field.Interpreter.StillFrames} note={RouteNavigation.NavNote}");
                 // The jump is the only control a steep triangle answers: watch its bits (8009f6a8).
                 uint jumpFlags = field.Interpreter.Entities[playerIdx].Flags0 & 0x1800;
                 if (jumpFlags != _lastJumpFlags)

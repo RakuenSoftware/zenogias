@@ -84,12 +84,16 @@ until one won.
 ## Field 66: the Aveh excavation site
 
 Field 66 is the excavation bowl (the longplay's "Aveh excavation sight#8", where the party walks in the red Weltall).
-Its walkmesh is a stepped cone: the floor at walkmesh y = -72 (the entrance niche and the big floor), then the
-terraces at -96, -120, -144, -167 (the balcony over trigger quad 2), -192, -216, -264, -288, -336, -360, -408, -432,
--480 and -504 at the rim. The stable triangles form 17 components and every link between them is a steep face
-(material 0x400022). The entrance niche (component 16, x 1573..1725, z -186..677; the field's entry 0 is
-1694,306) has nothing but those faces on its west side, so its only other exit is trigger quad 0 (x 1479..1784,
-z 599..860), which sends the party back to field 65.
+Its walkmesh is a stepped cone. Three patches share the lowest level (walkmesh y = -72): the entrance niche
+(x 1573..1725, z -186..677; the field's entry 0 is 1694,306), a third patch (x 899..1221, z -526..-229) and the
+big floor (x -979..687, z -2541..-225). Above them the terraces stand at -144, -167 (the balcony over trigger
+quad 2), -216, -288, -360, -432 and -504, and the spiral staircase by the lift is a run of single triangles at
+-95..-241. The stable triangles form 17 components and every link between them is a steep face (material
+0x400022) that is a near-vertical wall, not a ramp: T766 (the niche's west wall) rises 9 units per unit of
+horizontal (its surface is -86 at x 1627 and -140 at x 1621, z 304), and T764/T767/T769/T771 span -72..-288.
+
+The niche is closed on the west by seven such faces (T764/T766/T768/T770 rising to -288, T773/T775/T777 rising to
+-216), so its only other exit is trigger quad 0 (x 1479..1784, z 599..860), which sends the party back to field 65.
 
 What retail's movement rules mean for that bowl (Noah's field.cpp is the oracle):
 
@@ -104,21 +108,35 @@ What retail's movement rules mean for that bowl (Noah's field.cpp is the oracle)
 - **A stable ledge is walked up.** The 3-D re-aim (8007bd08) turns the step towards the target in three dimensions,
   so the body climbs a stable step; a drop of 64 units or more is taken as it is and the body falls.
 
-So the niche is a dead end on foot and the recorded route's `66:q2` cannot be walked to: trigger quad 2
-(x 208..393, z -1021..-950, planar) hangs over the void beside the -167 balcony (component 15), 95 units above the
-floor. Retail gets the party out with the scripted lift: field 66's script has the lift actor (actor 14) that reads a
-position (2d), stores the two ends (38/39) and moves itself with fe 1c (80098a7c, an exact point off the surface);
-the party rides it as a carrier. The official guide describes the same device in the cave: "climb on the elevator.
-Face the lighted control panel and press X to descend."
+So trigger quad 2 (x 208..393, z -1021..-950, planar) cannot be walked to from the niche: it hangs 95 units above
+the floor, over the -167 balcony (component 15). The planner's jump edges over the refused faces cannot be walked
+either - the body hops onto T766, lands exactly on its surface (-104) and the commit then finds the ground two
+units lower at the same spot, so it slides back to the floor (-72) and the still counter (800adb02) never passes
+0x20. The retail way out is scripted: the official guide describes it for the cave - "Go south and stop next to
+the small gondola. Exit your Gears and enter the gondola ... climb on the elevator. Face the lighted control
+panel and press X to descend. Walk to the south and drop down to the lowest level of the excavation area. Jump up
+the other side to the Memory Cube."
 
-What the runtime shows of that lift (the verifier's stall dump prints every entity and the script
-variables): the lift is entity 14 at (1555, 305, -1), its script gates on variable 0x3e (0 = not
-called), reads the party member 0 with 2d and moves itself with fe 1c; entity 17 stands at
-(1631, -112, 293), right above the niche floor where the party stops, and entity 18 is placed on the
--167 balcony at (475, -167, -717). The niche floor itself is entity 4 at the party position. So the
-way out of the niche is the lift, and the verifier has to board it (and press the panel) before it can
-plan anything else.
+What the runtime shows of those devices (the verifier's stall dump prints every entity with its position and the
+script variables):
 
+- **The lift is actor 6**, not actor 14: actors 6, 7, 8 and 9 stand together at (-651, -216, -1152) on triangle
+  T795, whose material 0xf8 refuses every movement class - a carrier platform - and actor 15 stands at
+  (-653, -50, -1164). The field's entry 4 (291,-898, camera 5, facing 7) is the balcony cutscene that uses them.
+- **Actor 14 is not the lift.** Its script reads its own drawn position (2d into 0x434/0x436/0x438), adds or
+  subtracts a random 0..100 (38/39) and applies it (fe 1c), then waits 50 frames (26): it is a flickering prop
+  that jitters around (1536..1725, -153..21) in the niche.
+- **Actor 17 tracks the party**: it reads the party's position and sets its own height, standing above the party
+  at (1686, -112, 298) while the party is at (1694, -72, 306).
+- **Actor 18 is the Memory Cube** on the -167 balcony at (475, -167, -717); the recorded route's second visit
+  (`66:save:a18`) saves there.
+
+The recorded route's first visit to field 66 (tokens 400-401, `66:nav` then `66:q2`) therefore cannot be walked:
+the party arrives at the niche (field 65's trigger quad 2 exits to field 66 entry 0, the disc's own exit table)
+and nothing in the field comes to it - the lift stays at (-651,-1152) and the niche's only walkable way out is
+the wall. The second visit (tokens 406-620) is the guide's descent: the party comes back from field 71 onto the
+balcony, saves at the Memory Cube and drops down the terraces with jumps to trigger quad 1, which returns to
+field 65.
 
 ## Known limits
 
