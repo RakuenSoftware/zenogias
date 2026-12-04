@@ -880,16 +880,14 @@ public partial class PortableRouteVerifier : Node
                 // until the step ends.
                 // The recording driver's planner: the next point to walk to, the trigger goal it resolved and
                 // whether the player has to jump for it.
+                // The triangles the plan steps on next decide the jump: a steep one is crossed with the jump
+                // held, because the airborne walk does not test the slope height (8007c694 against 8007bef4)
+                // and the jump carries the body over the wall the grounded walk refuses.
+                bool qPlanSteep = RouteNavigation.NavSteep;
                 var plan = NavigationAim(field, playerIdx, qx, qz, quad);
                 if (plan.Goal is { } goal) { qx = goal.X; qz = goal.Z; }
                 int wx = plan.Point is { } point ? (int)point.X : qx;
                 int wz = plan.Point is { } spot ? (int)spot.Z : qz;
-                // The triangles the plan steps on next decide the jump: a steep one is crossed with the jump
-                // held, because the airborne walk does not test the slope height (8007c694 against 8007bef4)
-                // and the jump carries the body over the wall the grounded walk refuses. The button is pressed
-                // again and again, so every jump is a fresh press edge, the way a player who runs into a slope
-                // presses it again.
-                bool qPlanSteep = RouteNavigation.NavSteep;
                 // The slope jump (800adb02 past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a steep
                 // triangle may make, and it needs the button HELD: the pressed jump is refused there. So the button
                 // stays down while the body stands on a slope, and the ordinary hop keeps its press edge elsewhere.
@@ -919,14 +917,12 @@ public partial class PortableRouteVerifier : Node
                 // 0x20 with the button held), and the direction applies while the body is in the air.
                 if (qSteep)
                 {
-                    // A body on a steep triangle stands still while the jump button is held: the frames it stood
-                    // still (800adb02) only count while its position does not change, and the slide that would
-                    // carry it down is discarded with the refused move (80082620 clears the motion words). The
-                    // slope jump (past 0x20 with the button held, 8009f6a8) is the only jump such a body may
-                    // make, so the stick is released and the button stays down until it fires; in the air the
-                    // direction steers the climb again.
-                    bool airborne = (field.Interpreter.Entities[playerIdx].Flags0 & 0x800) != 0;
-                    if (!airborne) pad = 0x0080; else pad |= 0x0080;
+                    // The controlled player does not slide: the slide (80082620) is skipped for the controlled actor
+                    // (its +0 bit 0x4000 is in the gate 0x41000), so the pad still steers the body on a slope and it
+                    // walks up the face (the walk from a steep triangle has no slope test, 8007bd08). The jump button
+                    // stays held: the slope jump (past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a
+                    // steep triangle may make, the ordinary hop is refused there.
+                    pad |= 0x0080;
                 }
                 // The jump is the only control a steep triangle answers: watch its bits (8009f6a8).
                 uint jumpFlags = field.Interpreter.Entities[playerIdx].Flags0 & 0x1800;
