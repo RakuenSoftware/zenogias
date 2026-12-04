@@ -35,11 +35,13 @@ public sealed partial class FieldInterpreter
         int scaled = unchecked((speed << 4) * (short)Host.SurfacePushScale) >> 12;       // 8007b614
         var push = new Fixed3(unchecked(Xeno.Battling.BattlingMath.Cos(heading) * scaled), 0, unchecked(-(Xeno.Battling.BattlingMath.Sin(heading) * scaled)));
         static Fixed3 Add(Fixed3 a, Fixed3 b) => new(unchecked(a.X + b.X), unchecked(a.Y + b.Y), unchecked(a.Z + b.Z));
-        // 80082620 runs the slide for an actor that is not jumping (+0 0x800) and neither falling (+0 0x1000, set on the
-        // falling actor by 80085160) nor the controlled actor (+0 0x4000 isPlayerControlled): field.cpp gates the block on
-        // !_800_isJumping && (flags & 0x41000) == 0. The player therefore never slides down a slope; it walks it (the
-        // grounded walk re-aims the step in three dimensions, 8007bd08) and stands still on it (the still counter
-        // 800adb02 counts the frames it did not move, which the slope jump past 0x20 needs).
+        // 80082620 runs the slide for an actor that is neither jumping (+0 0x800) nor held or falling: field.cpp gates
+        // the block on !_800_isJumping && (flags & 0x41000) == 0, and 0x41000 is the held height (0x40000, set by fe 1c)
+        // or the falling flag (0x1000, set on the falling actor by 80085160) - not the controlled actor's 0x4000. The
+        // controlled player slides down a steep face like every other actor: the slide adds the down-slope direction
+        // to +0x40 and stands the actor (+0x104 | 0x8000), and the stopped bit makes the walk take the +0x40 branch,
+        // so the player loses the direction while it slides. The still counter 800adb02 (the frames it did not move)
+        // is what the slope jump past 0x20 needs.
         if ((entity.Flags0 & 0x800) == 0 && (entity.Flags0 & 0x41000) == 0)
         {
             int slideX = 0, slideZ = 0;

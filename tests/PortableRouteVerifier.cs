@@ -36,7 +36,6 @@ public partial class PortableRouteVerifier : Node
     private bool _talked;
     private bool _navMode;
     /// <summary>The jump button stays down once the step has reached a steep triangle (the slope climb).</summary>
-    private bool _qJumpLatch;
     private readonly RouteFieldInteraction _interaction = new();
     private int _lastField = -1;
     private bool _inBattle;
@@ -62,7 +61,6 @@ public partial class PortableRouteVerifier : Node
     /// <summary>The controlled actor's field position at the last step frame, printed with each step.</summary>
     private int _stepPlayerX, _stepPlayerZ;
     /// <summary>The controlled actor's last field position in a heading step, and the frames it stood still.</summary>
-    private int _headAnchorX = int.MinValue, _headAnchorZ = int.MinValue, _headFrames;
     private bool _done;
     private RouteBattlePlayer _battlePlayer = new(msg => GD.Print("BATTLE_AI: " + msg));
 
@@ -108,11 +106,16 @@ public partial class PortableRouteVerifier : Node
             else if (_walkTraceField >= 0) FieldWalkSurface.Trace = m =>
             {
                 if (_lastField != _walkTraceField) return;
-                if (!m.Contains("blocked"))
+                if (!m.Contains("blocked") && !m.Contains("ground step") && !m.Contains("airborne"))
                 {
                     if (!m.Contains("why=class") && !m.Contains("why=jumpclass") && !m.Contains("why=steep")) return;
                 }
                 GD.Print("WALK: " + m);
+            };
+            if (_walkTraceField >= 0) FieldInterpreter.StepTrace = m =>
+            {
+                if (_lastField != _walkTraceField) return;
+                GD.Print("STEP: " + m);
             };
 
             string routePath = string.IsNullOrEmpty(_routeFile) ? ProjectSettings.GlobalizePath("res://tests/routes/disc1.route") : ProjectSettings.GlobalizePath(_routeFile);
@@ -219,7 +222,7 @@ public partial class PortableRouteVerifier : Node
         GD.Print($"STEP_DONE [{_stepIndex}] {CurrentToken()} ({reason}) ticks={_totalTicks} stepTicks={_stepTicks} at=({_stepPlayerX},{_stepPlayerZ})");
         _stepIndex++;
         _interaction.Reset();
-        _interaction.Reset(); _stepTicks = 0; _rawStepTicks = 0; _stepFrames = 0; _stuckTicks = 0; _detourIdx = 0; _lastPx = int.MinValue; _wmLastX = int.MinValue; _wmLastZ = int.MinValue; _wmStuck = 0; _wmDetour = 0; _talkTicks = 0; _talked = false; _bestDistSq = int.MaxValue; _noProgressTicks = 0; _hopTicks = 0; _headFrames = 0; _headAnchorX = int.MinValue; _qJumpLatch = false;
+        _interaction.Reset(); _stepTicks = 0; _rawStepTicks = 0; _stepFrames = 0; _stuckTicks = 0; _detourIdx = 0; _lastPx = int.MinValue; _wmLastX = int.MinValue; _wmLastZ = int.MinValue; _wmStuck = 0; _wmDetour = 0; _talkTicks = 0; _talked = false; _bestDistSq = int.MaxValue; _noProgressTicks = 0; _hopTicks = 0;
         if (_stepIndex >= _routeEnd)
         {
             Finish(null);
@@ -599,7 +602,12 @@ public partial class PortableRouteVerifier : Node
             if ((uint)actor >= (uint)field.Interpreter.Entities.Length) return "-";
             var e = field.Interpreter.Entities[actor];
             for (int si = 0; si < e.Slots.Length; si++)
-                if (!e.Slots[si].IsFree) return e.Slots[si].Script.ToString() + "@0x" + e.Slots[si].Pc.ToString("x4") + "/p" + e.Slots[si].Priority;
+                if (!e.Slots[si].IsFree)
+                {
+                    var where = field.ActorPosition(actor);
+                    return e.Slots[si].Script.ToString() + "@0x" + e.Slots[si].Pc.ToString("x4") + "/p" + e.Slots[si].Priority
+                        + "(" + (where.X >> 16) + "," + (where.Y >> 16) + "," + (where.Z >> 16) + ")";
+                }
             return "-";
         }
         var vars = field.Interpreter.Variables;
@@ -873,11 +881,6 @@ public partial class PortableRouteVerifier : Node
                 if (qDistSq < _bestDistSq - 64) { _bestDistSq = qDistSq; _noProgressTicks = 0; }
                 else if (field.PlayerControlTicked) _noProgressTicks++;
                 bool qSteep = (field.Actor(playerIdx).Material & 0x400000) != 0;
-                // A player who starts a slope climb keeps the jump button down until the climb is over. Letting go
-                // and pressing it again is a fresh jump, and on a steep triangle a fresh jump lands the body
-                // again, which resets the frames it stood still (800adb02) that the slope jump (past 0x20 with
-                // the button held) needs. The latch holds the button from the first steep triangle of the step
-                // until the step ends.
                 // The recording driver's planner: the next point to walk to, the trigger goal it resolved and
                 // whether the player has to jump for it.
                 // The triangles the plan steps on next decide the jump: a steep one is crossed with the jump
@@ -888,15 +891,46 @@ public partial class PortableRouteVerifier : Node
                 if (plan.Goal is { } goal) { qx = goal.X; qz = goal.Z; }
                 int wx = plan.Point is { } point ? (int)point.X : qx;
                 int wz = plan.Point is { } spot ? (int)spot.Z : qz;
-                // The slope jump (800adb02 past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a steep
-                // triangle may make, and it needs the button HELD: the pressed jump is refused there. So the button
-                // stays down while the body stands on a slope, and the ordinary hop keeps its press edge elsewhere.
-                if (qSteep || qPlanSteep) _qJumpLatch = true;
-                bool qJump = _qJumpLatch || RouteNavigation.NavJump || StuckMashJump(px, pz)
-                    || (qSteep ? (_stepTicks % 12) < 4
-                        : (_noProgressTicks >= 90 && (_noProgressTicks % 30) < 2));
-                if ((++_navTrace % 30) == 0)
-                    GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) goal={(plan.Goal is { } g2 ? $"({g2.X},{g2.Z})" : "-")} jump={qJump} at=({px},{pz}) note={RouteNavigation.NavNote}");
+                // The jump is the step ONTO a slope, not the climb up it. The ordinary hop is refused on a
+                // 0x400000 material (8009f6a8: the current triangle's flag), so the body leaves the floor with
+                // it and the airborne walk (8007c694, no slope test) carries it onto the face. The body does not
+                // stay there: retail slides every actor down a steep face (80082620, whose gate 0x41000 is the
+                // held height or the falling flag, not the controlled actor's 0x4000), and the stopped bit the
+                // slide sets makes the walk take the slide's velocity instead of the direction. A face is a way
+                // down, never a way up.
+                // The hop onto a slope: the body leaves the floor with the jump and the airborne walk (8007c694,
+                // no slope test) carries it over the wall the grounded walk refuses (8007bef4). The button is
+                // pressed only while the body stands on the ground: the hop's press edge then starts a fresh
+                // jump every time the body lands, so the body hops along the rim until one hop lands it on the
+                // face (the airborne landing refuses a surface above the feet, so the hop has to reach the rim
+                // from far enough back).
+                bool qGrounded = (field.Interpreter.Entities[playerIdx].Flags0 & 0x1800) == 0;
+                // The distance from the body to the rim it has to step onto (the planner's shared edge of the
+                // path's first triangle and the steep one after it).
+                double rimDist = double.MaxValue;
+                if (RouteNavigation.NavRimValid)
+                {
+                    var rim = RouteNavigation.NavRim;
+                    double ex = rim.X1 - rim.X0, ez = rim.Z1 - rim.Z0;
+                    double len2 = ex * ex + ez * ez;
+                    double along = len2 > 0 ? ((px - rim.X0) * ex + (pz - rim.Z0) * ez) / len2 : 0;
+                    if (along < 0) along = 0; else if (along > 1) along = 1;
+                    double cx = rim.X0 + along * ex, cz = rim.Z0 + along * ez;
+                    rimDist = Math.Sqrt((px - cx) * (px - cx) + (pz - cz) * (pz - cz));
+                }
+                // The hop onto a face has to start a few units before the rim: the body's own step is six units and
+                // the face rises about nine units a unit, so a hop from the rim itself lands tens of units up the
+                // face, above the apex's feet, and the airborne landing refuses it (8007c694). The body must not hop
+                // while it is still far from the rim either: while it jumps, 80082fc0 gives the model the jump's
+                // speed (and none at all once it stands on the ground again), so the body cannot walk the last
+                // stretch to the rim and only bounces where it stands.
+                bool qJump = !qSteep && qGrounded && (RouteNavigation.NavJump || qPlanSteep)
+                    && rimDist >= 2 && rimDist <= 6;
+                if (!qJump && !qSteep && qGrounded && _noProgressTicks >= 90 && (_noProgressTicks % 30) < 2) qJump = true;
+                // The body walks the last stretch to the rim: the run stride is eight units and the hop's own step is
+                // six, so a fast approach can step over the window the hop has to start in (two to six units before the
+                // rim, the face rising about nine units a unit).
+                bool qNearRim = RouteNavigation.NavRimValid && rimDist < 30;
                 // The recording driver's steering: the direction button whose walk the field's walk surface admits, so a
                 // blocked aim does not grind the body into a wall or an impassable slope. A WAIT (a portal crossing whose
                 // stride the runtime cannot predict) must not freeze the body: the recording driver played its recorded
@@ -906,29 +940,19 @@ public partial class PortableRouteVerifier : Node
                     field.ActorPosition(playerIdx), ways, wx - px, wz - pz, _noProgressTicks);
                 int pad = steer != null && !RouteNavigation.NavWait ? RouteNavigation.PadMask(steer) : 0;
                 if (pad == 0)
-                    pad = FieldSteerPad(field, wx - px, wz - pz, qJump, qSteep ? int.MinValue : px, pz, run: !qSteep);
+                    pad = FieldSteerPad(field, wx - px, wz - pz, qJump && qGrounded, qSteep ? int.MinValue : px, pz, run: !qSteep && !qNearRim);
                 else
                 {
-                    if (!qSteep && !qPlanSteep) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
-                    if (qJump) pad |= 0x0080; // Square (jump)
+                    if (!qSteep && !qPlanSteep && !qNearRim) pad |= 0x0040; // Cross (run): a steep surface refuses the run stride.
+                    if (qJump && qGrounded) pad |= 0x0080; // Square (jump)
                 }
-                // A steep triangle does not answer a grounded pad (80082620 slides the body down it and stands it):
-                // retail climbs such a slope by holding the jump button until its own jump fires (StillFrames past
-                // 0x20 with the button held), and the direction applies while the body is in the air.
-                if (qSteep)
-                {
-                    // The controlled player does not slide: the slide (80082620) is skipped for the controlled actor
-                    // (its +0 bit 0x4000 is in the gate 0x41000), so the pad still steers the body on a slope and it
-                    // walks up the face (the walk from a steep triangle has no slope test, 8007bd08). The jump button
-                    // stays held: the slope jump (past 0x20 with 0x80 held, 8009f6a8) is the only jump a body on a
-                    // steep triangle may make, the ordinary hop is refused there.
-                    pad |= 0x0080;
-                }
+                if ((++_navTrace % 10) == 0)
+                    GD.Print($"NAV step={_stepIndex} quad={quad} aim=({wx},{wz}) steer={steer} jump={qJump} rim={rimDist:0} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} note={RouteNavigation.NavNote}");
                 // The jump is the only control a steep triangle answers: watch its bits (8009f6a8).
                 uint jumpFlags = field.Interpreter.Entities[playerIdx].Flags0 & 0x1800;
                 if (jumpFlags != _lastJumpFlags)
                 {
-                    GD.Print($"JUMP step={_stepIndex} flags={jumpFlags:x4} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} still={field.Interpreter.StillFrames} pad=0x{pad:x4}");
+                    GD.Print($"JUMP step={_stepIndex} flags={jumpFlags:x4} at=({px},{pz}) mat={field.Actor(playerIdx).Material:x8} still={field.Interpreter.StillFrames} launch={field.State.Launch.Enabled} pad=0x{pad:x4}");
                     _lastJumpFlags = jumpFlags;
                 }
                 Process(field, pad);
@@ -1040,12 +1064,9 @@ public partial class PortableRouteVerifier : Node
                 dx = (int)(Math.Cos(rad2) * 100); dz = (int)(-Math.Sin(rad2) * 100);
                 // The recording driver held the step's buttons for the whole step, so a :jump step keeps the jump
                 // button down (the press edge fires once, and retail jumps again from a steep triangle the actor
-                // stands on). A player who runs into a steep slope presses it again: the walk stops against the
-                // slope, and the jump carries the actor over it (the airborne walk does not test the slope height).
-                if (++_headFrames % 12 == 1) { _headAnchorX = px; _headAnchorZ = pz; }
-                bool stuck = Math.Abs(px - _headAnchorX) + Math.Abs(pz - _headAnchorZ) < 8;
-                bool mash = !jump && stuck && ((_headFrames / 2) & 1) == 0;
-                Process(field, FieldSteerPad(field, dx, dz, jump || mash, int.MinValue, 0, run: run));
+                // stands on). A player who runs into a wall does not hop at it: the hop needs a press edge and the
+                // body would only bounce where it stands, so a step without :jump keeps its direction.
+                Process(field, FieldSteerPad(field, dx, dz, jump, int.MinValue, 0, run: run));
                 return;
             }
 
@@ -1322,20 +1343,7 @@ public partial class PortableRouteVerifier : Node
 
     private static readonly int[] DetourBiases = [0, 0x300, -0x300, 0x500, -0x500, 0x700, -0x700, 0x800];
 
-    private int _navAnchorX = int.MinValue, _navAnchorZ, _navMashFrames;
 
-    /// <summary>
-    /// The recording driver's stuck mash (its heading step): a player who walks into a slope presses jump again.
-    /// The jump button is held on every other frame while the body stands still; on a steep triangle retail's own
-    /// jump needs the body to have stood still for 0x20 frames, and off one the button's press edge fires at once.
-    /// </summary>
-    private bool StuckMashJump(int px, int pz)
-    {
-        if (_navAnchorX == int.MinValue) { _navAnchorX = px; _navAnchorZ = pz; _navMashFrames = 0; return false; }
-        if (++_navMashFrames % 12 == 1) { _navAnchorX = px; _navAnchorZ = pz; }
-        bool stuck = Math.Abs(px - _navAnchorX) + Math.Abs(pz - _navAnchorZ) < 8;
-        return stuck && ((_navMashFrames / 2) & 1) == 0;
-    }
     private int UpdateStuckBias(int px, int pz)
     {
         if (_lastPx == int.MinValue) { _lastPx = px; _lastPz = pz; return 0; }
@@ -1375,15 +1383,20 @@ public partial class PortableRouteVerifier : Node
     private int _navTrace;
     private uint _lastJumpFlags;
     private (int X, int Z, int Quad) _planKey = (int.MinValue, int.MinValue, int.MinValue);
+    private int _planStart = int.MinValue;
     private (double X, double Z)? _planPoint;
     private RouteFieldTrigger.Goal? _planGoal;
 
     private ((double X, double Z)? Point, RouteFieldTrigger.Goal? Goal) NavigationAim(PortableFieldStage field, int playerIdx, int gx, int gz, int quad)
     {
-        if (_planTick == int.MinValue || _totalTicks - _planTick >= 6 || _planKey != (gx, gz, quad))
+        // The plan is the body's own path, so it changes with the triangle the body stands on: a body that has just
+        // landed on a face must not walk on with the aim of the floor it came from (it would step off the face).
+        int start = field.Actor(playerIdx).Triangles[field.ActorLayer(playerIdx)];
+        if (_planTick == int.MinValue || _totalTicks - _planTick >= 6 || _planKey != (gx, gz, quad) || _planStart != start)
         {
             _planTick = _totalTicks;
             _planKey = (gx, gz, quad);
+            _planStart = start;
             var me = field.ActorPosition(playerIdx);
             _planPoint = RouteNavigation.NavigateAim(field.Walkmesh, field, field.Interpreter, me, gx, gz, quad, out _planGoal);
         }

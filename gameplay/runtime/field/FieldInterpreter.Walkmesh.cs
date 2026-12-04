@@ -15,6 +15,9 @@ public sealed partial class FieldInterpreter
     /// <summary>Diagnostic seam: the move (80084a40) reports the height it worked with. Null (the default) costs nothing.</summary>
     public static Action<string>? MoveTrace;
 
+    /// <summary>Diagnostic seam: the walk step (80082d94) reports what it was given. Null (the default) costs nothing.</summary>
+    public static Action<string>? StepTrace;
+
     /// <summary>The walk surface of the host's walkmesh (null for a host without one: the opcode harness, whose oracles stub
     /// the walk and the move).</summary>
     public FieldWalkSurface? WalkSurface
@@ -91,6 +94,7 @@ public sealed partial class FieldInterpreter
             }
         var body = Body(index);
         bool ground = (entity.Flags0 & 0x41800) == 0 && actor.Carrier == 0xff;
+        StepTrace?.Invoke($"step actor={index} dir={direction} ground={ground} step=({step.X},{step.Z}) vel=({actor.Velocity.X},{actor.Velocity.Z}) m40=({actor.Motion40.X},{actor.Motion40.Z}) mspd={actor.ModelSpeed} anim={actor.Animation} animSpd={actor.AnimationSpeed} mrate={actor.ModelRate} m82={actor.Model82} obj=0x{entity.ObjectFlags:x} f4={entity.Flags4:x} mat={actor.Material:x8} tri=T{actor.Triangles[layer]} carrier={actor.Carrier} ctl={Host.ControlledActor}");
         var edge = default(FieldWalkSurface.Edge);
         int result = surface.Step(body, ref step, (short)direction, ground, Host.PartyActorsSuspended, ref edge);
         entity.Flags0 = (body.Flags0 & ~0x600u) | (own & 0x600);                                    // 80082f30

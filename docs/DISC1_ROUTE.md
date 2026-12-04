@@ -81,6 +81,37 @@ until one won.
 - **A scripted defeat** (OP25) ends the battle with no end pose. A fast command could lose an event Gear action's end
   report and hang the closing in retail; Xeno reports it first.
 
+## Field 66: the Aveh excavation site
+
+Field 66 is the excavation bowl (the longplay's "Aveh excavation sight#8", where the party walks in the red Weltall).
+Its walkmesh is a stepped cone: the floor at walkmesh y = -72 (the entrance niche and the big floor), then the
+terraces at -96, -120, -144, -167 (the balcony over trigger quad 2), -192, -216, -264, -288, -336, -360, -408, -432,
+-480 and -504 at the rim. The stable triangles form 17 components and every link between them is a steep face
+(material 0x400022). The entrance niche (component 16, x 1573..1725, z -186..677; the field's entry 0 is
+1694,306) has nothing but those faces on its west side, so its only other exit is trigger quad 0 (x 1479..1784,
+z 599..860), which sends the party back to field 65.
+
+What retail's movement rules mean for that bowl (Noah's field.cpp is the oracle):
+
+- **A steep face is a way down, never a way up.** The grounded crossing (8007bef4) refuses a step onto a steep
+  triangle whose surface is above the feet, so a wall stops the body. The airborne crossing (8007c694) has no such
+  test, but the airborne landing refuses a surface above the feet, so a hop cannot land on a face either.
+- **The player slides.** 80082620 runs for every actor that is neither jumping (+0 0x800) nor held or falling: its
+  gate is !_800_isJumping && (flags & 0x41000) == 0, and 0x41000 is the held height (0x40000) or the falling flag
+  (0x1000), *not* the controlled actor's 0x4000. The slide adds the down-slope direction to +0x40 and stands the
+  actor (+0x104 | 0x8000); the stopped bit makes the walk take the +0x40 branch, so the player loses the direction
+  while it slides.
+- **A stable ledge is walked up.** The 3-D re-aim (8007bd08) turns the step towards the target in three dimensions,
+  so the body climbs a stable step; a drop of 64 units or more is taken as it is and the body falls.
+
+So the niche is a dead end on foot and the recorded route's `66:q2` cannot be walked to: trigger quad 2
+(x 208..393, z -1021..-950, planar) hangs over the void beside the -167 balcony (component 15), 95 units above the
+floor. Retail gets the party out with the scripted lift: field 66's script has the lift actor (actor 14) that reads a
+position (2d), stores the two ends (38/39) and moves itself with fe 1c (80098a7c, an exact point off the surface);
+the party rides it as a carrier. The official guide describes the same device in the cave: "climb on the elevator.
+Face the lighted control panel and press X to descend."
+
+
 ## Known limits
 
 - **Replays are not fully deterministic.** A replay from the same save with the same inputs can drift by a tick and flip

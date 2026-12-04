@@ -27,6 +27,14 @@ internal static class RouteNavigation
     internal static bool NavJump;
     /// <summary>The triangles the path steps on next are steep: the player crosses them with the jump held.</summary>
     internal static bool NavSteep;
+    /// <summary>
+    /// The rim the body has to step onto: the shared edge of the path's first triangle and the steep one after it.
+    /// The hop onto a face has to start a few units before it: the body's own step is six units and the face rises
+    /// about nine units a unit, so a hop from the rim itself lands tens of units up the face, above the apex's
+    /// feet, and the airborne landing refuses it (8007c694).
+    /// </summary>
+    internal static (double X0, double Z0, double X1, double Z1) NavRim;
+    internal static bool NavRimValid;
     internal static bool NavWait { get; private set; }
     private static Xeno.Disc.FieldWalkmesh? _navMesh;
     private static Dictionary<int, List<int>> _navCross = new();
@@ -44,7 +52,7 @@ internal static class RouteNavigation
     internal static (double X, double Z)? NavigateAim(Xeno.Disc.FieldWalkmesh? mesh, Xeno.Field.IFieldHost host, Xeno.Field.FieldInterpreter interpreter, Fixed3 me, int gx, int gz, int quad, out RouteFieldTrigger.Goal? resolvedQuad, int boxTarget = -1, int roundTarget = -1)
     {
         int approachTarget = boxTarget >= 0 ? boxTarget : roundTarget;
-        NavNote = "no walkmesh"; NavPathTriangles = -1; NavJump = NavWait = false; NavSteep = false; _navPortal = null; resolvedQuad = null;
+        NavNote = "no walkmesh"; NavPathTriangles = -1; NavJump = NavWait = false; NavSteep = false; NavRimValid = false; _navPortal = null; resolvedQuad = null;
         (double X, double Z)? Wait(string reason) { NavWait = true; NavNote += " " + reason; return null; }
         int controlled = host.ControlledActor, layer = host.ActorLayer(controlled);
         if (mesh == null || mesh.Layers.Length < 2 || (uint)layer >= (uint)mesh.Layers.Length - 1) return Wait("no navigation surface");
@@ -123,8 +131,12 @@ internal static class RouteNavigation
         bool Free(int l) => host.PartyActorsSuspended || ((body.Flags4 >> ((l + 3) & 31)) & 1) != 0;
         var surface = interpreter.WalkSurface ?? new Xeno.Field.FieldWalkSurface(mesh, host.Ratan2);
         var crossingBody = new Xeno.Field.FieldWalkSurface.Body { Flags0 = walkFlags, Flags4 = body.Flags4 };
-        bool ground = (walkFlags & 0x41800) == 0 && host.Actor(controlled).Carrier == 0xff;
-        bool Crossing(int from, double fx, double fz, (double X, double Z) to, int? feet = null)
+        // The plan is walked, so the crossings are the grounded ones (8007bac0) whatever the actor's own jump state
+        // is when the plan is made: a plan that changed with every hop would aim the body at a different place each
+        // time it landed. Where the walk has to jump onto a face, the edge is a jump edge (the airborne crossing,
+        // 8007c694, which has no slope test) and the plan asks for the jump.
+        bool ground = true;
+        bool Crossing(int from, double fx, double fz, (double X, double Z) to, int? feet = null, bool? walkGround = null)
         {
             int l = from >> 16, sx = (int)(fx * 65536), sz = (int)(fz * 65536);
             crossingBody.Layer = l; crossingBody.Triangles[l] = (short)from;
@@ -132,7 +144,7 @@ internal static class RouteNavigation
             crossingBody.Position = new(sx, y << 16, sz);
             var step = new Fixed3(unchecked((int)(to.X * 65536) - sx), 0, unchecked((int)(to.Z * 65536) - sz));
             int direction = step.X != 0 || step.Z != 0 ? -(short)host.Ratan2(step.Z, step.X) & 0xfff : host.Actor(controlled).Direction106 & 0xfff;
-            return surface.CheckStep(crossingBody, step, direction, ground, host.PartyActorsSuspended) == 0;
+            return surface.CheckStep(crossingBody, step, direction, walkGround ?? ground, host.PartyActorsSuspended) == 0;
         }
         (double X, double Z)? AlignOrWait()
         {
@@ -305,6 +317,9 @@ internal static class RouteNavigation
         // The first pass plans the walkable route; a later pass allows the slope when no walkable
         // one exists.
         bool allowSteep = false;
+        int climbTrace = 0;
+        // The path's edges the body has to jump (onto a steep face the grounded walk refuses).
+        var jumpEdges = new HashSet<(int From, int To)>();
         int Climb(int from, int to)
         {
             if (from >> 16 == to >> 16)
@@ -313,15 +328,23 @@ internal static class RouteNavigation
                 double fx = from == actorStart ? x : (int)a.X, fz = from == actorStart ? z : (int)a.Z;
                 int? feet = from == actorStart ? me.Y >> 16 : null;
                 var end = ((double)(int)b.X, (double)(int)b.Z);
-                // A steep triangle (material bit 0x400000) is walked, not refused: the controlled player does not slide
-                // (80082620 skips the controlled actor, whose +0 bit 0x4000 is in the gate 0x41000), so it holds a slope
-                // and the walk from a steep triangle has no slope test (8007bd08). The crossing test refuses only the
-                // step whose surface lies above the feet (8007bef4): the rim of a cliff, where the slope's surface
-                // stands level with the feet, is admitted and the player walks up the face from there. The first pass
-                // keeps off the slopes the body cannot hold; a later pass allows them.
+                // A steep triangle (material bit 0x400000) is a way down: the grounded crossing (8007bef4) refuses a
+                // step onto a steep triangle whose surface lies above the feet, so a wall stops the body, and the
+                // slide (80082620, whose gate 0x41000 is the held height or the falling flag and not the controlled
+                // actor's 0x4000) carries the body down the face it stands on. The walk from a steep triangle has no
+                // slope test (the start steep bypasses it, 8007bef4), so the rim of a cliff, where the slope's
+                // surface stands level with the feet, is admitted. The first pass keeps off the slopes; a later pass
+                // allows them.
                 bool steepTarget = (Word(to) & 0x400000) != 0;
-                if (!allowSteep && steepTarget) return -1;
-                if (Crossing(from, fx, fz, end, feet)) return 0;
+                bool trace = System.Environment.GetEnvironmentVariable("XENO_CLIMB_TRACE") == "1" && climbTrace < 60 && (from == actorStart || to == actorStart || steepTarget);
+                if (!allowSteep && steepTarget) { if (trace) { climbTrace++; GD.Print($"CLIMB refuse steep from={from & 0xffff} to={to & 0xffff} pass={(allowSteep ? 1 : 0)}"); } return -1; }
+                if (Crossing(from, fx, fz, end, feet)) { if (trace) { climbTrace++; GD.Print($"CLIMB ok from={from & 0xffff} to={to & 0xffff} steep={steepTarget} feet={(feet.HasValue ? feet.Value : mesh.Layers[from >> 16].Height(from & 0xffff, (int)fx, (int)fz))} end=({end.Item1:0},{end.Item2:0})"); } return 0; }
+                // A steep face the grounded walk refuses (8007bef4 stops at a steep triangle whose surface is above
+                // the feet): the player jumps onto it instead. The airborne walk has no slope test (8007c694), so the
+                // hop carries the body over the rim the grounded walk stops at, and the landing admits the face when
+                // the hop starts a few units before the rim. The edge is a jump edge: the plan asks for the jump and
+                // the rim it starts from is the edge the body steps onto.
+                if (steepTarget && Crossing(from, fx, fz, end, feet, walkGround: false)) { jumpEdges.Add((from, to)); if (trace) { climbTrace++; GD.Print($"CLIMB jump-edge from={from & 0xffff} to={to & 0xffff}"); } return 0; }
                 // The last pass: the live walk (native step with its wall slide, frame by frame) carries the body across.
                 if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
                 // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
@@ -416,6 +439,10 @@ internal static class RouteNavigation
         // Layer changes under the actor (it already stands where the other surface meets its feet): the path goes on from
         // the last of them, on that layer.
         int first = 0;
+        // The path's first jump edge (onto a face the grounded walk refuses): the body has to hop onto it, so the
+        // look-ahead stops at the rim it starts from and the rim is the edge the body steps onto.
+        int jumpIndex = -1;
+        for (int k = first; k + 1 < path.Count; k++) if (jumpEdges.Contains((path[k], path[k + 1]))) { jumpIndex = k; break; }
         while (first + 1 < path.Count && path[first + 1] >> 16 != path[first] >> 16 && Inside(path[first + 1], x, z))
         {
             if (Climb(path[first], path[first + 1]) == 1)
@@ -436,6 +463,16 @@ internal static class RouteNavigation
         // taken at its rim, where the slope's surface stands level with the feet. The look-ahead stops at that rim:
         // the body has to step onto the slope before it can walk on it, and an aim beyond the wall sends it the
         // wrong way.
+        void SetRim(int from, int to)
+        {
+            NavRimValid = false;
+            if (from >> 16 != to >> 16) return;
+            var w = Tri(from); int next = to & 0xffff, l = from >> 16;
+            (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : w.CA == next ? (w.C, w.A) : (-1, -1);
+            if (a < 0) return;
+            var va = Vertex(l, a); var vb = Vertex(l, b);
+            NavRim = (va.X, va.Z, vb.X, vb.Z); NavRimValid = true;
+        }
         bool Climbs(int from, int to)
         {
             if ((Word(to) & 0x400000) == 0 || (Word(from) & 0x400000) != 0) return false;
@@ -462,7 +499,7 @@ internal static class RouteNavigation
             {
                 // Do not smooth past a recovered turn until native movement crosses its shared edge.
                 points.Add(portal); onPath.Add(path[k + 1]); changes = true;
-                if (k == first && Climbs(path[k], path[k + 1])) steepPoint = points.Count - 1;
+                if (k == first && Climbs(path[k], path[k + 1])) { steepPoint = points.Count - 1; SetRim(path[k], path[k + 1]); }
                 if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], portal, (portalCenter.X, portalCenter.Z), path.Skip(first).Take(13).ToArray()); }
                 NavNote += $" portal={path[k] >> 16}:{path[k] & 0xffff}->{path[k + 1] & 0xffff}";
                 break;
@@ -470,16 +507,21 @@ internal static class RouteNavigation
             var w = Tri(path[k]); int next = path[k + 1] & 0xffff, l = path[k] >> 16;
             (int a, int b) = w.AB == next ? (w.A, w.B) : w.BC == next ? (w.B, w.C) : (w.C, w.A);
             var pa = Vertex(l, a); var pb = Vertex(l, b);
-            points.Add(((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2));
-            if (k == first && Climbs(path[k], path[k + 1])) steepPoint = points.Count - 1;
+            var rim = ((pa.X + pb.X) / 2, (pa.Z + pb.Z) / 2);
+            bool hop = k == jumpIndex;
+            points.Add(rim);
+            if (hop) { steepPoint = points.Count - 1; SetRim(path[k], path[k + 1]); }
+            if (k == first && !hop && Climbs(path[k], path[k + 1])) { steepPoint = points.Count - 1; SetRim(path[k], path[k + 1]); }
             if (k == first) { var portalCenter = Centroid(path[k + 1]); firstPortal = new(host, controlled, path[k], path[k + 1], points[^1], (portalCenter.X, portalCenter.Z), path.Skip(first).Take(13).ToArray()); }
         }
         if (!changes && points.Count < 12) { onPath.Add(path[^1]); var end = goals.Contains(path[^1]) ? (X: (double)gx, Z: (double)gz) : (Centroid(path[^1]).X, Centroid(path[^1]).Z); points.Add(end); }
+        // A jump edge the look-ahead does not reach still names the rim the body hops from.
+        if (jumpIndex >= 0 && steepPoint < 0) SetRim(path[jumpIndex], path[jumpIndex + 1]);
         // The look-ahead stops at the cliff the body still has to step onto.
         int pointLimit = steepPoint >= 0 ? steepPoint : points.Count - 1;
         NavPathTriangles = path.Count;
         NavNote += $" path={path.Count}{(NavJump ? " jump" : "")} next=[{string.Join(",", System.Linq.Enumerable.Select(System.Linq.Enumerable.Take(path, 4), n => $"{n >> 16}:{n & 0xffff}"))}]";
-        bool Line(double fx, double fz, (double X, double Z) to)
+        bool Line(double fx, double fz, (double X, double Z) to, bool hop = false)
         {
             int t = start, previous = -1;
             if (!Inside(t, fx, fz))
@@ -488,7 +530,9 @@ internal static class RouteNavigation
                 t = -1; foreach (int n in Next(start)) if (n >> 16 == layer && onPath.Contains(n) && Inside(n, fx, fz)) t = n;
                 if (t < 0) return false;
             }
-            if (!Crossing(t, fx, fz, to, fx == x && fz == z ? me.Y >> 16 : null)) return false;
+            // A hop point (the rim of a face) is reached by the jump, not by the walk: the airborne crossing has no
+            // slope test (8007c694), while the ground step onto the face is refused (8007bef4).
+            if (!Crossing(t, fx, fz, to, fx == x && fz == z ? me.Y >> 16 : null, hop ? (bool?)false : null)) return false;
             for (int steps = 0; steps < 256; steps++)
             {
                 if (Inside(t, to.X, to.Z)) return true;
@@ -507,12 +551,12 @@ internal static class RouteNavigation
             }
             return false;
         }
-        bool Clear((double X, double Z) to)
+        bool Clear((double X, double Z) to, bool hop = false)
         {
             double dx = to.X - x, dz = to.Z - z, length = Math.Sqrt(dx * dx + dz * dz);
             if (length < 1) return true;
             double ox = -dz / length * 12, oz = dx / length * 12;
-            return Line(x, z, to) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz)) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz));
+            return Line(x, z, to, hop) && Line(x + ox, z + oz, (to.X + ox, to.Z + oz), hop) && Line(x - ox, z - oz, (to.X - ox, to.Z - oz), hop);
         }
         // At a point already (a stair or ramp's foot, where the one-chord probes admit nothing farther), the live walk
         // reaches on toward a farther point along its walls.
@@ -524,8 +568,8 @@ internal static class RouteNavigation
                 if (Walked(actorStart, x, z, points[k], me.Y >> 16)) { _navPortal = null; NavNote += $" walked-ahead={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
             return null;
         }
-        for (int k = pointLimit; k >= 0; k--) if (Clear(points[k])) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
-        for (int k = pointLimit; k >= 0; k--) if (Line(x, z, points[k])) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = pointLimit; k >= 0; k--) if (Clear(points[k], k == steepPoint)) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" aim={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
+        for (int k = pointLimit; k >= 0; k--) if (Line(x, z, points[k], k == steepPoint)) { if (WalkedAhead(k) is { } ahead) return ahead; _navPortal = firstPortal is { } selectedPortal ? selectedPortal with { Targeted = k == 0 } : null; NavNote += $" narrow={k}:({points[k].X:0},{points[k].Z:0})"; return points[k]; }
         var into = Centroid(path[Math.Min(1, path.Count - 1)]);
         if (Crossing(actorStart, x, z, (into.X, into.Z), me.Y >> 16))
         { NavNote += $" centroid=({into.X:0},{into.Z:0})"; return (into.X, into.Z); }

@@ -251,7 +251,7 @@ public sealed class FieldWalkSurface
         }
         slide = ProbeBlocked(body, step, direction, true, suspended, ref edge);
         if (slide) Slide(angle, edge, ref vector);
-        Trace?.Invoke($"ground step dir={direction} slide={slide} vec=({vector.X},{vector.Z}) edge=({edge.X0},{edge.Z0})->({edge.X1},{edge.Z1}) tri=L{body.Layer}:T{body.Triangles[body.Layer]}");
+        Trace?.Invoke($"ground step dir={direction} slide={slide} vec=({vector.X},{vector.Z}) edge=({edge.X0},{edge.Z0})->({edge.X1},{edge.Z1}) tri=L{body.Layer}:T{body.Triangles[body.Layer]} at=({body.Position.X >> 16},{body.Position.Y >> 16},{body.Position.Z >> 16}) mat={body.Material:x8}");
         if (Walk(vector, body, suspended, true, true, ref edge, out var at, out uint material) == -1) return -1;
         int feet = (short)(body.Position.Y >> 16);
         bool aim = at.Y < feet || (material & 0x200000) != 0
