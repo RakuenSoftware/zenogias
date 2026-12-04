@@ -114,6 +114,10 @@ public sealed partial class BattleEffectVm
     private static void Register(Handler handler, params int[] opcodes) { foreach (int op in opcodes) Main[op] = handler; }
     private static void RegisterSub(SubHandler handler, params int[] subs) { foreach (int sub in subs) Subs[sub] = handler; }
 
+    /// <summary>Diagnostic seam: the sprite program traces (the task, the opcode and the word it writes). Null (the
+    /// default) costs nothing.</summary>
+    public static Action<string>? Trace;
+
     /// <summary>[800591a8]: the battle's sprite scale (2000h, written by 80024f40 and 800b8870 and never otherwise).</summary>
     public const int BattleScale = 0x2000;
 

@@ -104,7 +104,7 @@ public partial class PortableRouteVerifier : Node
             }
             if (!string.IsNullOrEmpty(_shotDir))
                 Directory.CreateDirectory(_shotDir);
-            if (_traceWalk) FieldWalkSurface.Trace = m => GD.Print("WALK: " + m);
+            if (_traceWalk) { FieldWalkSurface.Trace = m => GD.Print("WALK: " + m); FieldInterpreter.MoveTrace = m => GD.Print("MOVE: " + m); Xeno.Battle.BattleEffectVm.Trace = m => GD.Print("SPRITE: " + m); }
             else if (_walkTraceField >= 0) FieldWalkSurface.Trace = m =>
             {
                 if (_lastField != _walkTraceField) return;

@@ -200,7 +200,7 @@ public sealed class FieldWalkSurface
         int turn = (0xc00 - (short)direction) & 0xfff;
         int along = -_ratan2(edge.Z1 - edge.Z0, edge.X1 - edge.X0) & 0xfff;
         turn = (turn + along) & 0xfff;
-        if ((uint)(turn - 0x80) >= 0xf01) { vector = default; return; }
+        if ((uint)(turn - 0x80) >= 0xf01) { Trace?.Invoke($"slide blocked turn={turn:x4} edge=({edge.X0},{edge.Z0})->({edge.X1},{edge.Z1})"); vector = default; return; }
         int dx, dz;
         if (turn < 0x800) { dx = edge.X0 - edge.X1; dz = edge.Z0 - edge.Z1; } else { dx = edge.X1 - edge.X0; dz = edge.Z1 - edge.Z0; }
         BattlingMath.Normalize(dx, 0, dz, out var n);
@@ -244,9 +244,9 @@ public sealed class FieldWalkSurface
         {
             slide = ProbeBlocked(body, step, direction, false, suspended, ref edge);
             if (slide) Slide(angle, edge, ref vector);
-            if (Walk(vector, body, suspended, false, true, ref edge, out var point, out _) == -1) return -1;
+            if (Walk(vector, body, suspended, false, true, ref edge, out var point, out _) == -1) { Trace?.Invoke($"airborne walk blocked feet={(body.Position.Y >> 16)} vec=({vector.X},{vector.Z})"); return -1; }
             if ((body.Flags0 & 0x40000) != 0) point.Y = body.Elevation;
-            else if (unchecked(point.Y << 16) < body.Position.Y) return -1;
+            else if (unchecked(point.Y << 16) < body.Position.Y) { Trace?.Invoke($"airborne landing blocked point=({point.X},{point.Y},{point.Z}) feet={(body.Position.Y >> 16)} vec=({vector.X},{vector.Z})"); return -1; }
             return Arrive(body, ref step, vector, point.Y);
         }
         slide = ProbeBlocked(body, step, direction, true, suspended, ref edge);

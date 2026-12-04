@@ -12,6 +12,9 @@ public sealed partial class FieldInterpreter
 {
     private FieldWalkSurface? _walkSurface;
 
+    /// <summary>Diagnostic seam: the move (80084a40) reports the height it worked with. Null (the default) costs nothing.</summary>
+    public static Action<string>? MoveTrace;
+
     /// <summary>The walk surface of the host's walkmesh (null for a host without one: the opcode harness, whose oracles stub
     /// the walk and the move).</summary>
     public FieldWalkSurface? WalkSurface
@@ -202,7 +205,9 @@ public sealed partial class FieldInterpreter
                 actor.Ground = (short)carrierTop; at = at with { Y = carrierTop << 16 };
             }
             if ((entity.Flags0 & 0x40000) != 0) { at = at with { Y = actor.Elevation << 16 }; actor.Lift = 0; }
+            MoveTrace?.Invoke($"move in y={(body.Position.Y >> 16)} lift={actor.Lift} ground={actor.Ground} flags={entity.Flags0:x} vel=({actor.Velocity.X},{actor.Velocity.Z})");
             at = at with { Y = unchecked(at.Y + actor.Lift) };
+            MoveTrace?.Invoke($"move lift={actor.Lift} atY={at.Y >> 16} ground={actor.Ground} feet={(short)(at.Y >> 16)}");
             Host.SetActorLayer(index, layer);
             uint material = MaterialAt(surface, index, layer);
             if ((short)layer != (short)startLayer) entity.Flags0 &= ~0x4000000u;
@@ -234,12 +239,14 @@ public sealed partial class FieldInterpreter
             }
             if (!undo)
             {
+                MoveTrace?.Invoke($"move kept y={at.Y >> 16} lift={actor.Lift} fall={actor.Fall} flags={entity.Flags0:x}");
                 Place(index, at, layer);
                 actor.Material = unchecked((int)MaterialAt(surface, index, layer));                   // 852ac
                 RecordTrail(index);
                 return;
             }
             // 800852c0: the move is undone.
+            MoveTrace?.Invoke($"move undone y={at.Y >> 16} lift={actor.Lift} ground={actor.Ground} thickness-threshold");
             at = new(start.X, at.Y, start.Z); layer = startLayer; actor.Fall = 0; Array.Copy(saved, actor.Triangles, 4);
             if (actor.Ground != feet) actor.Lift = unchecked(actor.Lift + actor.Gravity);
             if (actor.Lift < 0) { actor.Lift = 0; at = at with { Y = start.Y }; }

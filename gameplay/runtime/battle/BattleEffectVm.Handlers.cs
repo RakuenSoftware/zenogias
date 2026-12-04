@@ -436,7 +436,9 @@ public sealed partial class BattleEffectVm
         Register(static (vm, task, at, o) =>
         {
             int v = task.Travelling && task.TravelS32(0) != 0 ? task.TravelS32(0) : vm.Speed(task, o[0]);
-            task.Set32(0x10, (v << 8) / Math.Max(1, task.TimeFactor)); return Exit.Advance;
+            task.Set32(0x10, (v << 8) / Math.Max(1, task.TimeFactor));
+            BattleEffectVm.Trace?.Invoke($"a1 {task.Name} operand={(sbyte)o[0]} speed={v} time={task.TimeFactor} m82={task.S16(0x82)} vy={task.S32(0x10)} gravity={task.S32(0x1c)}");
+            return Exit.Advance;
         }, 0xa1);
         // a6 800218dc: +10 += (((s8 << 4) * (skip+1) * +82) >> 12 << 16) / time factor, unless travelling (+a8 bit 0).
         Register(static (vm, task, at, o) =>
