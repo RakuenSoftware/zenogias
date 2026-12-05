@@ -8,24 +8,34 @@
     <AssemblyName>Xeno</AssemblyName>
     <!-- The engine is the vendored binary SDK from wol-engine-release (packaging/vendor_engine.py), never its source. -->
     <WolEngineSdkRoot>$(MSBuildProjectDirectory)/addons/wol_engine/platforms/$(WolEngineTarget)</WolEngineSdkRoot>
-    <!-- The published player carries the Release Godot API. Godot's own SDK already maps Debug
-         to the Debug API and ExportRelease to the Release one; overriding it here as Release only
-         for the Release configuration made the export fall back to Debug and ship the wrong assembly. -->
     <GodotApiConfiguration Condition="'$(Configuration)' != 'Debug'">Release</GodotApiConfiguration>
   </PropertyGroup>
-  <!-- The exported release (packaging/export_linux.sh): precompiled (ReadyToRun) so the launch does not wait on the JIT.
-       XenoReadyToRun=false turns it off for comparison. -->
   <PropertyGroup Condition=" '$(Configuration)' == 'ExportRelease' AND '$(XenoReadyToRun)' != 'false' ">
     <PublishReadyToRun>true</PublishReadyToRun>
   </PropertyGroup>
   <PropertyGroup>
-    <!-- build/: local build output, including the export's copy of this project. -->
-    <DefaultItemExcludes>$(DefaultItemExcludes);build/**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);build/**;gameplay/**</DefaultItemExcludes>
   </PropertyGroup>
   <ItemGroup>
-    <Compile Remove="tests/domain/**/*.cs;tests/media/**/*.cs;tests/fieldvm/**/*.cs;tests/decode3d/**/*.cs;tests/decoders/**/*.cs;tests/battleui/**/*.cs" />
+    <Compile Remove="tests/**/*.cs" />
+    <ProjectReference Include="gameplay/Xeno.Gameplay.csproj" />
     <Using Include="System.Collections.Generic" />
   </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' AND Exists('tests/PortableRuntimeContracts.cs')">
+    <Compile Include="tests/PortableRuntimeContracts.cs" />
+    <Compile Include="tests/PortableRouteVerifier.cs" />
+    <Compile Include="tests/RouteBattlePlayer*.cs" />
+    <Compile Include="tests/RouteFoot*.cs" />
+    <Compile Include="tests/RouteTargetNavigation.cs" />
+    <Compile Include="tests/RouteFieldAvoidance.cs" />
+    <Compile Include="tests/RouteFieldInteraction.cs" />
+    <Compile Include="tests/RouteFieldTrigger.cs" />
+    <Compile Include="tests/RouteFieldTalk.cs" />
+    <Compile Include="tests/RouteNavigation.cs" />
+    <Compile Include="tests/battlevm/FieldReach.cs" />
+    <Compile Include="tests/GearPlayer*.cs" />
+  </ItemGroup>
   <Import Project="$(WolEngineSdkRoot)/WolEngine.props" />
+  <Import Project="$(WolEngineCoreRoot)/WolEngine.PS1.props" />
   <Import Project="$(WolEngineSdkRoot)/GodotApi.props" />
 </Project>

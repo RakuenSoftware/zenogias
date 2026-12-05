@@ -324,8 +324,8 @@ foreach (var path in args)
         # A whitelist keeps local discs, caches, test assets and unrelated engine content out of the exporter.
         with tempfile.TemporaryDirectory(prefix="zenogias-export-", dir=self.cache, delete=not self.args.keep_stage) as temp:
             stage = Path(temp)
-            for name in ("project.godot", "Xeno.csproj", "global.json", "Directory.Build.props",
-                         "export_presets.cfg", "runtime", "scenes", "installation", "assets"):
+            for name in ("project.godot", "Xeno.csproj", "EngineBootstrap.cs", "global.json",
+                         "Directory.Build.props", "export_presets.cfg", "gameplay", "scenes", "assets"):
                 # The Godot solution file is not at the root, where it would make `dotnet build` ambiguous.
                 source = self.root / name
                 if source.is_dir():

@@ -14,6 +14,9 @@ internal static class FieldCrossingAdmissionContracts
         Func<Fixed3, int> heading = step => step.X == step.Z ? 0xe00 : throw new Exception("Synthetic direction is not the declared diagonal.");
         var body = Body(0, 25, 0, 25); var uphill = new Fixed3(50 << 16, 0, 50 << 16);
         Check(-1, body, uphill, true, false, "grounded uphill steep entry");
+        // A steep face below the feet is admitted: the crossing refuses only a steep target whose surface is above
+        // the feet (8007bef4), so the body steps down onto a slope and slides (80082620).
+        Check(0, Body(0, 25, -40, 25), uphill, true, false, "grounded downhill steep entry");
         Check(0, body, uphill, false, false, "airborne crossing primitive");
         body.Flags4 = 8; Check(0, body, uphill, true, false, "free-layer material mask"); body.Flags4 = 0;
         Check(0, body, uphill, true, true, "suspended material mask");
@@ -25,7 +28,7 @@ internal static class FieldCrossingAdmissionContracts
         mesh.Materials[1] = 0x10;
         Check(-1, body, uphill, false, false, "airborne jump class");
         Check(0, body, uphill, true, false, "ground crossing excludes jump-class mask");
-        Console.WriteLine("FIELD_CROSSING_SYNTHETIC_PASS cases=9 raw_and_probes class free suspended airborne already_steep body_immutable step_immutable");
+        Console.WriteLine("FIELD_CROSSING_SYNTHETIC_PASS cases=10 raw_and_probes class free suspended airborne already_steep body_immutable step_immutable");
 
         if (image == null) return;
         using var disc = XenoDisc.OpenImage(image); mesh = new FieldWalkmesh(FieldArchive.Load(disc, 93).Walkmesh);

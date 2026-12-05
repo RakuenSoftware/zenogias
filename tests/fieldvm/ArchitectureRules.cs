@@ -31,8 +31,8 @@ internal static class ArchitectureRules
 
     /// <summary>The interpreter, decoder and archive code.</summary>
     public static IEnumerable<string> Sources(string root) =>
-        Directory.EnumerateFiles(Path.Combine(root, "runtime", "field"), "*.cs", SearchOption.AllDirectories)
-            .Append(Path.Combine(root, "runtime", "disc", "FieldArchive.cs"));
+        Directory.EnumerateFiles(Path.Combine(root, "gameplay", "runtime", "field"), "*.cs", SearchOption.AllDirectories)
+            .Append(Path.Combine(root, "gameplay", "runtime", "disc", "FieldArchive.cs"));
 
     public static int Run(string root)
     {

@@ -31,7 +31,7 @@ internal static class ArchitectureRules
     /// <summary>The enemy AI and battle event interpreter sources.</summary>
     public static IEnumerable<string> Sources(string root)
     {
-        foreach (string folder in new[] { Path.Combine(root, "runtime", "combat", "ai"), Path.Combine(root, "runtime", "battle") })
+        foreach (string folder in new[] { Path.Combine(root, "gameplay", "runtime", "combat", "ai"), Path.Combine(root, "gameplay", "runtime", "battle") })
             if (Directory.Exists(folder))
                 foreach (string path in Directory.EnumerateFiles(folder, "*.cs", SearchOption.AllDirectories)) yield return path;
     }
