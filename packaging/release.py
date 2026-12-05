@@ -253,7 +253,19 @@ class DesktopRelease:
             with tempfile.TemporaryDirectory(prefix="zenogias-mobile-audit-", dir=self.cache) as unpacked_dir:
                 unpacked = Path(unpacked_dir)
                 self.unzip(package, unpacked)
-                self._audit_assemblies(unpacked)
+                for file in unpacked.rglob("*"):
+                    if file.is_file() and file.suffix.lower() in self.FORBIDDEN_SUFFIXES:
+                        raise RuntimeError("Source, symbols or disc data in mobile package: " + str(file))
+                    if file.is_file() and any(part in self.PRIVATE_PARTS for part in file.relative_to(unpacked).parts):
+                        raise RuntimeError("Private/development data in mobile package: " + str(file))
+                if self.native_platform == "ios":
+                    # iOS compiles managed code ahead-of-time into Xeno.framework (NativeAOT), so no .dlls ship.
+                    if not list(unpacked.rglob("Xeno.framework/Xeno")):
+                        raise RuntimeError("The iOS IPA does not carry the compiled Xeno.framework binary.")
+                    if not list(unpacked.rglob("*spatial*")):
+                        raise RuntimeError("The iOS IPA does not carry the compiled libspatial native library.")
+                else:
+                    self._audit_assemblies(unpacked)
             return
         self._audit_assemblies(output)
 
