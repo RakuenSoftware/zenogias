@@ -58,7 +58,7 @@ jobs:
             target: macos-universal
           - os: ubuntu-22.04
             target: android-arm64
-          - os: macos-15
+          - os: macos-26
             target: ios-arm64
     runs-on: ${{ matrix.os }}
     env:

@@ -343,7 +343,7 @@ foreach (var path in args)
         editor, api, templates_dir = self.prepare()
         output.mkdir(parents=True, exist_ok=True)
         # A whitelist keeps local discs, caches, test assets and unrelated engine content out of the exporter.
-        with tempfile.TemporaryDirectory(prefix="zenogias-export-", dir=self.cache, delete=not self.args.keep_stage) as temp:
+        with tempfile.TemporaryDirectory(prefix="zenogias-export-", dir=self.cache, delete=not self.args.keep_stage, ignore_cleanup_errors=True) as temp:
             stage = Path(temp)
             for name in ("project.godot", "Xeno.csproj", "EngineBootstrap.cs", "global.json",
                          "Directory.Build.props", "export_presets.cfg", "gameplay", "scenes", "assets"):
