@@ -18,20 +18,22 @@
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="tests/**/*.cs" />
-    <Compile Include="tests/PortableRuntimeContracts.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/PortableRouteVerifier.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteBattlePlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteFoot*.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteTargetNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteFieldAvoidance.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteFieldInteraction.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteFieldTrigger.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteFieldTalk.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/RouteNavigation.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/battlevm/FieldReach.cs" Condition="'$(Configuration)' == 'Debug'" />
-    <Compile Include="tests/GearPlayer*.cs" Condition="'$(Configuration)' == 'Debug'" />
     <ProjectReference Include="gameplay/Xeno.Gameplay.csproj" />
     <Using Include="System.Collections.Generic" />
+  </ItemGroup>
+  <ItemGroup Condition="'$(Configuration)' == 'Debug' AND Exists('tests/PortableRuntimeContracts.cs')">
+    <Compile Include="tests/PortableRuntimeContracts.cs" />
+    <Compile Include="tests/PortableRouteVerifier.cs" />
+    <Compile Include="tests/RouteBattlePlayer*.cs" />
+    <Compile Include="tests/RouteFoot*.cs" />
+    <Compile Include="tests/RouteTargetNavigation.cs" />
+    <Compile Include="tests/RouteFieldAvoidance.cs" />
+    <Compile Include="tests/RouteFieldInteraction.cs" />
+    <Compile Include="tests/RouteFieldTrigger.cs" />
+    <Compile Include="tests/RouteFieldTalk.cs" />
+    <Compile Include="tests/RouteNavigation.cs" />
+    <Compile Include="tests/battlevm/FieldReach.cs" />
+    <Compile Include="tests/GearPlayer*.cs" />
   </ItemGroup>
   <Import Project="$(WolEngineSdkRoot)/WolEngine.props" />
   <Import Project="$(WolEngineCoreRoot)/WolEngine.PS1.props" />
