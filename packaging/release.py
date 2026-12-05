@@ -255,7 +255,13 @@ class DesktopRelease:
                 self.unzip(package, unpacked)
                 mobile_forbidden = self.FORBIDDEN_SUFFIXES - {".xml"} if self.native_platform == "android" else self.FORBIDDEN_SUFFIXES
                 for file in unpacked.rglob("*"):
-                    if file.is_file() and file.suffix.lower() in mobile_forbidden:
+                    if not file.is_file():
+                        continue
+                    suffix = file.suffix.lower()
+                    if suffix == ".cs":
+                        if file.read_bytes().strip():
+                            raise RuntimeError("C# source content in mobile package: " + str(file))
+                    elif suffix in mobile_forbidden:
                         raise RuntimeError("Source, symbols or disc data in mobile package: " + str(file))
                     if file.is_file() and any(part in self.PRIVATE_PARTS for part in file.relative_to(unpacked).parts):
                         raise RuntimeError("Private/development data in mobile package: " + str(file))
