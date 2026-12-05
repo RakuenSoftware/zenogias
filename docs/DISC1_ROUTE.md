@@ -131,12 +131,40 @@ script variables):
 - **Actor 18 is the Memory Cube** on the -167 balcony at (475, -167, -717); the recorded route's second visit
   (`66:save:a18`) saves there.
 
+Three further facts decide how the bowl is walked, all reproduced in the current runtime.
+
+- **The elevator's deck is locked by the field's own script.** The lift's script (actor 6, entry 0x44ef) writes the
+  deck's material word with opcode 0x80 (`80 98 00 .. ..`: material 152, part 0, which replaces the word's low
+  byte; the value comes from a script variable - the campaign variable 0 at 0x4520 and variable 248 at 0x4528).
+  The deck (material index 152, the five carrier triangles T497, T498, T795, T796, T797) therefore carries 0xf8,
+  which refuses every movement class, while it is locked, and 0x20, which lets the party (class 2) walk on it,
+  when it is parked. The planner reads the patched word, so from field 66's entry 2 (the big floor, west of the
+  deck) it reports `no reachable grounded trigger interior` and the party never moves: the deck is the only link
+  between the west and the east half of the floor, and the party has to ride it, not walk across it.
+- **The party's jump arc measures about 26 units** (the sprite program's a1 gravity: the body leaves -72, peaks at
+  -98 and lands again). The floor to the Memory Cube balcony is 95 units, so the balcony is out of a single hop:
+  the way up is the run of 24-unit steps (the single triangles at -95, -120, -144, -168, -192, -217, -241) and the
+  elevator's deck.
+- **The slide runs the way down.** 80082620 adds the surface's gradient to +0x40: for all 246 steep triangles of
+  field 66 the direction that formula gives is the gradient of the surface height, i.e. the way the ground falls
+  (y grows downwards). A body on such a face therefore slides down it and is not stopped by the walk, which is
+  why the party that walks onto the niche's wall (T766) comes back to the niche's floor instead of descending
+  into the bowl.
+
 The recorded route's first visit to field 66 (tokens 400-401, `66:nav` then `66:q2`) therefore cannot be walked:
 the party arrives at the niche (field 65's trigger quad 2 exits to field 66 entry 0, the disc's own exit table)
 and nothing in the field comes to it - the lift stays at (-651,-1152) and the niche's only walkable way out is
 the wall. The second visit (tokens 406-620) is the guide's descent: the party comes back from field 71 onto the
 balcony, saves at the Memory Cube and drops down the terraces with jumps to trigger quad 1, which returns to
 field 65.
+
+The retail order the route has to walk is the guide's: field 65 -> the bowl -> the elevator's deck -> the floor ->
+the run of 24-unit steps up to the Memory Cube balcony -> trigger quad 2 -> field 71 (Balthasar's cave). The
+canonical route file must not change, so the corrected segment belongs in a copy (tests/routes/disc1.retail.route).
+For that copy the verifier's nav has to treat the deck as a moving platform and not as a walkable edge: the field
+locks the deck's material (0xf8) as soon as the lift script starts, so the party may only step onto it while the
+script leaves it walkable (0x20), ride it and step off when it is parked again. Until the nav can do that, the
+route stops at field 66's first visit and the rest of the disc-1 route after token 401 stays unverified.
 
 ## Known limits
 

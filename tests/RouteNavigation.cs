@@ -320,6 +320,7 @@ internal static class RouteNavigation
         int climbTrace = 0;
         // The path's edges the body has to jump (onto a steep face the grounded walk refuses).
         var jumpEdges = new HashSet<(int From, int To)>();
+        int traceMode = System.Environment.GetEnvironmentVariable("XENO_CLIMB_TRACE") == "2" ? 2 : System.Environment.GetEnvironmentVariable("XENO_CLIMB_TRACE") == "1" ? 1 : 0;
         int Climb(int from, int to)
         {
             if (from >> 16 == to >> 16)
@@ -336,7 +337,7 @@ internal static class RouteNavigation
                 // surface stands level with the feet, is admitted. The first pass keeps off the slopes; a later pass
                 // allows them.
                 bool steepTarget = (Word(to) & 0x400000) != 0;
-                bool trace = System.Environment.GetEnvironmentVariable("XENO_CLIMB_TRACE") == "1" && climbTrace < 60 && (from == actorStart || to == actorStart || steepTarget);
+                bool trace = traceMode > 0 && climbTrace < (traceMode > 1 ? 4000 : 60) && (traceMode > 1 || from == actorStart || to == actorStart || steepTarget);
                 if (!allowSteep && steepTarget) { if (trace) { climbTrace++; GD.Print($"CLIMB refuse steep from={from & 0xffff} to={to & 0xffff} pass={(allowSteep ? 1 : 0)}"); } return -1; }
                 if (Crossing(from, fx, fz, end, feet)) { if (trace) { climbTrace++; GD.Print($"CLIMB ok from={from & 0xffff} to={to & 0xffff} steep={steepTarget} feet={(feet.HasValue ? feet.Value : mesh.Layers[from >> 16].Height(from & 0xffff, (int)fx, (int)fz))} end=({end.Item1:0},{end.Item2:0})"); } return 0; }
                 // A steep face the grounded walk refuses (8007bef4 stops at a steep triangle whose surface is above
@@ -349,7 +350,7 @@ internal static class RouteNavigation
                 if (walkEdges && Walked(from, fx, fz, end, feet, to)) return 0;
                 // Adjacent triangles need not form a convex polygon. A rejected centroid chord does not
                 // reject their shared doorway: keep the turn only when both native-probed legs admit it.
-                if (!recoverPortals || !SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) return -1;
+                if (!recoverPortals || !SharedPortal(from, to, out var portal) || !Crossing(from, fx, fz, portal, feet)) { if (trace) { climbTrace++; GD.Print($"CLIMB fail from={from & 0xffff} to={to & 0xffff} steep={steepTarget} allowSteep={allowSteep} walkEdges={walkEdges}"); } return -1; }
                 crossingBody.Velocity = new(unchecked((int)(portal.X * 65536) - crossingBody.Position.X), 0,
                     unchecked((int)(portal.Z * 65536) - crossingBody.Position.Z));
                 if (surface.LayerSurface(crossingBody, from >> 16, host.PartyActorsSuspended,
@@ -381,7 +382,7 @@ internal static class RouteNavigation
                 var c = Centroid(node);
                 foreach (int n in Next(node))
                 {
-                    if (Blocked(n)) continue;
+                    if (Blocked(n)) { if (traceMode > 1 && climbTrace < 4000) { climbTrace++;  GD.Print($"CLIMB blocked from={node & 0xffff} to={n & 0xffff} mat={Word(n):x8} idx={Tri(n).Material} classes={classes}"); } continue; }
                     int climb = Climb(node, n); if (climb < 0) continue;
                     var cn = Centroid(n);
                     double length = Math.Sqrt((cn.X - c.X) * (cn.X - c.X) + (cn.Z - c.Z) * (cn.Z - c.Z));

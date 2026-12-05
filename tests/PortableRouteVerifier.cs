@@ -44,6 +44,8 @@ public partial class PortableRouteVerifier : Node
     private int _shotIndex;
     private string? _shotDir;
     private string? _saveIn;
+    /// <summary>The field entrance a resumed save starts at (0 = the field's first entrance; the retail route enters the caverns at the upper terrace).</summary>
+    private int _fieldEntry;
     private string? _saveOut;
     private int _saveOnField = -1;
     private string? _saveOnFieldPath;
@@ -89,6 +91,8 @@ public partial class PortableRouteVerifier : Node
                     _probePoints.Add(arg["--probe=".Length..]);
                 else if (arg.StartsWith("--shot-dir=", StringComparison.Ordinal))
                     _shotDir = arg["--shot-dir=".Length..];
+                else if (arg.StartsWith("--field-entry=", StringComparison.Ordinal))
+                    _fieldEntry = int.Parse(arg["--field-entry=".Length..]);
                 else if (arg.StartsWith("--save-in=", StringComparison.Ordinal))
                     _saveIn = arg["--save-in=".Length..];
                 else if (arg.StartsWith("--save-out=", StringComparison.Ordinal))
@@ -169,7 +173,7 @@ public partial class PortableRouteVerifier : Node
                     int savedField = doc.RootElement.GetProperty("field").GetInt32();
                     var world = XenoWorld.ReadSave(doc.RootElement.GetProperty("world"));
                     GD.Print($"ROUTE_LOAD_SAVE path={_saveIn} field={savedField} prog={world.Variables.Read(0, false)}");
-                    app.ResumeSavedWorld(world, savedField, 0);
+                    app.ResumeSavedWorld(world, savedField, _fieldEntry);
                 }
                 else
                 {
@@ -583,9 +587,25 @@ public partial class PortableRouteVerifier : Node
             }
         return string.Join(",", parts);
     }
+    private int _actTick;
     private void TraceState(PortableFieldStage field, int playerIdx)
     {
         if (_traceEvery <= 0) return;
+        if (++_actTick % 120 == 0)
+        {
+            var acts = new List<string>();
+            for (int ei = 0; ei < field.Interpreter.Entities.Length; ei++)
+            {
+                var ent = field.Interpreter.Entities[ei];
+                bool live = false;
+                for (int si = 0; si < ent.Slots.Length; si++)
+                    if (!ent.Slots[si].IsFree) { live = true; break; }
+                if (!live) continue;
+                if (field.TryActorPosition(ei, out var epos))
+                    acts.Add($"e{ei}=({epos.X >> 16},{epos.Y >> 16},{epos.Z >> 16})");
+            }
+            GD.Print("  ACT " + string.Join(" ", acts));
+        }
         if (++_traceCount < _traceEvery) return;
         _traceCount = 0;
         var a = field.Actor(playerIdx);
